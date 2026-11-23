@@ -6,7 +6,7 @@ import { parse } from './frontmatter.mjs';
 import { readText } from './text.mjs';
 import { sha256, escapes } from './manifest.mjs';
 
-export const KINDS = ['language', 'framework', 'tool'];
+export const KINDS = ['general', 'language', 'framework', 'tool'];
 export const SKIP_DIRS = new Set(['.git', 'node_modules', 'bin', 'obj', 'dist', 'build', 'vendor', 'target', '.venv', 'venv', '__pycache__', '.claude']);
 export const ENTRY_CAP = 50000;
 const MARKER = /^<!-- orc standards: stacks=([^;]*); imports=(.*); sha256=([0-9a-f]{64}) -->$/;
@@ -100,7 +100,9 @@ export function validateEntry(f, data, body, ids = null) {
   if (data.id !== f.slice(0, -3)) bad(`id ${JSON.stringify(data.id)} does not match the file name`);
   if (!data.title) bad('no title');
   if (!KINDS.includes(data.kind)) bad(`kind ${JSON.stringify(data.kind)} is not one of ${KINDS.join(', ')}`);
-  if (!Array.isArray(data.detect) || !data.detect.length) bad('detect must be a non-empty list');
+  if (data.kind === 'general') {
+    if (!Array.isArray(data.detect) || data.detect.length) bad('a general entry applies to every project, so detect must be empty');
+  } else if (!Array.isArray(data.detect) || !data.detect.length) bad('detect must be a non-empty list');
   if (data.requires !== undefined && !Array.isArray(data.requires)) bad('requires must be a list');
   for (const r of ids && Array.isArray(data.requires) ? data.requires : []) if (!ids.has(r)) bad(`requires unknown id ${r}`);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(data.reviewed ?? ''))) bad('reviewed must be YYYY-MM-DD');
@@ -120,9 +122,11 @@ export function globRe(glob) {
 }
 
 // Walks repoDir (no symlinks or junctions, SKIP_DIRS by name, at most `cap` entries) and matches base names.
-// A folder it cannot read is counted in `unreadable`; an unreadable repoDir throws.
+// A folder it cannot read is counted in `unreadable`; an unreadable repoDir throws. Every general entry is listed
+// first, by id and with `always: true`, without being matched.
 export function detect(repoDir, archive, { cap = ENTRY_CAP, readdir = fs.readdirSync } = {}) {
-  const res = archive.map((e) => ({ e, res: e.detect.map(globRe), matches: 0, examples: [] }));
+  const general = archive.filter((e) => e.kind === 'general').sort((a, b) => (a.id < b.id ? -1 : 1));
+  const res = archive.filter((e) => e.kind !== 'general').map((e) => ({ e, res: e.detect.map(globRe), matches: 0, examples: [] }));
   let seen = 0;
   let truncated = false;
   let unreadable = 0;
@@ -178,8 +182,10 @@ export function detect(repoDir, archive, { cap = ENTRY_CAP, readdir = fs.readdir
     matches: x.matches,
     examples: x.examples,
     requiredBy: picked.get(x.e.id),
+    always: false,
   }));
-  return { detected, truncated, unreadable, scanned: Math.min(seen, cap) };
+  const always = general.map((e) => ({ id: e.id, title: e.title, kind: e.kind, matches: 0, examples: [], requiredBy: null, always: true }));
+  return { detected: [...always, ...detected], truncated, unreadable, scanned: Math.min(seen, cap) };
 }
 
 // The ids plus their requires, transitively; returns {ids, added: [{id, by}]} or throws on an unknown id.
@@ -213,7 +219,7 @@ export function compose(entries, imports) {
   const parts = [
     '# Coding standards',
     '',
-    'Builders follow the sections for the stacks they touch. Refuters check each diff against the Review checklist of every section whose stack the diff touches. The team may edit this file, but a re-apply (`tools/orc.mjs standards apply` in the setup checkout) then needs `--force`, which keeps a backup.',
+    'Builders follow the sections for the stacks they touch and every general section (such as Design principles). Refuters check each diff against the Review checklist of every section whose stack the diff touches and of every general section. The team may edit this file, but a re-apply (`tools/orc.mjs standards apply` in the setup checkout) then needs `--force`, which keeps a backup.',
     '',
     'Contents:',
     '',
@@ -379,9 +385,11 @@ export function runStandards(opt, io, { archiveDir, when, cap, readdir }) {
     }
     io.out(`repo: ${repo}`);
     io.out(`STANDARDS.md: ${standardsFile ? 'present' : 'absent'}`);
-    if (!detected.length) io.out('no archive stacks detected');
+    if (!detected.some((d) => !d.always)) io.out('no archive stacks detected');
     for (const d of detected) {
-      const how = d.requiredBy ? `required by ${d.requiredBy}` : `${d.matches} match(es), e.g. ${d.examples.join(', ')}`;
+      let how = `${d.matches} match(es), e.g. ${d.examples.join(', ')}`;
+      if (d.always) how = 'applies to every project';
+      else if (d.requiredBy) how = `required by ${d.requiredBy}`;
       io.out(`  ${d.id}  ${d.kind}  ${how}`);
     }
     io.out(`archive: ${archive.map((e) => e.id).join(', ')}`);

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { main } from '../tools/orc.mjs';
 import { classify } from '../tools/lib/reviewtier.mjs';
-import { validateArchive, demoteHeadings, stripFrontmatter, detect, withRequires } from '../tools/lib/standards.mjs';
+import { validateArchive, validateEntry, demoteHeadings, stripFrontmatter, detect, withRequires } from '../tools/lib/standards.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tempDir = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `orc-${name}-`));
@@ -85,7 +85,7 @@ test('standards detect: matches case-insensitively, skips folders by name, pulls
   assert.equal(j.unreadable, 0);
   assert.ok(j.archive.includes('go'));
   const ts = j.detected.find((d) => d.id === 'typescript');
-  assert.deepEqual(ts, { id: 'typescript', title: ts.title, kind: 'language', matches: 0, examples: [], requiredBy: 'react' });
+  assert.deepEqual(ts, { id: 'typescript', title: ts.title, kind: 'language', matches: 0, examples: [], requiredBy: 'react', always: false });
   assert.equal(j.detected.find((d) => d.id === 'csharp').requiredBy, null);
   const empty = await run(['standards', 'detect', '--repo', tempDir('empty')]);
   assert.equal(empty.code, 0);
@@ -101,6 +101,46 @@ test('standards detect and apply: requires resolve transitively (a -> b -> c)', 
   const { entries, added } = withRequires(['a'], archive);
   assert.deepEqual(entries.map((e) => e.id), ['c', 'b', 'a'], 'languages, frameworks, tools');
   assert.deepEqual(added, [{ id: 'b', by: 'a' }, { id: 'c', by: 'b' }]);
+});
+
+test('standards: a general entry needs an empty detect; other kinds still need a non-empty one', () => {
+  const body = '# G\n\n- Rule. [1]\n\n## Review checklist\n- [ ] Check.\n';
+  const data = (kind, d) => ({ id: 'g', title: 'G', kind, detect: d, reviewed: '2026-11-22', sources: ['https://example.com'] });
+  assert.deepEqual(validateEntry('g.md', data('general', []), body), []);
+  assert.deepEqual(validateEntry('g.md', data('general', ['*.go']), body), ['a general entry applies to every project, so detect must be empty']);
+  assert.deepEqual(validateEntry('g.md', data('language', []), body), ['detect must be a non-empty list']);
+});
+
+test('standards detect: an empty repo lists design-principles as always, and prints both lines', async () => {
+  const dir = tempDir('general');
+  const { detected } = detect(dir, [
+    { id: 'zz', title: 'ZZ', kind: 'general', detect: [], requires: [] },
+    { id: 'go', title: 'Go', kind: 'language', detect: ['go.mod'], requires: [] },
+    { id: 'aa', title: 'AA', kind: 'general', detect: [], requires: [] },
+  ]);
+  assert.deepEqual(detected.map((d) => d.id), ['aa', 'zz'], 'general entries by id, never matched');
+  const j = JSON.parse((await run(['standards', 'detect', '--repo', dir, '--json'])).out);
+  const dp = { id: 'design-principles', title: 'Design principles', kind: 'general', matches: 0, examples: [], requiredBy: null, always: true };
+  assert.deepEqual(j.detected, [dp]);
+  const r = await run(['standards', 'detect', '--repo', dir]);
+  assert.equal(r.code, 0);
+  assert.match(r.out, /^no archive stacks detected\n {2}design-principles {2}general {2}applies to every project$/m);
+  fs.writeFileSync(path.join(dir, 'go.mod'), '');
+  const g = JSON.parse((await run(['standards', 'detect', '--repo', dir, '--json'])).out);
+  assert.deepEqual(g.detected.map((d) => [d.id, d.always]), [['design-principles', true], ['go', false]], 'general first');
+  assert.doesNotMatch((await run(['standards', 'detect', '--repo', dir])).out, /no archive stacks detected/);
+});
+
+test('standards apply: withRequires puts a general entry before languages', async () => {
+  const archive = [
+    { id: 'a', kind: 'language', requires: [] },
+    { id: 'z', kind: 'general', requires: [] },
+    { id: 'f', kind: 'framework', requires: ['a'] },
+  ];
+  assert.deepEqual(withRequires(['f', 'z'], archive).entries.map((e) => e.id), ['z', 'a', 'f']);
+  const r = await run(['standards', 'apply', '--repo', tempDir('genapply'), '--stack', 'python,design-principles']);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /sections:\n {2}design-principles {2}Design principles\n {2}python /);
 });
 
 test('standards detect: stops at the entry cap and says so', async () => {
@@ -137,6 +177,7 @@ test('standards apply: dry run writes nothing; create; identical re-run is uncha
   const lines = text.split('\n');
   assert.match(lines[0], /^<!-- orc standards: stacks=csharp,aspnet-core; imports=; sha256=[0-9a-f]{64} -->$/);
   assert.equal(lines[1], '# Coding standards');
+  assert.match(text, /Builders follow the sections for the stacks they touch and every general section \(such as Design principles\)\. Refuters check each diff against the Review checklist of every section whose stack the diff touches and of every general section\./);
   assert.ok(text.indexOf('## C# and .NET') < text.indexOf('## ASP.NET Core'), 'languages before frameworks');
   assert.match(text, /^### Review checklist$/m);
   assert.match(text, /^### Sources\n\n1\. https:\/\//m);
@@ -367,7 +408,7 @@ test('standards detect: unreadable folders are counted and warned; an unreadable
   assert.match(r.err, /^WARN could not read 2 folder\(s\); results are partial$/m);
   const j = JSON.parse(r.out);
   assert.equal(j.unreadable, 2);
-  assert.deepEqual(j.detected.map((d) => d.id), ['go']);
+  assert.deepEqual(j.detected.map((d) => d.id), ['design-principles', 'go']);
   const deny = () => {
     throw new Error('EACCES');
   };

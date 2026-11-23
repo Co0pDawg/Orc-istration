@@ -1,6 +1,6 @@
 # The standards archive
 
-Each `standards/<id>.md` file holds the coding standards for one stack (a language, framework or tool). `node tools/orc.mjs standards apply` composes the files a project picks into that project's `STANDARDS.md`, which builders follow and refuters check diffs against. The setup procedure is [`orchestration/standards.md`](../orchestration/standards.md). This README describes the format; it is not an archive entry, and `list`, `detect`, `apply` and `check` skip it.
+Each `standards/<id>.md` file holds the coding standards for one stack (a language, framework or tool), or general rules that apply to every project (such as `design-principles`). `node tools/orc.mjs standards apply` composes the files a project picks into that project's `STANDARDS.md`, which builders follow and refuters check diffs against. The setup procedure is [`orchestration/standards.md`](../orchestration/standards.md). This README describes the format; it is not an archive entry, and `list`, `detect`, `apply` and `check` skip it.
 
 `node tools/orc.mjs check` validates every entry, so run it after adding or changing one.
 
@@ -49,8 +49,8 @@ The fields:
 
 - `id`: the file name without `.md`.
 - `title`: the section title used in `STANDARDS.md`.
-- `kind`: `language`, `framework` or `tool`. `apply` orders the sections languages first, then frameworks, then tools.
-- `detect`: a non-empty list of file-name globs (`*` and `?` only, case-insensitive), matched against base names anywhere in a project. Folders such as `.git`, `node_modules`, `bin`, `obj`, `dist`, `build`, `vendor`, `target`, `.venv` and `venv` are skipped. Pick names specific enough to avoid false positives: `*.csproj` is a good glob, `*.json` is not. Content matching is not supported.
+- `kind`: `general`, `language`, `framework` or `tool`. `apply` orders the sections general entries first, then languages, then frameworks, then tools. A `general` entry applies to every project: `detect` never matches it against files, but always lists it, and the setup offers it whenever the project's `STANDARDS.md` does not already have it.
+- `detect`: for a `general` entry, write `detect: []`; any glob there fails `check`. For every other kind, a non-empty list of file-name globs (`*` and `?` only, case-insensitive), matched against base names anywhere in a project. Folders such as `.git`, `node_modules`, `bin`, `obj`, `dist`, `build`, `vendor`, `target`, `.venv` and `venv` are skipped. Pick names specific enough to avoid false positives: `*.csproj` is a good glob, `*.json` is not. Content matching is not supported.
 - `requires`: the ids of the entries this one builds on (for example, `aspnet-core` requires `csharp`). `apply` adds them, and `detect` reports them as `required by <id>`.
 - `reviewed`: the date the entry was last checked against its sources, as `YYYY-MM-DD`.
 - `sources`: a non-empty list of URLs. A citation `[n]` in the body refers to the n-th URL, counting from 1.
@@ -59,6 +59,8 @@ The fields:
 
 - Aim for 60 to 110 lines.
 - Keep the sections in the order shown above. Leave out a section that has nothing useful, except `## Review checklist`. That section is always present, with 6 to 12 `- [ ]` items.
+- A `general` entry uses these sections instead, in this order: `## Responsibilities and boundaries`, `## Duplication and abstraction`, `## Dependencies`, `## Simplicity`, `## Review checklist`. Leave out any that has no cited rule, except the checklist.
+- Write a `general` rule so it holds in any language. Where a stack section states a more specific rule, the stack rule wins; say so in the opening sentences.
 - Write each rule as one imperative, concrete and checkable line ("Use `PascalCase` for public members"), never as a vague one ("write clean code").
 - Prefer rules a linter or formatter enforces, and name the tool and its config file.
 - Where common practice is genuinely split (tabs or spaces, line length), state the formatter's default and add "unless the repo's formatter config says otherwise".
