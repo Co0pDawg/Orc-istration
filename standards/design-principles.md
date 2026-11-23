@@ -21,7 +21,7 @@ sources:
 
 # Design principles
 
-SOLID, DRY, KISS and YAGNI, stated as checks a reviewer can apply to a diff in any language. Where a stack section in this file states a more specific rule, the stack rule wins.
+Single responsibility and dependency inversion from SOLID, cited rules for the concerns behind Liskov substitution and interface segregation, and DRY, KISS and YAGNI, stated as checks a reviewer can apply to a diff in any language. Open/closed is left out for lack of an official source. Where a stack section in this file states a more specific rule, the stack rule wins.
 
 ## Responsibilities and boundaries
 - Give each class or module one responsibility and so one reason to change; split it when a diff changes it for two unrelated reasons (SOLID: S, single responsibility). [1]
@@ -36,10 +36,10 @@ SOLID, DRY, KISS and YAGNI, stated as checks a reviewer can apply to a diff in a
 - Give each piece of knowledge, such as a business rule, calculation or status mapping, one authoritative home, and call it instead of writing a second copy (DRY). [1]
 - Merge two blocks only when they encode the same knowledge and must change together; leave code that repeats only by coincidence as it is. [1]
 - Prefer a little duplication to a shared abstraction that couples callers with different needs; the wrong abstraction costs more than the copy. [1]
-- Do not create an interface, abstract base class or factory while it would have only one implementation; add it when a second one exists, counting a test double the tests use (YAGNI). [3][4][5]
-- Declare an interface in the module that consumes it, not beside its implementation. [4][5]
+- Do not add an interface, abstract base class or factory until a real need for it exists, such as a second implementation (YAGNI). [3][4][5]
+- Declare an interface in the code that consumes it, never beside its implementation for mocking. [4][5]
 - Keep interfaces small, holding only the members their consumer calls (the concern behind SOLID: I). [5]
-- Do not wrap a client or service in a new interface on its own side just to make it look abstract or to mock it; when a test needs a seam, let the consuming code declare a small interface of the calls it makes. [4][5]
+- Do not wrap a client, such as an RPC client, in a new hand-written interface only to make it abstract or to test against it. [5]
 - Do not make code more generic, configurable or extensible than the problem known today requires (YAGNI). [3]
 - Leave out functionality no current requirement asks for, and ask whether now is the time to add it. [3]
 
@@ -47,7 +47,7 @@ SOLID, DRY, KISS and YAGNI, stated as checks a reviewer can apply to a diff in a
 - Have a class or function take the collaborators it needs explicitly, through its constructor or parameters, instead of reaching for hidden ones. [1]
 - Do not construct a service the unit depends on, such as a repository, client or clock, inside that unit; receive it instead. [2]
 - Do not fetch services at run time through a service locator or static access. [2]
-- Add an abstraction for a dependency only at a real boundary, such as storage, the network or an external service, and only when a second implementation exists now; a test double the tests actually use counts as one. Otherwise depend on the concrete type, and never add one interface per class (SOLID: D, dependency inversion). [1][5]
+- Add an abstraction for a dependency only at a real boundary, such as storage, the network or an external service, and only when a real need for it exists; otherwise depend on the concrete type (SOLID: D, dependency inversion). [1][5]
 - Where such a boundary abstraction exists, declare it in the code that consumes it, keep the business rules depending on it rather than on infrastructure details, and let the infrastructure implement it. [1][5]
 - Weigh a new third-party package against a few lines of local code, and prefer the small copy when the package adds little. [11]
 
@@ -63,7 +63,7 @@ SOLID, DRY, KISS and YAGNI, stated as checks a reviewer can apply to a diff in a
 - [ ] Each changed class or module still has one reason to change, and no function mixes unrelated kinds of work.
 - [ ] No rule, calculation or mapping is re-implemented where the codebase already has one.
 - [ ] Code merged into a shared helper encodes the same knowledge; look-alike code with different rules stays separate.
-- [ ] Each new interface or abstract base class sits at a real boundary, has a second implementation now (a test double the tests use counts), is small and is declared by the code that consumes it; otherwise the code depends on the concrete type.
+- [ ] Each new interface or abstract base class answers a real need, such as a second implementation, sits at a real boundary when it abstracts a dependency, is small, and is declared by the code that consumes it, never beside its implementation for mocking.
 - [ ] Nothing is more generic or configurable than the current requirement needs, and no unrequested feature is added.
 - [ ] Dependencies arrive through constructors or parameters, with no service locator, static service access or new mutable global state.
 - [ ] Internal state is private, and no public field or setter can break an invariant.

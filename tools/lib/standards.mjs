@@ -215,11 +215,16 @@ export function withRequires(ids, archive) {
 export function compose(entries, imports) {
   const cited = imports.filter((i) => i.entry);
   const plain = imports.filter((i) => !i.entry);
-  const contents = [...entries.map((e) => `- ${e.title} (\`${e.id}\`)`), ...cited.map((i) => `- ${i.entry.title} (imported: ${i.name})`), ...plain.map((i) => `- Imported: ${i.name}`)];
+  const mark = (e) => (e.kind === 'general' ? ', general: applies to every change' : '');
+  const contents = [
+    ...entries.map((e) => `- ${e.title} (\`${e.id}\`${mark(e)})`),
+    ...cited.map((i) => `- ${i.entry.title} (imported: ${i.name}${mark(i.entry)})`),
+    ...plain.map((i) => `- Imported: ${i.name}`),
+  ];
   const parts = [
     '# Coding standards',
     '',
-    'Builders follow the sections for the stacks they touch and every general section (such as Design principles). Refuters check each diff against the Review checklist of every section whose stack the diff touches and of every general section. The team may edit this file, but a re-apply (`tools/orc.mjs standards apply` in the setup checkout) then needs `--force`, which keeps a backup.',
+    'Builders follow the sections for the stacks they touch and every section marked general in Contents. Refuters check each diff against the Review checklist of every section whose stack the diff touches and of every section marked general. The team may edit this file, but a re-apply (`tools/orc.mjs standards apply` in the setup checkout) then needs `--force`, which keeps a backup.',
     '',
     'Contents:',
     '',

@@ -51,7 +51,7 @@ The fields:
 - `title`: the section title used in `STANDARDS.md`.
 - `kind`: `general`, `language`, `framework` or `tool`. `apply` orders the sections general entries first, then languages, then frameworks, then tools. A `general` entry applies to every project: `detect` never matches it against files, but always lists it, and the setup offers it whenever the project's `STANDARDS.md` does not already have it.
 - `detect`: for a `general` entry, write `detect: []`; any glob there fails `check`. For every other kind, a non-empty list of file-name globs (`*` and `?` only, case-insensitive), matched against base names anywhere in a project. Folders such as `.git`, `node_modules`, `bin`, `obj`, `dist`, `build`, `vendor`, `target`, `.venv` and `venv` are skipped. Pick names specific enough to avoid false positives: `*.csproj` is a good glob, `*.json` is not. Content matching is not supported.
-- `requires`: the ids of the entries this one builds on (for example, `aspnet-core` requires `csharp`). `apply` adds them, and `detect` reports them as `required by <id>`.
+- `requires`: the ids of the entries this one builds on (for example, `aspnet-core` requires `csharp`). `apply` adds them, and `detect` reports them as `required by <id>`. `detect` lists a `general` entry as always applying and does not follow its `requires`; only `apply` adds those.
 - `reviewed`: the date the entry was last checked against its sources, as `YYYY-MM-DD`.
 - `sources`: a non-empty list of URLs. A citation `[n]` in the body refers to the n-th URL, counting from 1.
 
