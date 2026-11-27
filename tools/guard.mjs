@@ -390,7 +390,7 @@ function hasPwshEncodedFlag(args) {
     }
     const f = m[1].toLowerCase();
     if (f === 'ec' || 'encodedcommand'.startsWith(f)) return true;
-    if (['command', 'c', 'file', 'f'].includes(f)) return false;
+    if ('command'.startsWith(f) || 'file'.startsWith(f)) return false;
     afterFlag = !a.includes(':');
   }
   return false;

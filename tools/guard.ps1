@@ -607,7 +607,7 @@ function Test-GuardPwshEncodedFlag {
         }
         $f = $Matches[1].ToLowerInvariant()
         if ($f -ceq 'ec' -or 'encodedcommand'.StartsWith($f, [System.StringComparison]::Ordinal)) { return $true }
-        if ('command', 'c', 'file', 'f' -ccontains $f) { return $false }
+        if ('command'.StartsWith($f, [System.StringComparison]::Ordinal) -or 'file'.StartsWith($f, [System.StringComparison]::Ordinal)) { return $false }
         $afterFlag = -not $a.Contains(':')
     }
     return $false
