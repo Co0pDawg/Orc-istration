@@ -6,8 +6,9 @@ A PreToolUse hook on Bash|PowerShell that enforces the rulebook's hard git rules
 Deny: git commit on a protected branch, git push to a protected branch, git stash (other than list/show) in a linked
 worktree, and git commit, push, merge, rebase, reset, clean, stash, rm, mv, checkout, switch, restore, pull,
 cherry-pick, revert and am from read-only roles (scout, researcher, refuter, review-*), directly, through a shell
-wrapper (including PowerShell -EncodedCommand/-e), or by defining a git alias (-c alias.*). Ask: force-push and
-git add -A|--all|. . Protected branches: main, develop, master, or ORC_PROTECTED_BRANCHES (comma list).
+wrapper (scanned as text; PowerShell encoded-command flags denied outright), or by defining git aliases or includes
+(-c/--config-env, git config, or GIT_CONFIG_PARAMETERS/GIT_CONFIG_KEY_<n>). Ask: force-push and git add -A|--all|. .
+Protected branches: main, develop, master, or ORC_PROTECTED_BRANCHES (comma list).
 
 It reads the command text only, so it is a seat belt, not a sandbox. Any failure exits 0 with one stderr line: a
 broken guard never blocks a session. guard.mjs is the Node port; both take the hook JSON on stdin. Targets Windows
@@ -51,9 +52,15 @@ function Get-GuardProperty {
 # judged on its own, while ${name} and @{ } stay words.
 function Split-GuardCommand {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text, [bool]$PowerShell)
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Text,
+        [bool]$PowerShell,
+        [System.Collections.ArrayList]$Spans = $null
+    )
     $segments = New-Object -TypeName System.Collections.ArrayList
     $words = New-Object -TypeName System.Collections.ArrayList
+    $wordEnds = New-Object -TypeName 'System.Collections.Generic.List[int]'
+    $outerSpans = New-Object -TypeName System.Collections.ArrayList
     $word = New-Object -TypeName System.Text.StringBuilder
     $heredocs = New-Object -TypeName System.Collections.ArrayList
     # One entry per open $( inside double quotes: its count of nested open parentheses.
@@ -128,11 +135,19 @@ function Split-GuardCommand {
             # Command substitution inside double quotes: read it unquoted until its matching ).
             $subst.Add(0)
             $quote = ''
-            if ($inWord) { [void]$words.Add($word.ToString()) }
+            if ($inWord) { [void]$words.Add($word.ToString()); if ($null -ne $Spans) { $wordEnds.Add($i) } }
             [void]$word.Clear(); $inWord = $false
-            if ($words.Count) { [void]$segments.Add([string[]]$words.ToArray()) }
-            $words.Clear()
+            if ($words.Count) {
+                [void]$segments.Add([string[]]$words.ToArray())
+                if ($null -ne $Spans) {
+                    $sp = @{ Ends = $wordEnds.ToArray(); End = $i }
+                    [void]$Spans.Add($sp)
+                    [void]$outerSpans.Add($sp)
+                }
+            }
+            $words.Clear(); $wordEnds.Clear()
             [void]$segments.Add('(')
+            if ($null -ne $Spans) { [void]$Spans.Add($null) }
             $i += 2
             continue
         }
@@ -142,7 +157,7 @@ function Split-GuardCommand {
                 continue
             }
             # A heredoc: read its delimiter (quoted or not); the body is skipped at the next newline.
-            if ($inWord) { [void]$words.Add($word.ToString()) }
+            if ($inWord) { [void]$words.Add($word.ToString()); if ($null -ne $Spans) { $wordEnds.Add($i) } }
             [void]$word.Clear(); $inWord = $false
             $j = $i + 2
             $strip = $j -lt $n -and [string]$Text[$j] -eq '-'
@@ -182,11 +197,19 @@ function Split-GuardCommand {
                 # Backtick substitution inside double quotes: read it unquoted until the closing backtick.
                 $backtick = @{ Quoted = $true }
                 $quote = ''
-                if ($inWord) { [void]$words.Add($word.ToString()) }
+                if ($inWord) { [void]$words.Add($word.ToString()); if ($null -ne $Spans) { $wordEnds.Add($i) } }
                 [void]$word.Clear(); $inWord = $false
-                if ($words.Count) { [void]$segments.Add([string[]]$words.ToArray()) }
-                $words.Clear()
+                if ($words.Count) {
+                    [void]$segments.Add([string[]]$words.ToArray())
+                    if ($null -ne $Spans) {
+                        $sp = @{ Ends = $wordEnds.ToArray(); End = $i }
+                        [void]$Spans.Add($sp)
+                        [void]$outerSpans.Add($sp)
+                    }
+                }
+                $words.Clear(); $wordEnds.Clear()
                 [void]$segments.Add('(')
+                if ($null -ne $Spans) { [void]$Spans.Add($null) }
             }
             elseif ($c -eq '"') { $quote = '' }
             else { [void]$word.Append($c) }
@@ -205,45 +228,77 @@ function Split-GuardCommand {
             if ($w.EndsWith('$') -or $w.EndsWith('@')) {
                 [void]$word.Append($c); $braces++; $inWord = $true
             } else {
-                if ($inWord) { [void]$words.Add($w) }
+                if ($inWord) { [void]$words.Add($w); if ($null -ne $Spans) { $wordEnds.Add($i) } }
                 [void]$word.Clear(); $inWord = $false
-                if ($words.Count) { [void]$segments.Add([string[]]$words.ToArray()) }
-                $words.Clear()
+                if ($null -ne $Spans -and $outerSpans.Count -and -not $subst.Count -and $null -eq $backtick) {
+                    foreach ($sp in $outerSpans) { $sp.End = $i }
+                    $outerSpans.Clear()
+                }
+                if ($words.Count) {
+                    [void]$segments.Add([string[]]$words.ToArray())
+                    if ($null -ne $Spans) { [void]$Spans.Add(@{ Ends = $wordEnds.ToArray(); End = $i }) }
+                }
+                $words.Clear(); $wordEnds.Clear()
             }
         } elseif ($PowerShell -and $c -eq '}') {
             if ($braces -gt 0) {
                 [void]$word.Append($c); $braces--; $inWord = $true
             } else {
-                if ($inWord) { [void]$words.Add($word.ToString()) }
+                if ($inWord) { [void]$words.Add($word.ToString()); if ($null -ne $Spans) { $wordEnds.Add($i) } }
                 [void]$word.Clear(); $inWord = $false
-                if ($words.Count) { [void]$segments.Add([string[]]$words.ToArray()) }
-                $words.Clear()
+                if ($null -ne $Spans -and $outerSpans.Count -and -not $subst.Count -and $null -eq $backtick) {
+                    foreach ($sp in $outerSpans) { $sp.End = $i }
+                    $outerSpans.Clear()
+                }
+                if ($words.Count) {
+                    [void]$segments.Add([string[]]$words.ToArray())
+                    if ($null -ne $Spans) { [void]$Spans.Add(@{ Ends = $wordEnds.ToArray(); End = $i }) }
+                }
+                $words.Clear(); $wordEnds.Clear()
             }
         } elseif ($c -eq '`' -and -not $PowerShell) {
             # A Bash backtick substitution opens or closes like $( and ).
-            if ($inWord) { [void]$words.Add($word.ToString()) }
+            if ($inWord) { [void]$words.Add($word.ToString()); if ($null -ne $Spans) { $wordEnds.Add($i) } }
             [void]$word.Clear(); $inWord = $false
-            if ($words.Count) { [void]$segments.Add([string[]]$words.ToArray()) }
-            $words.Clear()
+            if ($null -ne $Spans -and $outerSpans.Count -and -not $subst.Count -and $null -eq $backtick) {
+                foreach ($sp in $outerSpans) { $sp.End = $i }
+                $outerSpans.Clear()
+            }
+            if ($words.Count) {
+                [void]$segments.Add([string[]]$words.ToArray())
+                if ($null -ne $Spans) { [void]$Spans.Add(@{ Ends = $wordEnds.ToArray(); End = $i }) }
+            }
+            $words.Clear(); $wordEnds.Clear()
             if ($backtick) {
                 [void]$segments.Add(')')
+                if ($null -ne $Spans) { [void]$Spans.Add($null) }
                 if ($backtick.Quoted) { $quote = '"'; $inWord = $true }
                 $backtick = $null
             } else {
                 [void]$segments.Add('(')
+                if ($null -ne $Spans) { [void]$Spans.Add($null) }
                 $backtick = @{ Quoted = $false }
             }
         } elseif ('&|;()'.Contains($c) -or $c -eq "`n" -or $c -eq "`r") {
-            if ($inWord) { [void]$words.Add($word.ToString()) }
+            if ($inWord) { [void]$words.Add($word.ToString()); if ($null -ne $Spans) { $wordEnds.Add($i) } }
             [void]$word.Clear(); $inWord = $false
-            if ($words.Count) { [void]$segments.Add([string[]]$words.ToArray()) }
-            $words.Clear()
+            if ($null -ne $Spans -and $outerSpans.Count -and -not $subst.Count -and $null -eq $backtick) {
+                foreach ($sp in $outerSpans) { $sp.End = $i }
+                $outerSpans.Clear()
+            }
+            if ($words.Count) {
+                [void]$segments.Add([string[]]$words.ToArray())
+                if ($null -ne $Spans) { [void]$Spans.Add(@{ Ends = $wordEnds.ToArray(); End = $i }) }
+            }
+            $words.Clear(); $wordEnds.Clear()
             if (-not $PowerShell -and $c -eq '(') {
                 [void]$segments.Add($c)
+                if ($null -ne $Spans) { [void]$Spans.Add($null) }
                 if ($subst.Count) { $t = $subst.Count - 1; $subst[$t] = $subst[$t] + 1 }
             }
             if (-not $PowerShell -and $c -eq ')') {
                 [void]$segments.Add($c)
+                if ($null -ne $Spans) { [void]$Spans.Add($null) }
                 if ($subst.Count) {
                     $t = $subst.Count - 1
                     if ($subst[$t] -eq 0) {
@@ -270,34 +325,56 @@ function Split-GuardCommand {
                 continue
             }
         } elseif ($c -eq ' ' -or $c -eq "`t") {
-            if ($inWord) { [void]$words.Add($word.ToString()) }
+            if ($inWord) { [void]$words.Add($word.ToString()); if ($null -ne $Spans) { $wordEnds.Add($i) } }
             [void]$word.Clear(); $inWord = $false
         } else {
             [void]$word.Append($c); $inWord = $true
         }
         $i++
     }
-    if ($inWord) { [void]$words.Add($word.ToString()) }
-    if ($words.Count) { [void]$segments.Add([string[]]$words.ToArray()) }
+    if ($inWord) { [void]$words.Add($word.ToString()); if ($null -ne $Spans) { $wordEnds.Add($n) } }
+    if ($null -ne $Spans -and $outerSpans.Count -and -not $subst.Count -and $null -eq $backtick) {
+        foreach ($sp in $outerSpans) { $sp.End = $n }
+        $outerSpans.Clear()
+    }
+    if ($words.Count) {
+        [void]$segments.Add([string[]]$words.ToArray())
+        if ($null -ne $Spans) { [void]$Spans.Add(@{ Ends = $wordEnds.ToArray(); End = $n }) }
+    }
     return , $segments
 }
 
+function Get-GuardBasename {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Word)
+    $s = $Word.Replace('\', '/')
+    $b = $s.Substring($s.LastIndexOf('/') + 1).ToLowerInvariant()
+    if ($b.EndsWith('.exe', [System.StringComparison]::Ordinal)) { return $b.Substring(0, $b.Length - 4) }
+    return $b
+}
+
 # Drops what can stand in front of the command: VAR=value, shell keywords, ! { }, and the wrappers time, env,
-# command, exec and nohup with their options.
+# command, exec and nohup with their options. On the read-only path, wrappers are matched by basename.
 function Remove-GuardPrefix {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][AllowEmptyCollection()][AllowEmptyString()][string[]]$Words)
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][AllowEmptyString()][string[]]$Words,
+        [bool]$ByBasename = $false
+    )
     $prefixWords = 'then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', '{', '}'
     $wrappers = 'time', 'env', 'command', 'exec', 'nohup'
     $k = 0
     while ($k -lt $Words.Count) {
         $h = $Words[$k].ToLowerInvariant()
+        $wrapper = if ($ByBasename) { Get-GuardBasename -Word $Words[$k] } else { $h }
         if ($Words[$k] -match '^[A-Za-z_][A-Za-z0-9_]*=' -or $prefixWords -contains $h) { $k++ }
-        elseif ($wrappers -contains $h) {
+        elseif ($wrappers -contains $wrapper) {
             $k++
             while ($k -lt $Words.Count -and $Words[$k].StartsWith('-')) {
-                if ($h -eq 'env' -and ('-u', '--unset', '-C', '--chdir' -ccontains $Words[$k])) { $k++ }
+                $opt = $Words[$k]
+                if ($wrapper -eq 'env' -and ('-u', '--unset', '-C', '--chdir' -ccontains $opt)) { $k++ }
                 $k++
+                if ($ByBasename -and $opt -ceq '--') { break }
             }
         } else { break }
     }
@@ -310,7 +387,10 @@ function Remove-GuardPrefix {
 $script:GuardTarget = '(?:\[[^\]]+\])*\$(?:\{[^}]+\}|[A-Za-z0-9_:]+)(?:\.[A-Za-z0-9_]+|\[[^\]]*\])*'
 function Remove-GuardAssignment {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][AllowEmptyCollection()][AllowEmptyString()][string[]]$Words)
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][AllowEmptyString()][string[]]$Words,
+        [bool]$ByBasename = $false
+    )
     $t = $script:GuardTarget
     $targets = '^' + $t + '(?:,' + $t + ')*$'
     $listed = '^(?:' + $t + ')?(?:,' + $t + ')*,$'
@@ -320,7 +400,7 @@ function Remove-GuardAssignment {
         $i = 0
         while ($i -lt $w.Count -and $w[$i] -cmatch $listed) { $i++ }
         if ($i + 1 -lt $w.Count -and $w[$i] -cmatch $targets -and $w[$i + 1] -cmatch '^[-+*/]?=$') {
-            $w = Remove-GuardPrefix -Words ([string[]]@($w | Select-Object -Skip ($i + 2)))
+            $w = Remove-GuardPrefix -Words ([string[]]@($w | Select-Object -Skip ($i + 2))) -ByBasename $ByBasename
             continue
         }
         if ($i -lt $w.Count -and $w[$i] -cmatch $glued) {
@@ -440,161 +520,189 @@ function Get-GuardShortFlag {
 }
 
 $script:ReadOnlyDenied = @('commit', 'push', 'merge', 'rebase', 'reset', 'clean', 'stash', 'rm', 'mv', 'checkout', 'switch', 'restore', 'pull', 'cherry-pick', 'revert', 'am')
-$script:PwshValueOpts = @(
-    '-executionpolicy', '-ep', '-windowstyle', '-w', '-workingdirectory', '-wd',
-    '-inputformat', '-if', '-outputformat', '-of', '-version', '-v',
-    '-settingsfile', '-configurationname', '-custompipename'
-)
+$script:ShellWrappers = @('sh', 'bash', 'zsh', 'dash', 'ksh', 'busybox', 'pwsh', 'powershell', 'cmd')
+$script:GitConfigReadFlags = @('--get', '--get-all', '--get-regexp', '--list', '-l')
 
-function Test-GuardGitAlias {
+function Test-GuardGitForbiddenConfig {
     [CmdletBinding()]
     param([AllowEmptyString()][string]$Value)
-    return ($Value -match '^alias\.')
+    return ($Value -match '^(alias|include|includeif)\.')
 }
 
-function Test-GuardWrapperSegment {
+function Test-GuardGitConfigAliasWrite {
     [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][AllowEmptyCollection()][AllowEmptyString()][string[]]$Segment,
-        [bool]$PowerShell,
-        [Parameter(Mandatory)][string]$Role,
-        [int]$Depth
-    )
-    $words = Remove-GuardPrefix -Words $Segment
-    if ($PowerShell) { $words = Remove-GuardAssignment -Words $words }
-    if (-not $words.Count) { return $false }
-    $exe = $words[0].Replace('\', '/')
-    if ($exe.Substring($exe.LastIndexOf('/') + 1) -match '^git(\.exe)?$') {
-        $i = 1
-        while ($i -lt $words.Count -and $words[$i].StartsWith('-')) {
-            $o = $words[$i]
-            if ($o -ceq '-c') {
-                $i++
-                $val = if ($i -lt $words.Count) { $words[$i] } else { '' }
-                if (Test-GuardGitAlias -Value $val) { return $true }
-            } elseif ($o.StartsWith('-c', [System.StringComparison]::Ordinal) -and $o.Length -gt 2) {
-                if (Test-GuardGitAlias -Value $o.Substring(2)) { return $true }
-            } elseif ($o -ceq '--config-env') {
-                $i++
-                $val = if ($i -lt $words.Count) { $words[$i] } else { '' }
-                if (Test-GuardGitAlias -Value $val) { return $true }
-            } elseif ($o.StartsWith('--config-env=', [System.StringComparison]::Ordinal)) {
-                if (Test-GuardGitAlias -Value $o.Substring(13)) { return $true }
-            } elseif ('-C', '--git-dir', '--work-tree', '--namespace', '--exec-path' -ccontains $o) {
-                $i++
-            }
-            $i++
-        }
-        if ($i -lt $words.Count -and $script:ReadOnlyDenied -ccontains $words[$i]) { return $true }
-        return $false
+    param([AllowNull()][AllowEmptyCollection()][AllowEmptyString()][string[]]$GitArgs)
+    if ($null -eq $GitArgs) { return $false }
+    foreach ($a in $GitArgs) {
+        if ($script:GitConfigReadFlags -ccontains $a) { return $false }
     }
-    return ($null -ne (Test-GuardShellWrapper -Words $words -Role $Role -Depth $Depth))
-}
-
-function Test-GuardWrapperScript {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][AllowEmptyString()][string]$Script,
-        [bool]$PowerShell,
-        [Parameter(Mandatory)][string]$Role,
-        [int]$Depth
-    )
-    foreach ($seg in (Split-GuardCommand -Text $Script -PowerShell $PowerShell)) {
-        if ($seg -is [string]) { continue }
-        if (Test-GuardWrapperSegment -Segment $seg -PowerShell $PowerShell -Role $Role -Depth $Depth) { return $true }
+    foreach ($a in $GitArgs) {
+        if ($a -match '^alias\.') { return $true }
     }
     return $false
 }
 
-function Test-GuardWrapperRest {
+function Test-GuardPwshEncodedFlag {
     [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][AllowEmptyCollection()][AllowEmptyString()][string[]]$Rest,
-        [bool]$PowerShell,
-        [Parameter(Mandatory)][string]$Role,
-        [int]$Depth
-    )
-    if (-not $Rest.Count) { return $false }
-    if ($Rest.Count -eq 1) {
-        return (Test-GuardWrapperScript -Script $Rest[0] -PowerShell $PowerShell -Role $Role -Depth $Depth)
-    }
-    if (Test-GuardWrapperSegment -Segment $Rest -PowerShell $PowerShell -Role $Role -Depth $Depth) { return $true }
-    return (Test-GuardWrapperScript -Script ($Rest -join ' ') -PowerShell $PowerShell -Role $Role -Depth $Depth)
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Word)
+    if ($Word -notmatch '^(?:--?|//?)([a-z]+)(?::.*)?$') { return $false }
+    $f = $Matches[1].ToLowerInvariant()
+    return ($f -eq 'e' -or $f -eq 'ec' -or ($f.Length -ge 2 -and 'encodedcommand'.StartsWith($f, [System.StringComparison]::Ordinal)))
 }
 
-# Read-only roles only: denies shell wrappers whose script runs a denied git verb (or defines a git alias),
-# and denies PowerShell -EncodedCommand / -e outright.
+function Test-GuardForbiddenGitEnvAssignment {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Word)
+    $s = $Word -replace '^\$env:', ''
+    if ($s -match '^GIT_CONFIG_PARAMETERS=') { return $true }
+    if ($s -match '^GIT_CONFIG_KEY_\d+=(.*)$') {
+        return (Test-GuardGitForbiddenConfig -Value $Matches[1])
+    }
+    return $false
+}
+
+# Read-only roles only: detects GIT_CONFIG_PARAMETERS= or GIT_CONFIG_KEY_<n>=(alias.|include.|includeIf.)
+# in prefix assignments (including after env), POSIX export, or PowerShell $env: assignments.
+function Test-GuardForbiddenGitEnv {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][AllowEmptyString()][string[]]$Segment,
+        [bool]$PowerShell
+    )
+    $prefixWords = 'then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', '{', '}'
+    $wrappers = 'time', 'env', 'command', 'exec', 'nohup'
+    $i = 0
+    while ($i -lt $Segment.Count) {
+        $w = $Segment[$i]
+        $h = $w.ToLowerInvariant()
+        $wrapper = Get-GuardBasename -Word $w
+        if ($w -match '^[A-Za-z_][A-Za-z0-9_]*=') {
+            if (Test-GuardForbiddenGitEnvAssignment -Word $w) { return $true }
+            $i++
+        } elseif ($prefixWords -contains $h) {
+            $i++
+        } elseif ($wrappers -contains $wrapper) {
+            $i++
+            while ($i -lt $Segment.Count -and $Segment[$i].StartsWith('-')) {
+                $opt = $Segment[$i]
+                if ($wrapper -eq 'env' -and ('-u', '--unset', '-C', '--chdir' -ccontains $opt)) { $i++ }
+                $i++
+                if ($opt -ceq '--') { break }
+            }
+        } else { break }
+    }
+    if ($i -ge $Segment.Count) { return $false }
+    if ($Segment[$i] -ceq 'export') {
+        for ($k = $i + 1; $k -lt $Segment.Count; $k++) {
+            if (Test-GuardForbiddenGitEnvAssignment -Word $Segment[$k]) { return $true }
+        }
+        return $false
+    }
+    if ($PowerShell) {
+        if (Test-GuardForbiddenGitEnvAssignment -Word $Segment[$i]) { return $true }
+        if ($i + 2 -lt $Segment.Count -and
+            $Segment[$i] -match '^\$env:(GIT_CONFIG_PARAMETERS|GIT_CONFIG_KEY_\d+)$' -and
+            $Segment[$i + 1] -cmatch '^[-+*/]?=$' -and
+            (Test-GuardForbiddenGitEnvAssignment -Word "$($Segment[$i])=$($Segment[$i + 2])")) {
+            return $true
+        }
+    }
+    return $false
+}
+
+# Read-only roles only: scans raw text after a shell word as plain text (stripping cmd ^ escapes and shell quotes,
+# splitting on command separators) for git followed by a denied verb, alias/include config override, or nested
+# PowerShell encoded-command flag.
+function Test-GuardWrapperText {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Raw,
+        [Parameter(Mandatory)][string]$Shell
+    )
+    $cleaned = $Raw.Replace('^', '') -replace '\$''', ''
+    $cleaned = $cleaned -replace '[\\`]+(?=["''])', ''
+    $cleaned = $cleaned -replace '["'']', ''
+    foreach ($piece in ($cleaned -split '[|;&\r\n()`]+')) {
+        $rawTokens = @($piece.Trim() -split '\s+' | Where-Object { $_ })
+        if (-not $rawTokens.Count) { continue }
+        $tokenList = New-Object -TypeName System.Collections.ArrayList
+        foreach ($t in $rawTokens) {
+            $v = if ($t.Contains('${') -or $t.Contains('@{')) { $t } else { ($t -replace '^\{+', '') -replace '\}+$', '' }
+            if ($v) { [void]$tokenList.Add($v) }
+        }
+        $tokens = [string[]]$tokenList.ToArray()
+        for ($k = 0; $k -lt $tokens.Count; $k++) {
+            $tok = $tokens[$k]
+            if (Test-GuardForbiddenGitEnvAssignment -Word $tok) { return $true }
+            if ($k + 2 -lt $tokens.Count -and
+                $tok -match '^\$env:(GIT_CONFIG_PARAMETERS|GIT_CONFIG_KEY_\d+)$' -and
+                $tokens[$k + 1] -cmatch '^[-+*/]?=$' -and
+                (Test-GuardForbiddenGitEnvAssignment -Word "$tok=$($tokens[$k + 2])")) {
+                return $true
+            }
+            $cmdInner = if ($Shell -eq 'cmd' -and $tok -match '^//?[ckr](.+)$') { $Matches[1] } else { '' }
+            $base = Get-GuardBasename -Word $tok
+            $cmdBase = if ($cmdInner) { Get-GuardBasename -Word $cmdInner } else { '' }
+            if ($base -eq 'pwsh' -or $base -eq 'powershell' -or $cmdBase -eq 'pwsh' -or $cmdBase -eq 'powershell') {
+                for ($m = $k + 1; $m -lt $tokens.Count; $m++) {
+                    if (Test-GuardPwshEncodedFlag -Word $tokens[$m]) { return $true }
+                }
+            }
+            if ($base -ne 'git' -and $cmdBase -ne 'git') { continue }
+            $i = $k + 1
+            while ($i -lt $tokens.Count -and $tokens[$i].StartsWith('-')) {
+                $o = $tokens[$i]
+                if ($o -ceq '-c') {
+                    $i++
+                    $val = if ($i -lt $tokens.Count) { $tokens[$i] } else { '' }
+                    if (Test-GuardGitForbiddenConfig -Value $val) { return $true }
+                } elseif ($o.StartsWith('-c', [System.StringComparison]::Ordinal) -and $o.Length -gt 2) {
+                    if (Test-GuardGitForbiddenConfig -Value $o.Substring(2)) { return $true }
+                } elseif ($o -ceq '--config-env') {
+                    $i++
+                    $val = if ($i -lt $tokens.Count) { $tokens[$i] } else { '' }
+                    if (Test-GuardGitForbiddenConfig -Value $val) { return $true }
+                } elseif ($o.StartsWith('--config-env=', [System.StringComparison]::Ordinal)) {
+                    if (Test-GuardGitForbiddenConfig -Value $o.Substring(13)) { return $true }
+                } elseif ('-C', '--git-dir', '--work-tree', '--namespace', '--exec-path' -ccontains $o) {
+                    $i++
+                }
+                $i++
+            }
+            if ($i -lt $tokens.Count) {
+                $sub = $tokens[$i]
+                if ($script:ReadOnlyDenied -ccontains $sub) { return $true }
+                if ($sub -ceq 'config' -and $i + 1 -lt $tokens.Count) {
+                    if (Test-GuardGitConfigAliasWrite -GitArgs ([string[]]$tokens[($i + 1)..($tokens.Count - 1)])) { return $true }
+                }
+            }
+        }
+    }
+    return $false
+}
+
+# Read-only roles only: denies shell wrappers whose trailing text runs a denied git verb (or alias/include override),
+# and denies PowerShell encoded-command flags outright.
 function Test-GuardShellWrapper {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][AllowEmptyCollection()][AllowEmptyString()][string[]]$Words,
-        [AllowEmptyString()][string]$Role,
-        [int]$Depth = 0
+        [Parameter(Mandatory)][AllowEmptyString()][string]$RawAfter,
+        [AllowEmptyString()][string]$Role
     )
-    if (-not $Role -or -not $Words.Count -or $Depth -gt 3) { return $null }
-    $exe = $Words[0].Replace('\', '/')
-    $base = $exe.Substring($exe.LastIndexOf('/') + 1).ToLowerInvariant()
+    if (-not $Role -or -not $Words.Count) { return $null }
+    $shell = Get-GuardBasename -Word $Words[0]
+    if ($script:ShellWrappers -notcontains $shell) { return $null }
     $reason = "guard: read-only-role: $Role may not run git through a shell wrapper"
-    if ($base -match '^(sh|bash|zsh|dash)(\.exe)?$') {
-        $scriptText = $null
+    if ($shell -eq 'pwsh' -or $shell -eq 'powershell') {
         for ($i = 1; $i -lt $Words.Count; $i++) {
-            $w = $Words[$i]
-            if ($w -ceq '--' -or $w -ceq '-') { break }
-            if ('-o', '+o', '--rcfile', '--init-file' -ccontains $w) { $i++; continue }
-            if ($w -ceq '-c' -or $w -cmatch '^-[a-zA-Z]*c[a-zA-Z]*$') {
-                $k = $i + 1
-                if ($k -lt $Words.Count -and $Words[$k] -ceq '--') { $k++ }
-                if ($k -lt $Words.Count) { $scriptText = $Words[$k] }
-                break
-            }
-            if (-not $w.StartsWith('-') -and -not $w.StartsWith('+')) { break }
-        }
-        if ($null -ne $scriptText -and (Test-GuardWrapperScript -Script $scriptText -PowerShell $false -Role $Role -Depth ($Depth + 1))) {
-            return @{ Decision = 'deny'; Reason = $reason }
-        }
-        return $null
-    }
-    if ($base -match '^(pwsh|powershell)(\.exe)?$') {
-        $rest = $null
-        for ($i = 1; $i -lt $Words.Count; $i++) {
-            $w = $Words[$i]
-            $low = $w.ToLowerInvariant()
-            if ($low.Length -ge 2 -and $low.StartsWith('-e') -and '-encodedcommand'.StartsWith($low)) {
+            if (Test-GuardPwshEncodedFlag -Word $Words[$i]) {
                 return @{ Decision = 'deny'; Reason = $reason }
             }
-            if ($low -eq '-c' -or ($low.Length -ge 4 -and $low.StartsWith('-com') -and '-command'.StartsWith($low))) {
-                $rest = if ($i + 1 -lt $Words.Count) { [string[]]$Words[($i + 1)..($Words.Count - 1)] } else { [string[]]@() }
-                break
-            }
-            if ($low -eq '-f' -or $low -eq '-file') { break }
-            if ($script:PwshValueOpts -contains $low) { $i++; continue }
-            if (-not $w.StartsWith('-')) { break }
         }
-        if ($null -ne $rest -and (Test-GuardWrapperRest -Rest $rest -PowerShell $true -Role $Role -Depth ($Depth + 1))) {
-            return @{ Decision = 'deny'; Reason = $reason }
-        }
-        return $null
     }
-    if ($base -match '^cmd(\.exe)?$') {
-        $rest = $null
-        for ($i = 1; $i -lt $Words.Count; $i++) {
-            $w = $Words[$i]
-            $low = $w.ToLowerInvariant()
-            if ($low -eq '/c' -or $low -eq '/k') {
-                $rest = if ($i + 1 -lt $Words.Count) { [string[]]$Words[($i + 1)..($Words.Count - 1)] } else { [string[]]@() }
-                break
-            }
-            if (($low.StartsWith('/c') -or $low.StartsWith('/k')) -and $w.Length -gt 2) {
-                $tail = if ($i + 1 -lt $Words.Count) { [string[]]$Words[($i + 1)..($Words.Count - 1)] } else { [string[]]@() }
-                $rest = [string[]](@($w.Substring(2)) + $tail)
-                break
-            }
-            if (-not $w.StartsWith('/')) { break }
-        }
-        if ($null -ne $rest -and (Test-GuardWrapperRest -Rest $rest -PowerShell $true -Role $Role -Depth ($Depth + 1))) {
-            return @{ Decision = 'deny'; Reason = $reason }
-        }
-        return $null
+    if (Test-GuardWrapperText -Raw $RawAfter -Shell $shell) {
+        return @{ Decision = 'deny'; Reason = $reason }
     }
     return $null
 }
@@ -611,6 +719,9 @@ function Test-GuardGit {
     )
     if ($Role -and $script:ReadOnlyDenied -ccontains $Sub) {
         return @{ Decision = 'deny'; Reason = "guard: read-only-role: $Role may not run git $Sub" }
+    }
+    if ($Role -and $Sub -ceq 'config' -and (Test-GuardGitConfigAliasWrite -GitArgs $GitArgs)) {
+        return @{ Decision = 'deny'; Reason = "guard: read-only-role: $Role may not define git aliases" }
     }
     if ($Sub -ceq 'commit') {
         $branch = (Get-GuardRepoState -Cwd $Cwd).Branch
@@ -684,7 +795,7 @@ function Get-GuardDecision {
     if ($command -isnot [string]) { Write-GuardWarning -Message 'no tool_input.command in the payload; allowed'; return $null }
     $agent = ("$(Get-GuardProperty -Object $Hook -Name 'agent_type')" -split ':')[-1].Trim().ToLowerInvariant()
     $role = if ('scout', 'researcher', 'refuter' -contains $agent -or $agent.StartsWith('review-')) { $agent } else { '' }
-    if ($command -notmatch 'git' -and (-not $role -or $command -notmatch 'sh|cmd')) { return $null }
+    if ($command -notmatch 'git' -and (-not $role -or $command -notmatch 'sh|cmd|busybox')) { return $null }
     $cwd = Get-GuardProperty -Object $Hook -Name 'cwd'
     if ($cwd -isnot [string] -or -not $cwd) { $cwd = (Get-Location).ProviderPath }
     $protected = @("$env:ORC_PROTECTED_BRANCHES" -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -693,13 +804,22 @@ function Get-GuardDecision {
     $cdCommands = 'cd', 'set-location', 'sl', 'chdir', 'pushd', 'push-location'
     $subshells = New-Object -TypeName System.Collections.Stack
     $ask = $null
-    foreach ($seg in (Split-GuardCommand -Text $command -PowerShell $powerShellTool)) {
+    $spans = if ($role) { New-Object -TypeName System.Collections.ArrayList } else { $null }
+    $segments = Split-GuardCommand -Text $command -PowerShell $powerShellTool -Spans $spans
+    for ($idx = 0; $idx -lt $segments.Count; $idx++) {
+        $seg = $segments[$idx]
         if ($seg -is [string]) {
             if ($seg -eq '(') { $subshells.Push($cwd) } elseif ($subshells.Count) { $cwd = $subshells.Pop() }
             continue
         }
-        $words = Remove-GuardPrefix -Words $seg
-        if ($powerShellTool) { $words = Remove-GuardAssignment -Words $words }
+        if ($role -and (Test-GuardForbiddenGitEnv -Segment $seg -PowerShell $powerShellTool)) {
+            return @{ Decision = 'deny'; Reason = "guard: read-only-role: $role may not define git aliases" }
+        }
+        $words = Remove-GuardPrefix -Words $seg -ByBasename ([bool]$role)
+        if ($powerShellTool) {
+            $words = Remove-GuardAssignment -Words $words -ByBasename ([bool]$role)
+            if ($role) { $words = Remove-GuardPrefix -Words $words -ByBasename $true }
+        }
         if (-not $words.Count) { continue }
         if ($cdCommands -contains $words[0].ToLowerInvariant()) {
             $target = @($words | Select-Object -Skip 1 | Where-Object { $_ -notmatch '^-(path|literalpath)$' } | Select-Object -First 1)
@@ -707,11 +827,17 @@ function Get-GuardDecision {
             continue
         }
         if ($role) {
-            $wrapped = Test-GuardShellWrapper -Words $words -Role $role
+            $sp = $spans[$idx]
+            $shellIdx = $seg.Count - $words.Count
+            $rawAfter = if ($null -ne $sp -and $shellIdx -ge 0 -and $shellIdx -lt $sp.Ends.Count) {
+                $command.Substring($sp.Ends[$shellIdx], $sp.End - $sp.Ends[$shellIdx])
+            } elseif ($words.Count -gt 1) {
+                ($words[1..($words.Count - 1)] -join ' ')
+            } else { '' }
+            $wrapped = Test-GuardShellWrapper -Words $words -RawAfter $rawAfter -Role $role
             if ($wrapped) { return $wrapped }
         }
-        $exe = $words[0].Replace('\', '/')
-        if ($exe.Substring($exe.LastIndexOf('/') + 1) -notmatch '^git(\.exe)?$') { continue }
+        if ((Get-GuardBasename -Word $words[0]) -ne 'git') { continue }
         $dir = $cwd
         $i = 1
         while ($i -lt $words.Count -and $words[$i].StartsWith('-')) {
@@ -723,21 +849,21 @@ function Get-GuardDecision {
             } elseif ($o -ceq '-c') {
                 $i++
                 $val = if ($i -lt $words.Count) { $words[$i] } else { '' }
-                if ($role -and (Test-GuardGitAlias -Value $val)) {
+                if ($role -and (Test-GuardGitForbiddenConfig -Value $val)) {
                     return @{ Decision = 'deny'; Reason = "guard: read-only-role: $role may not define git aliases" }
                 }
             } elseif ($o.StartsWith('-c', [System.StringComparison]::Ordinal) -and $o.Length -gt 2) {
-                if ($role -and (Test-GuardGitAlias -Value $o.Substring(2))) {
+                if ($role -and (Test-GuardGitForbiddenConfig -Value $o.Substring(2))) {
                     return @{ Decision = 'deny'; Reason = "guard: read-only-role: $role may not define git aliases" }
                 }
             } elseif ($o -ceq '--config-env') {
                 $i++
                 $val = if ($i -lt $words.Count) { $words[$i] } else { '' }
-                if ($role -and (Test-GuardGitAlias -Value $val)) {
+                if ($role -and (Test-GuardGitForbiddenConfig -Value $val)) {
                     return @{ Decision = 'deny'; Reason = "guard: read-only-role: $role may not define git aliases" }
                 }
             } elseif ($o.StartsWith('--config-env=', [System.StringComparison]::Ordinal)) {
-                if ($role -and (Test-GuardGitAlias -Value $o.Substring(13))) {
+                if ($role -and (Test-GuardGitForbiddenConfig -Value $o.Substring(13))) {
                     return @{ Decision = 'deny'; Reason = "guard: read-only-role: $role may not define git aliases" }
                 }
             } elseif ('--git-dir', '--work-tree', '--namespace', '--exec-path' -ccontains $o) { $i++ }
