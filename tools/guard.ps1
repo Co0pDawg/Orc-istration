@@ -51,14 +51,15 @@ function Get-GuardProperty {
 # backslash is literal (Windows paths); here-strings (@' '@, @" "@) are one word; <# #> is a comment; an unquoted { or
 # } ends the command before it, so the first command inside try {, ForEach-Object {, if (...) {, & { or }else{ is
 # judged on its own, while ${name} and @{ } stay words.
-# Read-only path: Spans gets each segment's word ends and end offset, and AnsiC reads Bash $'...' as quotes.
+# Read-only path: Spans gets each segment's word ends and end offset, and with ReadOnly Bash $'...' is read as quotes and
+# an unquoted > or < (with any fd digits or & before it) ends the word before it.
 function Split-GuardCommand {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][AllowEmptyString()][string]$Text,
         [bool]$PowerShell,
         [System.Collections.ArrayList]$Spans = $null,
-        [bool]$AnsiC = $false
+        [bool]$ReadOnly = $false
     )
     $segments = New-Object -TypeName System.Collections.ArrayList
     $words = New-Object -TypeName System.Collections.ArrayList
@@ -223,8 +224,15 @@ function Split-GuardCommand {
             [void]$word.Append($next); $i++; $inWord = $true
         } elseif ($c -eq "'" -or $c -eq '"') {
             $quote = $c; $inWord = $true
-        } elseif ($AnsiC -and -not $PowerShell -and $c -eq '$' -and $next -eq "'") {
+        } elseif ($ReadOnly -and -not $PowerShell -and $c -eq '$' -and $next -eq "'") {
             $inWord = $true
+        } elseif ($ReadOnly -and -not $braces -and $inWord -and ($c -eq '>' -or $c -eq '<' -or ($c -eq '&' -and $next -eq '>')) -and
+            $word.ToString() -notmatch '^[0-9&*]*[<>]*$') {
+            # Read-only path: a redirection operator ends the word it is glued to; trailing fd digits stay with it.
+            $w = $word.ToString()
+            $fd = [regex]::Match($w, '[0-9]*$').Value
+            [void]$words.Add($w.Substring(0, $w.Length - $fd.Length)); if ($null -ne $Spans) { $wordEnds.Add($i) }
+            [void]$word.Clear(); [void]$word.Append($fd).Append($c); $inWord = $true
         } elseif ($c -eq '&' -and ($prev -eq '>' -or $prev -eq '<' -or $next -eq '>')) {
             # A redirection (2>&1, &>file), not a separator.
             [void]$word.Append($c); $inWord = $true
@@ -646,8 +654,8 @@ function Get-GuardRawText {
 }
 
 # Read-only roles only: the texts a shell wrapper may run, each with the parser to read it (PowerShell for pwsh and
-# powershell): each word after the shell word, and the raw text from each of those words to the end of the segment.
-# For cmd, ^ escapes and a leading /c, /k or /r are dropped.
+# powershell): each word after the shell word other than a redirection, and the raw text from each of those words to
+# the end of the segment. For cmd, ^ escapes and a leading /c, /k or /r are dropped.
 function Get-GuardWrapperCandidate {
     [CmdletBinding()]
     param(
@@ -661,6 +669,11 @@ function Get-GuardWrapperCandidate {
     $ps = $Shell -eq 'pwsh' -or $Shell -eq 'powershell'
     $out = New-Object -TypeName System.Collections.ArrayList
     for ($j = 1; $j -lt $Words.Count; $j++) {
+        # A redirection is no command (a bare operator also takes its target); a <<< here-string is kept.
+        if ($Words[$j] -match '^(\d|\*|&)?>>?|^<(?!<)') {
+            if ($Matches[0] -ceq $Words[$j]) { $j++ }
+            continue
+        }
         foreach ($t in @($Words[$j], (Get-GuardRawText -Command $Command -Span $Span -Segment $Segment -Index ($ShellIndex + $j)))) {
             $v = if ($Shell -eq 'cmd') { $t.Replace('^', '').TrimStart() -replace '^//?[ckr]', '' } else { $t }
             if ($v.Trim()) { [void]$out.Add(@{ Text = $v; PowerShell = $ps }) }
@@ -787,7 +800,7 @@ function Get-GuardTextDecision {
     $subshells = New-Object -TypeName System.Collections.Stack
     $ask = $null
     $spans = if ($role) { New-Object -TypeName System.Collections.ArrayList } else { $null }
-    $segments = Split-GuardCommand -Text $Text -PowerShell $PowerShell -Spans $spans -AnsiC ([bool]$role)
+    $segments = Split-GuardCommand -Text $Text -PowerShell $PowerShell -Spans $spans -ReadOnly ([bool]$role)
     for ($idx = 0; $idx -lt $segments.Count; $idx++) {
         $seg = $segments[$idx]
         if ($seg -is [string]) {

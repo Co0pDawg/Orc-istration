@@ -391,6 +391,14 @@ const CASES = [
   { name: '24: scout may not run git commit via exec /bin/bash -c', cwd: 'wt', agent: 'scout', cmd: 'exec /bin/bash -c "git commit -m x"', expect: 'deny', reason: /scout may not run git through a shell wrapper/ },
   { name: '24: scout may not run git commit via /usr/bin/nohup bash -c', cwd: 'wt', agent: 'scout', cmd: '/usr/bin/nohup bash -c "git commit -m x"', expect: 'deny', reason: /scout may not run git through a shell wrapper/ },
   { name: '25: scout may not run glued cmd /cgit commit inside bash -c', cwd: 'wt', agent: 'scout', cmd: `bash -c 'cmd /cgit commit -m x'`, expect: 'deny', reason: /scout may not run git through a shell wrapper/ },
+  { name: '13: scout may not set GIT_CONFIG_PARAMETERS+=', cwd: 'wt', agent: 'scout', cmd: `GIT_CONFIG_PARAMETERS+="'alias.c=commit'" git c -m x`, expect: 'deny', reason: /scout may not define git aliases/ },
+  // A redirection glued to the quoted text after the shell word ends that word.
+  { name: 'scout may not run bash -c "git commit">/dev/null 2>&1', cwd: 'wt', agent: 'scout', cmd: 'bash -c "git commit">/dev/null 2>&1', expect: 'deny', reason: /scout may not run git through a shell wrapper/ },
+  { name: 'scout may not run bash -c "git commit"2>&1', cwd: 'wt', agent: 'scout', cmd: 'bash -c "git commit"2>&1', expect: 'deny', reason: /scout may not run git through a shell wrapper/ },
+  { name: 'scout may not run sh -c "git commit"<x', cwd: 'wt', agent: 'scout', cmd: 'sh -c "git commit"<x', expect: 'deny', reason: /scout may not run git through a shell wrapper/ },
+  { name: 'scout may not run bash -c "git commit"&>/dev/null', cwd: 'wt', agent: 'scout', cmd: 'bash -c "git commit"&>/dev/null', expect: 'deny', reason: /scout may not run git through a shell wrapper/ },
+  { name: 'scout may not run pwsh -c "git commit">$null in PowerShell tool', tool: 'PowerShell', cwd: 'wt', agent: 'scout', cmd: 'pwsh -c "git commit">$null', expect: 'deny', reason: /scout may not run git through a shell wrapper/ },
+  { name: 'scout may run bash -c "git log">/dev/null', cwd: 'wt', agent: 'scout', cmd: 'bash -c "git log">/dev/null', expect: 'allow' },
   // The re-parse keeps quoted arguments whole, so a denied verb inside a git log pattern is no false positive.
   { name: "scout may run bash -c git log --grep 'git commit'", cwd: 'wt', agent: 'scout', cmd: `bash -c "git log --grep 'git commit'"`, expect: 'allow' },
   { name: 'scout may run bash -c npm test', cwd: 'wt', agent: 'scout', cmd: 'bash -c "npm test"', expect: 'allow' },

@@ -43,8 +43,9 @@ export function protectedBranches(env) {
 // escapes; backslash is literal (Windows paths); here-strings (@' '@, @" "@) are one word; `<# #>` is a comment; an
 // unquoted `{` or `}` ends the command before it, so the first command inside `try {`, `ForEach-Object {`,
 // `if (...) {`, `& {` or `}else{` is judged on its own, while `${name}` and `@{ }` stay words.
-// Read-only path: `spans` gets each segment's word ends and end offset, and `ansiC` reads Bash `$'...'` as quotes.
-export function splitCommand(text, powershell, spans = null, ansiC = false) {
+// Read-only path: `spans` gets each segment's word ends and end offset, and with `readOnly` Bash `$'...'` is read as
+// quotes and an unquoted `>` or `<` (with any fd digits or `&` before it) ends the word before it.
+export function splitCommand(text, powershell, spans = null, readOnly = false) {
   const n = text.length;
   const segments = [];
   let words = [];
@@ -90,6 +91,15 @@ export function splitCommand(text, powershell, spans = null, ansiC = false) {
   const pushMarker = (m) => {
     segments.push(m);
     if (spans) spans.push(null);
+  };
+  // Read-only path: before a redirection operator, end the word it is glued to, keeping trailing fd digits with it.
+  const splitRedirect = (pos) => {
+    if (!readOnly || braces || !inWord || /^[0-9&*]*[<>]*$/.test(word)) return;
+    const fd = /[0-9]*$/.exec(word)[0];
+    word = word.slice(0, word.length - fd.length);
+    endWord(pos);
+    word = fd;
+    inWord = true;
   };
   const newlineAfter = (k) => (text[k] === '\n' ? 1 : text[k] === '\r' && text[k + 1] === '\n' ? 2 : 0);
   for (let i = 0; i < n; i++) {
@@ -199,10 +209,11 @@ export function splitCommand(text, powershell, spans = null, ansiC = false) {
     } else if (c === "'" || c === '"') {
       quote = c;
       inWord = true;
-    } else if (ansiC && !powershell && c === '$' && text[i + 1] === "'") {
+    } else if (readOnly && !powershell && c === '$' && text[i + 1] === "'") {
       inWord = true;
     } else if (c === '&' && (text[i - 1] === '>' || text[i - 1] === '<' || text[i + 1] === '>')) {
       // A redirection (2>&1, &>file), not a separator.
+      if (text[i + 1] === '>') splitRedirect(i);
       word += c;
       inWord = true;
     } else if (powershell && c === '{') {
@@ -263,6 +274,10 @@ export function splitCommand(text, powershell, spans = null, ansiC = false) {
       }
     } else if (c === ' ' || c === '\t') {
       endWord(i);
+    } else if (c === '>' || c === '<') {
+      splitRedirect(i);
+      word += c;
+      inWord = true;
     } else {
       word += c;
       inWord = true;
@@ -563,13 +578,21 @@ export function decide(hook, env, warn = () => {}, platform = process.platform) 
 }
 
 // Read-only roles only: the texts a shell wrapper may run, each with the parser to read it (true for PowerShell):
-// each word after the shell word, and the raw text from each of those words to the end of the segment. For cmd, ^
-// escapes and a leading /c, /k or /r are dropped.
+// each word after the shell word other than a redirection, and the raw text from each of those words to the end of
+// the segment. For cmd, ^ escapes and a leading /c, /k or /r are dropped.
 function wrapperCandidates(shell, words, rawFrom, shellIdx) {
   const ps = shell === 'pwsh' || shell === 'powershell';
   const fix = shell === 'cmd' ? (t) => t.replace(/\^/g, '').trimStart().replace(/^\/\/?[ckr]/i, '') : (t) => t;
   const out = [];
-  for (let j = 1; j < words.length; j++) out.push([fix(words[j]), ps], [fix(rawFrom(shellIdx + j)), ps]);
+  for (let j = 1; j < words.length; j++) {
+    // A redirection is no command (a bare operator also takes its target); a <<< here-string is kept.
+    const r = /^(\d|\*|&)?>>?|^<(?!<)/.exec(words[j]);
+    if (r) {
+      if (r[0] === words[j]) j++;
+      continue;
+    }
+    out.push([fix(words[j]), ps], [fix(rawFrom(shellIdx + j)), ps]);
+  }
   return out.filter(([t]) => t.trim());
 }
 
