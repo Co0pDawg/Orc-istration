@@ -5,7 +5,8 @@ A PreToolUse hook on Bash|PowerShell that enforces the rulebook's hard git rules
 .DESCRIPTION
 Deny: git commit on a protected branch, git push to a protected branch, git stash (other than list/show) in a linked
 worktree, and git commit, push, merge, rebase, reset, clean, stash, rm, mv, checkout, switch, restore, pull,
-cherry-pick, revert and am from read-only roles (scout, researcher, refuter, review-*). Ask: force-push and
+cherry-pick, revert and am from read-only roles (scout, researcher, refuter, review-*), directly, through a shell
+wrapper (including PowerShell -EncodedCommand/-e), or by defining a git alias (-c alias.*). Ask: force-push and
 git add -A|--all|. . Protected branches: main, develop, master, or ORC_PROTECTED_BRANCHES (comma list).
 
 It reads the command text only, so it is a seat belt, not a sandbox. Any failure exits 0 with one stderr line: a
@@ -438,6 +439,166 @@ function Get-GuardShortFlag {
     return ''
 }
 
+$script:ReadOnlyDenied = @('commit', 'push', 'merge', 'rebase', 'reset', 'clean', 'stash', 'rm', 'mv', 'checkout', 'switch', 'restore', 'pull', 'cherry-pick', 'revert', 'am')
+$script:PwshValueOpts = @(
+    '-executionpolicy', '-ep', '-windowstyle', '-w', '-workingdirectory', '-wd',
+    '-inputformat', '-if', '-outputformat', '-of', '-version', '-v',
+    '-settingsfile', '-configurationname', '-custompipename'
+)
+
+function Test-GuardGitAlias {
+    [CmdletBinding()]
+    param([AllowEmptyString()][string]$Value)
+    return ($Value -match '^alias\.')
+}
+
+function Test-GuardWrapperSegment {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][AllowEmptyString()][string[]]$Segment,
+        [bool]$PowerShell,
+        [Parameter(Mandatory)][string]$Role,
+        [int]$Depth
+    )
+    $words = Remove-GuardPrefix -Words $Segment
+    if ($PowerShell) { $words = Remove-GuardAssignment -Words $words }
+    if (-not $words.Count) { return $false }
+    $exe = $words[0].Replace('\', '/')
+    if ($exe.Substring($exe.LastIndexOf('/') + 1) -match '^git(\.exe)?$') {
+        $i = 1
+        while ($i -lt $words.Count -and $words[$i].StartsWith('-')) {
+            $o = $words[$i]
+            if ($o -ceq '-c') {
+                $i++
+                $val = if ($i -lt $words.Count) { $words[$i] } else { '' }
+                if (Test-GuardGitAlias -Value $val) { return $true }
+            } elseif ($o.StartsWith('-c', [System.StringComparison]::Ordinal) -and $o.Length -gt 2) {
+                if (Test-GuardGitAlias -Value $o.Substring(2)) { return $true }
+            } elseif ($o -ceq '--config-env') {
+                $i++
+                $val = if ($i -lt $words.Count) { $words[$i] } else { '' }
+                if (Test-GuardGitAlias -Value $val) { return $true }
+            } elseif ($o.StartsWith('--config-env=', [System.StringComparison]::Ordinal)) {
+                if (Test-GuardGitAlias -Value $o.Substring(13)) { return $true }
+            } elseif ('-C', '--git-dir', '--work-tree', '--namespace', '--exec-path' -ccontains $o) {
+                $i++
+            }
+            $i++
+        }
+        if ($i -lt $words.Count -and $script:ReadOnlyDenied -ccontains $words[$i]) { return $true }
+        return $false
+    }
+    return ($null -ne (Test-GuardShellWrapper -Words $words -Role $Role -Depth $Depth))
+}
+
+function Test-GuardWrapperScript {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Script,
+        [bool]$PowerShell,
+        [Parameter(Mandatory)][string]$Role,
+        [int]$Depth
+    )
+    foreach ($seg in (Split-GuardCommand -Text $Script -PowerShell $PowerShell)) {
+        if ($seg -is [string]) { continue }
+        if (Test-GuardWrapperSegment -Segment $seg -PowerShell $PowerShell -Role $Role -Depth $Depth) { return $true }
+    }
+    return $false
+}
+
+function Test-GuardWrapperRest {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][AllowEmptyString()][string[]]$Rest,
+        [bool]$PowerShell,
+        [Parameter(Mandatory)][string]$Role,
+        [int]$Depth
+    )
+    if (-not $Rest.Count) { return $false }
+    if ($Rest.Count -eq 1) {
+        return (Test-GuardWrapperScript -Script $Rest[0] -PowerShell $PowerShell -Role $Role -Depth $Depth)
+    }
+    if (Test-GuardWrapperSegment -Segment $Rest -PowerShell $PowerShell -Role $Role -Depth $Depth) { return $true }
+    return (Test-GuardWrapperScript -Script ($Rest -join ' ') -PowerShell $PowerShell -Role $Role -Depth $Depth)
+}
+
+# Read-only roles only: denies shell wrappers whose script runs a denied git verb (or defines a git alias),
+# and denies PowerShell -EncodedCommand / -e outright.
+function Test-GuardShellWrapper {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][AllowEmptyString()][string[]]$Words,
+        [AllowEmptyString()][string]$Role,
+        [int]$Depth = 0
+    )
+    if (-not $Role -or -not $Words.Count -or $Depth -gt 3) { return $null }
+    $exe = $Words[0].Replace('\', '/')
+    $base = $exe.Substring($exe.LastIndexOf('/') + 1).ToLowerInvariant()
+    $reason = "guard: read-only-role: $Role may not run git through a shell wrapper"
+    if ($base -match '^(sh|bash|zsh|dash)(\.exe)?$') {
+        $scriptText = $null
+        for ($i = 1; $i -lt $Words.Count; $i++) {
+            $w = $Words[$i]
+            if ($w -ceq '--' -or $w -ceq '-') { break }
+            if ('-o', '+o', '--rcfile', '--init-file' -ccontains $w) { $i++; continue }
+            if ($w -ceq '-c' -or $w -cmatch '^-[a-zA-Z]*c[a-zA-Z]*$') {
+                $k = $i + 1
+                if ($k -lt $Words.Count -and $Words[$k] -ceq '--') { $k++ }
+                if ($k -lt $Words.Count) { $scriptText = $Words[$k] }
+                break
+            }
+            if (-not $w.StartsWith('-') -and -not $w.StartsWith('+')) { break }
+        }
+        if ($null -ne $scriptText -and (Test-GuardWrapperScript -Script $scriptText -PowerShell $false -Role $Role -Depth ($Depth + 1))) {
+            return @{ Decision = 'deny'; Reason = $reason }
+        }
+        return $null
+    }
+    if ($base -match '^(pwsh|powershell)(\.exe)?$') {
+        $rest = $null
+        for ($i = 1; $i -lt $Words.Count; $i++) {
+            $w = $Words[$i]
+            $low = $w.ToLowerInvariant()
+            if ($low.Length -ge 2 -and $low.StartsWith('-e') -and '-encodedcommand'.StartsWith($low)) {
+                return @{ Decision = 'deny'; Reason = $reason }
+            }
+            if ($low -eq '-c' -or ($low.Length -ge 4 -and $low.StartsWith('-com') -and '-command'.StartsWith($low))) {
+                $rest = if ($i + 1 -lt $Words.Count) { [string[]]$Words[($i + 1)..($Words.Count - 1)] } else { [string[]]@() }
+                break
+            }
+            if ($low -eq '-f' -or $low -eq '-file') { break }
+            if ($script:PwshValueOpts -contains $low) { $i++; continue }
+            if (-not $w.StartsWith('-')) { break }
+        }
+        if ($null -ne $rest -and (Test-GuardWrapperRest -Rest $rest -PowerShell $true -Role $Role -Depth ($Depth + 1))) {
+            return @{ Decision = 'deny'; Reason = $reason }
+        }
+        return $null
+    }
+    if ($base -match '^cmd(\.exe)?$') {
+        $rest = $null
+        for ($i = 1; $i -lt $Words.Count; $i++) {
+            $w = $Words[$i]
+            $low = $w.ToLowerInvariant()
+            if ($low -eq '/c' -or $low -eq '/k') {
+                $rest = if ($i + 1 -lt $Words.Count) { [string[]]$Words[($i + 1)..($Words.Count - 1)] } else { [string[]]@() }
+                break
+            }
+            if (($low.StartsWith('/c') -or $low.StartsWith('/k')) -and $w.Length -gt 2) {
+                $tail = if ($i + 1 -lt $Words.Count) { [string[]]$Words[($i + 1)..($Words.Count - 1)] } else { [string[]]@() }
+                $rest = [string[]](@($w.Substring(2)) + $tail)
+                break
+            }
+            if (-not $w.StartsWith('/')) { break }
+        }
+        if ($null -ne $rest -and (Test-GuardWrapperRest -Rest $rest -PowerShell $true -Role $Role -Depth ($Depth + 1))) {
+            return @{ Decision = 'deny'; Reason = $reason }
+        }
+        return $null
+    }
+    return $null
+}
+
 # One git invocation: returns @{Decision; Reason} or $null.
 function Test-GuardGit {
     [CmdletBinding()]
@@ -448,8 +609,7 @@ function Test-GuardGit {
         [Parameter(Mandatory)][string[]]$Protected,
         [AllowEmptyString()][string]$Role
     )
-    $readOnlyDenied = 'commit', 'push', 'merge', 'rebase', 'reset', 'clean', 'stash', 'rm', 'mv', 'checkout', 'switch', 'restore', 'pull', 'cherry-pick', 'revert', 'am'
-    if ($Role -and $readOnlyDenied -ccontains $Sub) {
+    if ($Role -and $script:ReadOnlyDenied -ccontains $Sub) {
         return @{ Decision = 'deny'; Reason = "guard: read-only-role: $Role may not run git $Sub" }
     }
     if ($Sub -ceq 'commit') {
@@ -522,13 +682,13 @@ function Get-GuardDecision {
     param($Hook)
     $command = Get-GuardProperty -Object (Get-GuardProperty -Object $Hook -Name 'tool_input') -Name 'command'
     if ($command -isnot [string]) { Write-GuardWarning -Message 'no tool_input.command in the payload; allowed'; return $null }
-    if ($command -notmatch 'git') { return $null }
+    $agent = ("$(Get-GuardProperty -Object $Hook -Name 'agent_type')" -split ':')[-1].Trim().ToLowerInvariant()
+    $role = if ('scout', 'researcher', 'refuter' -contains $agent -or $agent.StartsWith('review-')) { $agent } else { '' }
+    if ($command -notmatch 'git' -and (-not $role -or $command -notmatch 'sh|cmd')) { return $null }
     $cwd = Get-GuardProperty -Object $Hook -Name 'cwd'
     if ($cwd -isnot [string] -or -not $cwd) { $cwd = (Get-Location).ProviderPath }
     $protected = @("$env:ORC_PROTECTED_BRANCHES" -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     if (-not $protected.Count) { $protected = @('main', 'develop', 'master') }
-    $agent = ("$(Get-GuardProperty -Object $Hook -Name 'agent_type')" -split ':')[-1].Trim().ToLowerInvariant()
-    $role = if ('scout', 'researcher', 'refuter' -contains $agent -or $agent.StartsWith('review-')) { $agent } else { '' }
     $powerShellTool = "$(Get-GuardProperty -Object $Hook -Name 'tool_name')" -ceq 'PowerShell'
     $cdCommands = 'cd', 'set-location', 'sl', 'chdir', 'pushd', 'push-location'
     $subshells = New-Object -TypeName System.Collections.Stack
@@ -546,6 +706,10 @@ function Get-GuardDecision {
             if ($target.Count -and $target[0] -ne '-') { $cwd = Resolve-GuardDirectory -Base $cwd -Dir $target[0] }
             continue
         }
+        if ($role) {
+            $wrapped = Test-GuardShellWrapper -Words $words -Role $role
+            if ($wrapped) { return $wrapped }
+        }
         $exe = $words[0].Replace('\', '/')
         if ($exe.Substring($exe.LastIndexOf('/') + 1) -notmatch '^git(\.exe)?$') { continue }
         $dir = $cwd
@@ -556,7 +720,27 @@ function Get-GuardDecision {
                 $i++
                 $target = if ($i -lt $words.Count) { $words[$i] } else { '.' }
                 $dir = Resolve-GuardDirectory -Base $dir -Dir $target
-            } elseif ('-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env' -ccontains $o) { $i++ }
+            } elseif ($o -ceq '-c') {
+                $i++
+                $val = if ($i -lt $words.Count) { $words[$i] } else { '' }
+                if ($role -and (Test-GuardGitAlias -Value $val)) {
+                    return @{ Decision = 'deny'; Reason = "guard: read-only-role: $role may not define git aliases" }
+                }
+            } elseif ($o.StartsWith('-c', [System.StringComparison]::Ordinal) -and $o.Length -gt 2) {
+                if ($role -and (Test-GuardGitAlias -Value $o.Substring(2))) {
+                    return @{ Decision = 'deny'; Reason = "guard: read-only-role: $role may not define git aliases" }
+                }
+            } elseif ($o -ceq '--config-env') {
+                $i++
+                $val = if ($i -lt $words.Count) { $words[$i] } else { '' }
+                if ($role -and (Test-GuardGitAlias -Value $val)) {
+                    return @{ Decision = 'deny'; Reason = "guard: read-only-role: $role may not define git aliases" }
+                }
+            } elseif ($o.StartsWith('--config-env=', [System.StringComparison]::Ordinal)) {
+                if ($role -and (Test-GuardGitAlias -Value $o.Substring(13))) {
+                    return @{ Decision = 'deny'; Reason = "guard: read-only-role: $role may not define git aliases" }
+                }
+            } elseif ('--git-dir', '--work-tree', '--namespace', '--exec-path' -ccontains $o) { $i++ }
             $i++
         }
         if ($i -ge $words.Count) { continue }

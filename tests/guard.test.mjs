@@ -236,6 +236,26 @@ const CASES = [
   { name: 'git -C ~/repo commit on main', cwd: 'wt', cmd: 'git -C ~/repo commit -m x', env: () => ({ HOME: R.root, USERPROFILE: R.root }), expect: 'deny', reason: /commit on main/ },
   // A deny after an ask in one command wins.
   { name: 'add -A, then commit on main', cwd: 'main', cmd: 'git add -A && git commit -m x', expect: 'deny', reason: /commit on main/ },
+  // Read-only-role shell-wrapper and git-alias bypasses; non-read-only roles and main session are unchanged.
+  { name: 'read-only role may run sh -c git status', cwd: 'wt', agent: 'scout', cmd: 'sh -c "git status"', expect: 'allow' },
+  { name: 'read-only role may run bash -c ls', cwd: 'wt', agent: 'scout', cmd: 'bash -c "ls"', expect: 'allow' },
+  { name: 'builder may run sh -c git commit', cwd: 'wt', agent: 'builder', cmd: 'sh -c "git commit -m x"', expect: 'allow' },
+  { name: 'main session may run sh -c git commit', cwd: 'wt', cmd: 'sh -c "git commit -m x"', expect: 'allow' },
+  { name: 'scout may not run git commit via sh -c', cwd: 'wt', agent: 'scout', cmd: 'sh -c "git commit -m x"', expect: 'deny', reason: /guard: read-only-role: scout may not run git through a shell wrapper/ },
+  { name: 'refuter may not run git push via pwsh -Command', cwd: 'wt', agent: 'refuter', cmd: 'pwsh -Command "git push"', expect: 'deny', reason: /guard: read-only-role: refuter may not run git through a shell wrapper/ },
+  { name: 'scout may not run git reset via cmd /c', cwd: 'wt', agent: 'scout', cmd: 'cmd /c git reset --hard', expect: 'deny', reason: /guard: read-only-role: scout may not run git through a shell wrapper/ },
+  { name: 'scout may not run git -C checkout via bash -c', cwd: 'wt', agent: 'scout', cmd: "bash -c 'cd x && git -C y checkout main'", expect: 'deny', reason: /guard: read-only-role: scout may not run git through a shell wrapper/ },
+  { name: 'review-code-explorer may not run powershell -EncodedCommand', cwd: 'wt', agent: 'review-code-explorer', cmd: 'powershell -EncodedCommand AAAA', expect: 'deny', reason: /guard: read-only-role: review-code-explorer may not run git through a shell wrapper/ },
+  { name: 'researcher may not run pwsh -e', cwd: 'wt', agent: 'researcher', cmd: 'pwsh -e AAAA', expect: 'deny', reason: /guard: read-only-role: researcher may not run git through a shell wrapper/ },
+  { name: 'scout may not run git revert via zsh -c with global -c', cwd: 'wt', agent: 'scout', cmd: '/bin/zsh -c "git -c user.name=x revert HEAD"', expect: 'deny', reason: /guard: read-only-role: scout may not run git through a shell wrapper/ },
+  { name: 'scout may not run git clean via /usr/bin/dash -c', cwd: 'wt', agent: 'scout', cmd: '/usr/bin/dash -c "git clean -fd"', expect: 'deny', reason: /guard: read-only-role: scout may not run git through a shell wrapper/ },
+  { name: 'scout may not run git merge via cmd.exe /k', tool: 'PowerShell', cwd: 'wt', agent: 'scout', cmd: 'C:\\Windows\\System32\\cmd.exe /k "git merge main"', expect: 'deny', reason: /guard: read-only-role: scout may not run git through a shell wrapper/ },
+  { name: 'refuter may not run git stash via powershell.exe -c', cwd: 'wt', agent: 'refuter', cmd: 'powershell.exe -NoProfile -c "git stash"', expect: 'deny', reason: /guard: read-only-role: refuter may not run git through a shell wrapper/ },
+  { name: 'scout may not define git alias via -c', cwd: 'wt', agent: 'scout', cmd: 'git -c alias.c=commit c -m x', expect: 'deny', reason: /guard: read-only-role: scout may not define git aliases/ },
+  { name: 'scout may not define git alias via glued -c', cwd: 'wt', agent: 'scout', cmd: 'git -calias.c=commit c -m x', expect: 'deny', reason: /guard: read-only-role: scout may not define git aliases/ },
+  { name: 'scout may run git -c non-alias status', cwd: 'wt', agent: 'scout', cmd: 'git -c user.name=x status', expect: 'allow' },
+  { name: 'builder may define git alias via -c', cwd: 'wt', agent: 'builder', cmd: 'git -c alias.c=commit c -m x', expect: 'allow' },
+  { name: 'main session may run powershell -EncodedCommand', cwd: 'wt', cmd: 'powershell -EncodedCommand AAAA', expect: 'allow' },
 ];
 
 function payload(c) {
@@ -400,6 +420,10 @@ test('both example files wire the guard on PreToolUse for Bash and PowerShell; s
   assert.match(ps.command, /^powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "/);
   const example = JSON.parse(fs.readFileSync(path.join(REPO, 'adapters', 'claude-code', 'settings.example.json'), 'utf8'));
   assert.deepEqual(example.permissions.deny, ['Read(.env)', 'Read(.env.*)', 'Read(**/.credentials.json)', 'Read(~/.claude/.credentials.json)']);
+  for (const key of ['ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL']) {
+    assert.strictEqual(typeof example.env?.[key], 'string', `settings.example.json sets env.${key}`);
+    assert.ok(example.env[key].length > 0, `settings.example.json env.${key} is non-empty`);
+  }
 });
 
 // ---------- Antigravity PreToolUse payloads ----------

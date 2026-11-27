@@ -71,7 +71,7 @@ That refuter pass cost about 91k tokens and 12 minutes. Without it, a test insta
 
 The builder keeps web fetch and search for the docs its orders name: in Claude Code a role without every capability gets a tool allowlist and would lose the board tool.
 
-Six more roles (`review-*`) make up the [review panel](#review-panel) the Full review tier runs.
+Six more roles (`review-*`) make up the [review panel](#review-panel) the Full review tier runs. Every read-only role (`scout`, `researcher`, `refuter`, `review-*`) describes its sandbox in its prompt (named files and URLs read-only plus the scratch path, and for `refuter` its throwaway mutation worktree and board progress), forbids reading credentials or secrets, and reports blocked commands as `BLOCKED` instead of routing around them.
 
 **The marching orders.** Every dispatch carries the same eleven items, in order (scouts and researchers stop at 8):
 
@@ -203,7 +203,7 @@ Every key and rule: [docs/cli.md](docs/cli.md#shared-state-orc).
 | `models.json` | Tier to model, per tool; `~/.orc/models.json` overrides it for install, sync, status, dispatch, doctor and queue, then `models.local.json` (untracked) for those and build |
 | `adapters/<tool>.mjs`, `.notes.md` | One adapter per tool: format, install paths, gaps, notes |
 | `core/procedures.mjs` | The procedure catalogue: the five routines, six workflows and three review procedures the adapters generate as Claude Code skills and commands and Antigravity skills; add a procedure here |
-| `adapters/claude-code/` | Claude-only static assets: `skills/orc-permissions/` (installed by `install --tool claude-code` and `sync`), plus `settings.example.json` (hooks, status line, plugins and `permissions.deny`) and `hooks.node.example.json` (`hooks --node`) |
+| `adapters/claude-code/` | Claude-only static assets: `skills/orc-permissions/` (installed by `install --tool claude-code` and `sync`), plus `settings.example.json` (hooks, status line, plugins, `permissions.deny` and `env` model pins) and `hooks.node.example.json` (`hooks --node`) |
 | `tools/orc.mjs`, `tools/lib/` | Generator and installer: `build`, `check`, `sync`, `golden`, `install`, `uninstall`, `status`, `models`; method tooling: `brief`, `review-tier`, `pr-size`, `text-check`, `poll`, `now`, `costlog`, `dispatch`, `doctor`, `bench`, `queue`, `hooks`, `standards`; review panel: `calibration`, `corpus`, `metrics`; `help` |
 | `tests/` | `npm test`: golden files per tool (`node tools/orc.mjs golden` regenerates them; `check` compares against them), install, check, tooling, standards and review-panel tool tests, the `bench` tests (`tests/bench.test.mjs`, over the replay cases in `tests/fixtures/bench/`) and the `queue` tests (`tests/queue.test.mjs`), and the sprint tests (theme tokens and contrast, the theme picker, `make-story.mjs` and the story page) |
 | `CONTRIBUTING.md` | How to change this repo: sources vs generated files, the edit loop, traps |
@@ -305,7 +305,7 @@ It blocks (the reason goes back to the agent):
 - `git commit` while the current branch is protected;
 - `git push` to a protected branch: an explicit refspec (`origin main`, `HEAD:main`), `--all` when a protected branch exists locally, `--mirror`, or a push with no refspec while on one (`--tags` alone pushes only tags and is allowed);
 - `git stash` other than `list` and `show` in a linked worktree, because every worktree shares one stash stack;
-- for the read-only roles (`scout`, `researcher`, `refuter`, `review-*`, named by Claude Code's `agent_type`; Claude Code only, because Antigravity's hook payload carries no agent identity): `git commit`, `push`, `merge`, `rebase`, `reset`, `clean`, `stash`, `rm`, `mv`, `checkout`, `switch`, `restore`, `pull`, `cherry-pick`, `revert` and `am`. They keep `git worktree add|remove`, `git apply`, `git diff`, `log`, `show` and `status`, so a refuter can still try mutations in a throwaway worktree.
+- for the read-only roles (`scout`, `researcher`, `refuter`, `review-*`, named by Claude Code's `agent_type`; Claude Code only, because Antigravity's hook payload carries no agent identity): `git commit`, `push`, `merge`, `rebase`, `reset`, `clean`, `stash`, `rm`, `mv`, `checkout`, `switch`, `restore`, `pull`, `cherry-pick`, `revert` and `am`, whether run directly or through a shell wrapper (`sh`, `bash`, `zsh`, `dash`, `pwsh`, `powershell` with `-c`, `-Command`, `-EncodedCommand` or `-e`, or `cmd` with `/c` or `/k`; PowerShell `-EncodedCommand` / `-e` is denied outright), and any `git` invocation that defines a git alias (`-c alias.<name>=...`). They keep `git worktree add|remove`, `git apply`, `git diff`, `log`, `show` and `status`, so a refuter can still try mutations in a throwaway worktree.
 
 It asks you first (the reason shows in the prompt): any force-push (`--force`, `-f`, `--force-with-lease`, `+refspec`), and `git add -A`, `git add --all` or `git add .`. In a headless Claude Code run (`claude -p`, `orc dispatch`) nobody can answer, so an ask acts as a deny. On Antigravity, a deny or ask prints `{"decision":"deny"|"ask","reason":"..."}` and an allow prints nothing (so Antigravity keeps its own permission prompt); in a headless `agy -p` run (which is how `orc dispatch` runs it) the hook fires and a deny reaches the agent as a blocked tool call (checked on agy 1.5.17). An ask does not stop a headless Antigravity run on its own (the command runs), so `orc dispatch` sets `ORC_HEADLESS=1` for the tool it starts, and the guard then refuses what it would have asked about (a force-push, `git add -A`). A plain `agy -p` run you start yourself does not get that: set `ORC_HEADLESS=1` for it, or expect an ask to pass.
 
@@ -316,9 +316,9 @@ Protected branches are `main`, `develop` and `master`; set `ORC_PROTECTED_BRANCH
 It is a seat belt, not a sandbox. Its command parser is a best-effort reading of shell syntax, so an unusual quoting form can still slip past it or be blocked in error; the push rule is the backstop. It cannot catch:
 
 - a write through a redirect, a script or another program (`bash do-release.sh`, a git library, an editor);
-- an aliased git (`git ci`, a shell alias or function, a renamed binary);
+- an aliased git (`git ci`, a shell alias or function, a renamed binary), except `git -c alias.<name>=...` from a read-only role, which is denied;
 - a command built at run time (`eval`, `Invoke-Expression`, variables holding the subcommand);
-- a git command inside another shell's command string: `bash -c '...'`, `sh -c '...'`, `& bash.exe -c ...` (as Antigravity agents on Windows often run commands): the guard does not look inside the string;
+- for non-read-only roles and the main session, a git command inside another shell's command string: `bash -c '...'`, `sh -c '...'`, `& bash.exe -c ...` (as Antigravity agents on Windows often run commands): the guard inspects shell wrappers only for read-only roles;
 - a push whose remote configuration maps a feature branch onto a protected one;
 - switching to a protected branch and committing in the same command (`git switch main && git commit`): the branch is read before the command runs;
 - a push destination built by command substitution (`git push origin $(git branch --show-current)`);
@@ -365,7 +365,7 @@ git clone https://github.com/Co0pDawg/Orc-Dashboard.git ~/.orc/board   # optiona
 node tools/orc.mjs install --tool claude-code --apply    # or: node tools/orc.mjs sync --apply
 ```
 
-Do not copy `adapters/claude-code/settings.example.json` over `~/.claude/settings.json`: run `node tools/orc.mjs hooks --home <your home>` to see the hook entries it would add, then add `--apply` (it backs up `settings.json`, replaces `<you>` with your home and `<setup>` with this checkout, adds only missing hooks, and reports any stale `.claude\tools\worklog` or `.claude\tools\peon` entries under the same event to replace without duplicating them). Use `--node` for the board reminder and the git guard on Node, without PowerShell. The example's other keys (`model`, `permissions`, `statusLine`, `enabledPlugins`, `extraKnownMarketplaces`, `effortLevel`, `env`, `modelSettings`, `autoUpdatesChannel`, `theme`, `agentPushNotifEnabled`) are optional preferences: copy any you want by hand.
+Do not copy `adapters/claude-code/settings.example.json` over `~/.claude/settings.json`: run `node tools/orc.mjs hooks --home <your home>` to see the hook entries it would add, then add `--apply` (it backs up `settings.json`, replaces `<you>` with your home and `<setup>` with this checkout, adds only missing hooks, and reports any stale `.claude\tools\worklog` or `.claude\tools\peon` entries under the same event to replace without duplicating them). Use `--node` for the board reminder and the git guard on Node, without PowerShell. The example's other keys (`model`, `permissions`, `statusLine`, `enabledPlugins`, `extraKnownMarketplaces`, `effortLevel`, `env`, `modelSettings`, `autoUpdatesChannel`, `theme`, `agentPushNotifEnabled`) are optional preferences: copy any you want by hand. Under `env`, `CLAUDE_CODE_SUBAGENT_MODEL` applies to bare/untyped subagents, while roster agents set `model: <alias>` frontmatter (which takes precedence); `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL` and `ANTHROPIC_DEFAULT_HAIKU_MODEL` pin what each alias resolves to so a new model release does not silently change a tier (review the pins when a model is released or retired).
 
 ## Not in the repo (reinstall or recreate)
 
