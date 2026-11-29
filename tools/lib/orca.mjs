@@ -2,15 +2,15 @@
 // command and stdin spec, spawns it without a shell or ORC_HEADLESS, and formats the JSON receipt.
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveExecutable, tierSettings, runTool } from './dispatch.mjs';
+import { isRegularFile, quote, resolveExecutable, runTool, tierSettings, unavailable } from './dispatch.mjs';
 
-const isRegularFile = (p) => {
-  try {
-    return fs.statSync(p).isFile();
-  } catch {
-    return false;
-  }
-};
+// Orca CLI name for printed follow-up commands and diagnostics: ORCA_CLI_COMMAND when set, else `orca-ide` on Linux,
+// else `orca`, quoted with formatCommand's rule.
+export function orcaDisplayCommand(env = process.env, { platform = process.platform } = {}) {
+  const cliCmd = typeof env.ORCA_CLI_COMMAND === 'string' ? env.ORCA_CLI_COMMAND.trim() : '';
+  const name = cliCmd || (platform === 'linux' ? 'orca-ide' : 'orca');
+  return quote(name);
+}
 
 // Finds the Orca executable: ORC_TOOL_BIN_ORCA (same rules as other ORC_TOOL_BIN_* overrides), else
 // ORCA_CLI_COMMAND, else PATH (`orca-ide` on Linux so bare `orca` never resolves the GNOME screen reader,
@@ -24,35 +24,13 @@ export function resolveOrcaExecutable(env = process.env, { platform = process.pl
   const cleanEnv = override !== undefined ? { ...env, ORC_TOOL_BIN_ORCA: '' } : env;
   const cliCmd = typeof env.ORCA_CLI_COMMAND === 'string' ? env.ORCA_CLI_COMMAND.trim() : '';
   if (cliCmd !== '') {
+    const missingCli = (reason, extra = {}) => ({ command: cliCmd, pre: [], source: 'env', missing: true, ...extra, reason });
     if (/\.(cmd|bat)$/i.test(cliCmd)) {
-      return {
-        command: cliCmd,
-        pre: [],
-        source: 'env',
-        missing: true,
-        shim: cliCmd,
-        reason: `ORCA_CLI_COMMAND names ${cliCmd}, a .cmd/.bat shim, which cannot be started without a shell`,
-      };
+      return missingCli(`ORCA_CLI_COMMAND names ${cliCmd}, a .cmd/.bat shim, which cannot be started without a shell`, { shim: cliCmd });
     }
     if (/[\\/]/.test(cliCmd)) {
-      if (!fs.existsSync(cliCmd)) {
-        return {
-          command: cliCmd,
-          pre: [],
-          source: 'env',
-          missing: true,
-          reason: `ORCA_CLI_COMMAND names ${cliCmd}, which does not exist`,
-        };
-      }
-      if (!isRegularFile(cliCmd)) {
-        return {
-          command: cliCmd,
-          pre: [],
-          source: 'env',
-          missing: true,
-          reason: `ORCA_CLI_COMMAND names ${cliCmd}, which is not a regular file`,
-        };
-      }
+      if (!fs.existsSync(cliCmd)) return missingCli(`ORCA_CLI_COMMAND names ${cliCmd}, which does not exist`);
+      if (!isRegularFile(cliCmd)) return missingCli(`ORCA_CLI_COMMAND names ${cliCmd}, which is not a regular file`);
       if (/\.(c|m)?js$/i.test(cliCmd)) return { command: process.execPath, pre: [cliCmd], source: 'env' };
       return { command: cliCmd, pre: [], source: 'env' };
     }
@@ -86,7 +64,15 @@ export function orcaPlan(
   briefPath,
   briefText,
   env = process.env,
-  { model = undefined, newWorktree = undefined, keepOpen = false, platform = process.platform, exe = undefined } = {},
+  {
+    model = undefined,
+    newWorktree = undefined,
+    keepOpen = false,
+    platform = process.platform,
+    exe = undefined,
+    binaries = null,
+    configFile = null,
+  } = {},
 ) {
   if (!adapter.orcaAgent) return { error: `no Orca agent id for ${adapter.id}` };
   const tierModel = tierSettings(models, adapter.id, role.tier, role.effort);
@@ -95,6 +81,12 @@ export function orcaPlan(
     return {
       error: `no ${role.tier} model for ${adapter.id} in the models files (models.json, ~/.orc/models.json, models.local.json)`,
     };
+  }
+  let agentUnavailable = null;
+  if (typeof adapter.headless === 'function') {
+    const agentCommand = adapter.headless(role, tierModel, briefText).command;
+    const agentExe = resolveExecutable(agentCommand, adapter.id, env, { binaries, configFile });
+    agentUnavailable = unavailable({ command: agentCommand, exe: agentExe });
   }
   const resolvedExe = exe ?? resolveOrcaExecutable(env, { platform });
   const command = platform === 'linux' ? 'orca-ide' : 'orca';
@@ -119,8 +111,8 @@ export function orcaPlan(
   return {
     command,
     toolId: 'orca',
-    agentToolId: adapter.id,
     orcaAgent: adapter.orcaAgent,
+    agentUnavailable,
     exe: resolvedExe,
     args,
     argv: [...resolvedExe.pre, ...args],
@@ -130,47 +122,84 @@ export function orcaPlan(
 }
 
 export function parseOrcaReceipt(stdout) {
-  const trimmed = String(stdout ?? '').trim();
-  if (!trimmed) return null;
-  let parsed;
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch {
-    return null;
+  const lines = String(stdout ?? '').split(/\r?\n/);
+  let parsed = null;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    try {
+      const value = JSON.parse(line);
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        parsed = value;
+        break;
+      }
+    } catch {
+      // Skip non-JSON notice lines.
+    }
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-  if (parsed.ok !== true) return null;
+  if (!parsed || parsed.ok !== true) return null;
   const res = parsed.result;
   if (!res || typeof res !== 'object' || Array.isArray(res)) return null;
   if (typeof res.dispatchId !== 'string' || !res.dispatchId) return null;
   return res;
 }
 
-// Spawns Orca with the inherited environment unchanged (no ORC_HEADLESS: a person can answer this worker).
-export async function startOrcaWorker(plan, { out = console.log, err = console.error, env = undefined } = {}) {
-  const r = await runTool(plan, { capture: true, captureStderr: true, err, ...(env ? { env } : {}) });
-  if (r.signalled) return r.code;
-  if (r.code === 127 && !r.stdout && !r.stderr) return 127;
+const strOr = (v, fallback) => (typeof v === 'string' && v ? v : fallback);
+
+export function orcaOutcome(plan, r, env = process.env, platform = process.platform) {
+  const out = [];
+  const err = [];
+  const orca = orcaDisplayCommand(env, { platform });
+  const outText = String(r.stdout ?? '').replace(/\r?\n$/, '');
+  const errText = String(r.stderr ?? '').replace(/\r?\n$/, '');
+  if (r.signalled) {
+    if (outText) err.push(outText);
+    if (errText) err.push(errText);
+    err.push(
+      `dispatch: interrupted during worker-start; a worker may already exist: check ${orca} orchestration worker-list before dispatching again`,
+    );
+    return { code: r.code, out, err };
+  }
+  if (r.code === 127 && !r.stdout && !r.stderr) return { code: 127, out, err };
   if (r.code === 0) {
     const res = parseOrcaReceipt(r.stdout);
     if (res) {
       const id = res.dispatchId;
-      const agent = typeof res.agent === 'string' && res.agent ? res.agent : plan.orcaAgent;
-      const taskId = typeof res.taskId === 'string' && res.taskId ? res.taskId : 'unknown';
-      const runId = typeof res.runId === 'string' && res.runId ? res.runId : 'unknown';
-      const workspace = typeof res.workspace === 'string' && res.workspace ? res.workspace : 'unknown';
-      out(`dispatch: started ${agent} worker ${id} (task ${taskId}, run ${runId}) in ${workspace}`);
-      out(`message it: orca orchestration send --to dispatch:${id} --subject "<topic>" --body "<message>"`);
-      out(`read it: orca orchestration worker-read --dispatch ${id}`);
-      out(`stop it: orca orchestration worker-stop --dispatch ${id}`);
-      if (typeof res.next === 'string' && res.next) out(`next: ${res.next}`);
-      return 0;
+      const agent = strOr(res.agent, plan.orcaAgent);
+      const taskId = strOr(res.taskId, 'unknown');
+      const runId = strOr(res.runId, 'unknown');
+      const workspace = strOr(res.workspace, 'unknown');
+      out.push(`dispatch: started ${agent} worker ${id} (task ${taskId}, run ${runId}) in ${workspace}`);
+      out.push(`message it: ${orca} orchestration send --to dispatch:${id} --subject "<topic>" --body "<message>"`);
+      out.push(`read it: ${orca} orchestration worker-read --dispatch ${id}`);
+      out.push(`stop it: ${orca} orchestration worker-stop --dispatch ${id}`);
+      if (typeof res.next === 'string' && res.next) out.push(`next: ${res.next}`);
+      if (errText) err.push(errText);
+      if (typeof res.state === 'string' && res.state && res.state !== 'ready') {
+        err.push(
+          `dispatch: worker ${id} is ${res.state}, not ready yet; do not dispatch this task again: check it with ${orca} orchestration worker-show --dispatch ${id}`,
+        );
+      }
+      return { code: 0, out, err };
     }
+    if (outText) err.push(outText);
+    if (errText) err.push(errText);
+    err.push(
+      `dispatch: orca worker-start exited 0 but its receipt was not recognised; a worker may be running: check ${orca} orchestration worker-list before dispatching again`,
+    );
+    return { code: 1, out, err };
   }
-  const outText = r.stdout.replace(/\r?\n$/, '');
-  const errText = r.stderr.replace(/\r?\n$/, '');
-  if (outText) err(outText);
-  if (errText) err(errText);
-  err(`dispatch: orca worker-start failed (exit ${r.code}); not retried: do only what Orca printed above`);
-  return 1;
+  if (outText) err.push(outText);
+  if (errText) err.push(errText);
+  err.push(`dispatch: orca worker-start failed (exit ${r.code}); not retried: do only what Orca printed above`);
+  return { code: 1, out, err };
+}
+
+// Spawns Orca with the inherited environment unchanged (no ORC_HEADLESS: a person can answer this worker).
+export async function startOrcaWorker(plan, { out = console.log, err = console.error } = {}) {
+  const r = await runTool(plan, { capture: true, captureStderr: true, settle: true, err });
+  const outcome = orcaOutcome(plan, r, process.env, process.platform);
+  for (const line of outcome.out) out(line);
+  for (const line of outcome.err) err(line);
+  return outcome.code;
 }

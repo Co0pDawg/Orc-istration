@@ -23,7 +23,7 @@ import { listBenchCases, runBench, loadBenchResults, benchReport, BENCH_USAGE } 
 import { runQueue, QUEUE_USAGE } from './lib/queue.mjs';
 import { capture, loadRuns, metricsReport, repoTop, DEFAULT_PRICES } from './lib/metrics.mjs';
 import { dispatchPlan, runDispatch, formatCommand, argvProblem, binEnv, unavailable } from './lib/dispatch.mjs';
-import { resolveOrcaExecutable, orcaPlan, startOrcaWorker } from './lib/orca.mjs';
+import { orcaDisplayCommand, resolveOrcaExecutable, orcaPlan, startOrcaWorker } from './lib/orca.mjs';
 import { mergeHooks, formatLike, readSettings, writeSettings, ANTIGRAVITY_GUARD_KEY, antigravityGuardPath, antigravityGuardScript, setAntigravityGuard, removeAntigravityGuard } from './lib/hooks.mjs';
 import { KIT_HOOK_SCRIPTS, KIT_PROCEDURES, KIT_NOTES, KNOWN_STACKS, presetRules, detectStacks, kitHookExample, planKitSettings, removeKitSettings, kitRecordProblem, guardStatus } from './lib/sprintkit.mjs';
 import { decodeText, readText } from './lib/text.mjs';
@@ -1912,7 +1912,7 @@ export async function main(argv, io = { out: console.log, err: console.error, st
       return fail('usage: dispatch [--tool <id> | --prefer <id>] --role <name> --brief <file> [--model <slug>] [--via orca [--new-worktree <name>] [--keep-open]] [--dry-run] [--timeout <seconds>] [--no-lint]');
     }
     if (viaOrca && opt.timeout !== undefined) {
-      return fail('--timeout does not apply with --via orca: the worker is not a child process; stop it with orca orchestration worker-stop --dispatch <id>');
+      return fail(`--timeout does not apply with --via orca: the worker is not a child process; stop it with ${orcaDisplayCommand(process.env)} orchestration worker-stop --dispatch <id>`);
     }
     const timeoutSec = parseTimeout(opt.timeout);
     if (Number.isNaN(timeoutSec)) return fail(TIMEOUT_USAGE(opt.timeout));
@@ -1959,21 +1959,22 @@ export async function main(argv, io = { out: console.log, err: console.error, st
       }
       const models = loadModels(repo, { shared: true, warn: (w) => io.err(`WARN ${w}`) });
       // --model belongs to the first tool in the chain: dropped when another tool runs.
-      const plans = viaOrca
-        ? (() => {
-            const orcaExe = resolveOrcaExecutable(process.env);
-            return chain.map((id, i) => orcaPlan(adapters.find((a) => a.id === id), role, models, briefPath, briefText, process.env, {
-              model: i === 0 ? opt.model : undefined,
+      const bins = { binaries: cfg.config?.binaries ?? null, configFile: cfg.file };
+      const orcaExe = viaOrca ? resolveOrcaExecutable(process.env) : null;
+      const plans = chain.map((id, i) => {
+        const adapter = adapters.find((a) => a.id === id);
+        const model = i === 0 ? opt.model : undefined;
+        return viaOrca
+          ? orcaPlan(adapter, role, models, briefPath, briefText, process.env, {
+              ...bins,
+              model,
               newWorktree: opt['new-worktree'],
               keepOpen: Boolean(opt['keep-open']),
               exe: orcaExe,
-            }));
-          })()
-        : (() => {
-            const bins = { binaries: cfg.config?.binaries ?? null, configFile: cfg.file };
-            return chain.map((id, i) => dispatchPlan(adapters.find((a) => a.id === id), role, models, briefText, process.env, { ...bins, model: i === 0 ? opt.model : undefined }));
-          })();
-      const reasonOf = viaOrca ? (p) => p.error ?? null : (p) => unavailable(p);
+            })
+          : dispatchPlan(adapter, role, models, briefText, process.env, { ...bins, model });
+      });
+      const reasonOf = viaOrca ? (p) => p.error ?? p.agentUnavailable ?? null : (p) => unavailable(p);
       if (opt.tool) plan = plans[0];
       else {
         // Decided before anything starts: a tool that starts and fails is never retried on another.
@@ -1997,6 +1998,9 @@ export async function main(argv, io = { out: console.log, err: console.error, st
       }
       const orcaWhy = unavailable(plan);
       if (orcaWhy) return fail(`dispatch: orca unavailable (${orcaWhy}); nothing started`);
+      if (opt.tool && plan.agentUnavailable) {
+        io.err(`WARN ${opt.tool} CLI not found by orc (${plan.agentUnavailable}); Orca decides whether it can start it`);
+      }
       return startOrcaWorker(plan, { out: io.out, err: io.err });
     }
     const tooBig = argvProblem(plan);
