@@ -506,6 +506,8 @@ test('gate CLI: --timeout kills the command and FAILs with 124', async () => {
   assert.strictEqual(r.code, 124, r.err);
   assert.match(r.out, new RegExp(`^GATE FAIL exit 124 in `));
   assert.match(r.err, /^gate: timed out after 1s; killing the process tree/);
+  assert.match(r.err, /^next: the gate timed out, so it proves nothing about the code and its test process may still hold the tree: prove it is gone/m);
+  assert.doesNotMatch(r.err, /^next: send this output to the same builder/m);
   assert.ok(Date.now() - t0 < 15000, 'returned well before the command would have ended');
 });
 
@@ -553,6 +555,13 @@ test('gate CLI: usage errors exit 2; outside a work tree or a command that canno
   assert.strictEqual(gone.code, 127);
   assert.match(gone.out, /^GATE FAIL exit 127 /);
   assert.match(gone.err, /^gate: cannot start .*no-such-helper: /);
+  assert.match(gone.err, /^next: the gate could not start the command, so the tree was not tested/m);
+  if (process.platform !== 'win32') {
+    // The shell starts but cannot find the command: exit 127, which may be the gate command or one the tests call.
+    const shellGone = await run(['gate', '--dir', dir, '--out', out, '--shell', 'orc-no-such-command-xyz']);
+    assert.strictEqual(shellGone.code, 127, shellGone.err);
+    assert.match(shellGone.err, /^next: the shell could not find a command: if it is the gate command itself, fix it/m);
+  }
   const other = await run(['review-tier', '--shell', 'x']);
   assert.strictEqual(other.code, 1);
   assert.match(other.err, /--shell applies to gate only/);

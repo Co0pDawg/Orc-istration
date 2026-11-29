@@ -104,7 +104,7 @@ Rules for the ladder:
 - **Pipelining.** While the builder works on slice N+1, a refuter reviews slice N statically from its commit (`git show <slice-N sha>`), never from the working tree the builder is editing. Its targeted test runs after the builder stops, or in a checkout the orchestrator makes with `git worktree add <path> <sha>` and passes to the refuter.
 - **Refuter.** Mid tier (a per-dispatch tier override; your tool notes say how), static read plus the slice's targeted test, report capped at 15 lines, must-fixes only (anything that breaks the demo, loses data, or is a security hole). Should-fixes and nits are logged, not actioned during the slices; they are the first rung of the polish ladder.
 - **Rework.** At most one REWORK round per slice. A REWORK for slice N is queued and sent to the builder when it finishes N+1. Anything left after that round the orchestrator fixes inline (with no builder running) or cuts.
-- **Parallel builders.** Only with clean file ownership and their own worktrees (the tool notes cover worktree isolation). Usually not worth the setup for the slices inside 45 minutes; the polish ladder is the exception above.
+- **Parallel builders.** Only with clean file ownership and their own worktrees (make each with `git worktree add`; the tool notes say how). Usually not worth the setup for the slices inside 45 minutes; the polish ladder is the exception above.
 - **Tests.** During the slices, smoke and happy-path tests that prove the demo; edge cases wait for the ladder's rung 2. No full-suite runs until the end, and then only if the suite takes under 2 minutes.
 - **Commit per slice.** Each green slice is a commit, so there is always a demoable state to fall back to.
 

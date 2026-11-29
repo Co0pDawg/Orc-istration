@@ -794,6 +794,16 @@ test('routedAgentsFromLog and metrics capture mark routed runs partial and warn;
   assert.strictEqual(Object.hasOwn(normalReport, 'routed'), false);
 });
 
+test('metricsReport counts builder BLOCKED and QUESTION reports on the Build loop line', () => {
+  const rep = runReport(MAIN, 'pre-pr-review', { until: at(60), roots: ROOTS }).report;
+  Object.assign(rep, { runId: 'run-q', developer: 'abc123', branch: 'feature/q', schemaVersion: 1 });
+  rep.outcomes.refuter = { verdicts: 1, accept: 1, rework: 0, acceptedFirstPass: 1, openRework: 0 };
+  rep.outcomes.builder = { done: 1, blocked: 2, partial: 0, question: 3 };
+  assert.match(metricsReport([rep]), /2 builder BLOCKED and 3 QUESTION reports\./);
+  delete rep.outcomes.builder;
+  assert.match(metricsReport([rep]), /0 builder BLOCKED and 0 QUESTION reports\./, 'no builder outcomes count as 0');
+});
+
 test('metricsReport leaves partial runs out of cost figures and says how many', () => {
   const prices = { cacheWrite5mMultiplier: 1.25, cacheWrite1hMultiplier: 2, models: { 'claude-opus-5-5': { input: 4, output: 20, cacheRead: 0.2 } } };
   const makeRun = (id, inputTokens, extra = {}) => {

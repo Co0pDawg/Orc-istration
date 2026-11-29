@@ -351,7 +351,7 @@ async function runOne(c, plan, o, ctx, io) {
     dir = makeScratchRepo(c);
     // The brief's Worktree line names the scratch repo's HEAD, which is new on every run: the case writes `<head>`.
     const head = git(dir, ['rev-parse', 'HEAD'], undefined, dir).trim();
-    const r = await runTool({ ...plan, stdin: plan.stdin.replaceAll('<head>', head) }, { timeoutSec: o.timeoutSec, err: io.err, capture: true, cwd: dir, label: 'bench' });
+    const r = await runTool({ ...plan, stdin: plan.stdin.replace(/^(\s*(?:[-*]\s+)?Worktree: .* @ )<head>,/m, `$1${head},`) }, { timeoutSec: o.timeoutSec, err: io.err, capture: true, cwd: dir, label: 'bench' });
     signalled = r.signalled;
     const json = parseResultJson(r.stdout);
     if (json) {

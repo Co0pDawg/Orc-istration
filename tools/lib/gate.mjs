@@ -98,7 +98,7 @@ function logTail(file, n = 20) {
 
 const CODES = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129, SIGBREAK: 149 };
 
-// Resolves to {code, timedOut, cannot?}: 124 after a timeout kill, 128+signal after Ctrl-C or a kill of orc, 127 when
+// Resolves to {code, timedOut, signalled, cannot?}: 124 after a timeout kill, 128+signal after Ctrl-C or a kill of orc, 127 when
 // the command cannot start. Both of its output streams go to `fd`.
 function runLogged(command, args, { cwd, fd, timeoutSec, verbatim, err }) {
   return new Promise((resolve) => {
@@ -145,10 +145,10 @@ function runLogged(command, args, { cwd, fd, timeoutSec, verbatim, err }) {
     child.on('error', (e) => {
       if (timedOut || signalled) {
         err(`gate: kill failed: ${e.message}`);
-        finish({ code: signalled ? CODES[signalled] : 124, timedOut });
+        finish({ code: signalled ? CODES[signalled] : 124, timedOut, signalled });
       } else finish({ code: 127, cannot: e });
     });
-    child.on('close', (code) => finish({ code: signalled ? CODES[signalled] : timedOut ? 124 : (code ?? 1), timedOut }));
+    child.on('close', (code) => finish({ code: signalled ? CODES[signalled] : timedOut ? 124 : (code ?? 1), timedOut, signalled }));
   });
 }
 
@@ -210,7 +210,14 @@ export async function runGate({ argv = null, shellLine = null, dir, out, timeout
     line = `GATE FAIL exit ${r.code} in ${secs}s at ${at} tree ${h(after.change)} log ${log}`;
     code = r.code;
   }
-  const tail = logTail(log);
+  const tail = logTail(log) ?? '';
   if (tail) notes.push(tail);
-  return { code, line, ...(r.cannot ? { cannotStart: true } : {}), ...(notes.length ? { err: notes.join('\n') } : {}) };
+  // How the run ended, for the next: line: a timeout or signal says nothing about the builder's code, and a shell that
+  // could not find a command (POSIX exit 127, or cmd's "not recognized") may mean the gate command itself is wrong.
+  const ended = r.cannot ? { cannotStart: true }
+    : r.timedOut ? { timedOut: true }
+      : r.signalled ? { signalled: r.signalled }
+        : shellLine !== null && (platform === 'win32' ? /is not recognized as an internal or external command/.test(tail) : r.code === 127) ? { shellNotFound: true }
+          : {};
+  return { code, line, ...ended, ...(notes.length ? { err: notes.join('\n') } : {}) };
 }

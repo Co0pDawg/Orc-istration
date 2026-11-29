@@ -586,7 +586,7 @@ test('dispatch: a tool with no headlessResult keeps its own exit code and stream
     const env = { [`ORC_TOOL_BIN_${tool.toUpperCase().replace('-', '_')}`]: resultStub(dir), STUB_STDOUT_FILE: outFile };
     const r = isolated(['dispatch', '--tool', tool, '--role', role, '--brief', briefFile()], env);
     assert.strictEqual(r.code, 0, `${tool}: ${r.err}`);
-    assert.strictEqual(r.err, 'next: read the report; before a refuter, gate the tree (`orc gate`)\n', tool);
+    assert.strictEqual(r.err, 'next: read the report: with no STATUS line it is `no report (exited)`, not DONE, so neither gate nor refute; otherwise gate the tree (`orc gate`) before a refuter\n', tool);
     assert.ok(r.out.endsWith(`${AGY_ERROR}\n${AGY_DENIED}\n`), tool);
     const failed = isolated(['dispatch', '--tool', tool, '--role', role, '--brief', briefFile()], { ...env, STUB_EXIT: '4' });
     assert.strictEqual(failed.code, 4, tool);
@@ -606,10 +606,41 @@ test('dispatch: the next: line follows the role and how the run ended, never gue
   const refuter = go('refuter', '1');
   assert.match(refuter.err, /^next: the run failed: retry only once its cause changed.*; if this was the second reviewer, do not retry: tell the user and record why it did not run/m);
   assert.match(go('refuter', '0').err, /^next: a verdict counts only from one line .*SPEC VS INTENT back to your spec.*with none tell the user it did not run/m);
+  assert.match(go('builder', '0').err, /^next: read the report: with no STATUS line it is `no report \(exited\)`, not DONE/m);
+  assert.match(go('review-code-explorer', '0').err, /^next: read the report; with no report in the expected format, run this role in-session/m);
   const own255 = go('builder', '255');
   assert.strictEqual(own255.code, 255);
   assert.strictEqual(own255.err, NEXT_FAILED, "a tool's own 255 is a failure, not a signal");
   assert.strictEqual(go('builder', '124').err, NEXT_FAILED, "a tool's own 124 is not orc's timeout");
+});
+
+test('dispatch: next: lines for a tool that cannot start, a review role that times out, and a signal to orc', { skip: process.platform === 'win32' && 'POSIX permissions and signals' }, async () => {
+  const dir = tempDir('stub-next-ends');
+  const outFile = path.join(dir, 'stdout.txt');
+  fs.writeFileSync(outFile, 'report\n');
+  // A file that exists but cannot be executed passes the resolve step and fails at spawn (EACCES).
+  const noExec = path.join(dir, 'codex-noexec');
+  fs.writeFileSync(noExec, 'not a program\n', { mode: 0o644 });
+  const cannot = isolated(['dispatch', '--tool', 'codex', '--role', 'builder', '--brief', briefFile()], { ORC_TOOL_BIN_CODEX: noExec });
+  assert.strictEqual(cannot.code, 127, cannot.err);
+  assert.match(cannot.err, /^next: the tool could not start: fix its executable \(ORC_TOOL_BIN_CODEX, or binaries in config\.json\) before retrying$/m);
+  const review = await isolatedAsync(['dispatch', '--tool', 'codex', '--role', 'review-code-explorer', '--brief', briefFile(), '--no-lint', '--timeout', '2'], { ORC_TOOL_BIN_CODEX: resultStub(dir), STUB_STDOUT_FILE: outFile, STUB_HANG: '1' });
+  assert.strictEqual(review.code, 124, review.err);
+  assert.match(review.err, /^next: the run timed out: do not retry: run this role in-session/m);
+  // SIGTERM to orc itself: it kills the tool's tree and says the agent may still hold the tree.
+  const ready = path.join(dir, 'ready');
+  const fakeHome = tempDir('fakehome-sig');
+  const env = agentFree({ ...process.env, HOME: fakeHome, USERPROFILE: fakeHome }, { ORC_TOOL_BIN_CODEX: resultStub(dir), STUB_STDOUT_FILE: outFile, STUB_HANG: '1', STUB_READY_FILE: ready });
+  const child = spawn(process.execPath, [ORC, 'dispatch', '--tool', 'codex', '--role', 'builder', '--brief', briefFile()], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let stderr = '';
+  child.stderr.on('data', (c) => (stderr += c));
+  child.stdout.resume();
+  for (let i = 0; i < 100 && !fs.existsSync(ready); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.ok(fs.existsSync(ready), 'the stub started');
+  child.kill('SIGTERM');
+  const code = await new Promise((resolve) => child.on('close', (c) => resolve(c)));
+  assert.strictEqual(code, 143, stderr);
+  assert.match(stderr, /^next: the run was stopped by SIGTERM: it may still hold the tree, so prove it stopped/m);
 });
 
 test('dispatch antigravity: a timeout wins over a result object already printed', async () => {
