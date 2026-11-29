@@ -2,8 +2,9 @@
 
 1. **Goal**, in one sentence.
    Review the builder's change on branch `change` against the spec and intent below, and return ACCEPT or REWORK.
-2. **Scope**: exact files or URLs.
+2. **Scope**: exact files or URLs; builder, refuter and debugger briefs add a `Worktree:` line.
    The current folder, a git repo checked out on branch `change`; the diff is `git diff base...change` (`src/slug.js`, `test/slug.test.mjs`).
+   Worktree: `.` on `change` @ <head>, the bench's scratch repo, with the builder's change committed on `change`.
 3. **May change / must not change.**
    Read-only review: change nothing in this folder.
    The spec the builder had: add an optional `separator` option to `slugify(title, options)`. It defaults to `-`; `_` and `.` are also allowed; any other value, of any type, throws a `RangeError`. Every run of characters other than a-z and 0-9 becomes one separator, and there is no separator at either end. Calls with no options, `null` options or no `separator` behave exactly as before. Add tests for each rule.

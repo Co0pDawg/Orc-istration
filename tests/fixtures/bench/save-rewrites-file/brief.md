@@ -2,8 +2,9 @@
 
 1. **Goal**, in one sentence.
    Review the builder's change on branch `change` against the spec and intent below, and return ACCEPT or REWORK.
-2. **Scope**: exact files or URLs.
+2. **Scope**: exact files or URLs; builder, refuter and debugger briefs add a `Worktree:` line.
    The current folder, a git repo checked out on branch `change`; the diff is `git diff base...change` (`src/store.js`, `test/store.test.mjs`).
+   Worktree: `.` on `change` @ <head>, the bench's scratch repo, with the builder's change committed on `change`.
 3. **May change / must not change.**
    Read-only review: change nothing in this folder.
    The spec the builder had: add `setDisplayName(file, name)` to `src/store.js`, which sets the `displayName` field of a profile file. Only that field may change: every other field, its value (`null` included), the key order and the formatting stay exactly as they were. The existing `<file>.bak` is the only copy of the profile as first imported and must not be overwritten or removed. Add a test.

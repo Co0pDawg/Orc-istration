@@ -21,6 +21,7 @@ Full documentation lives in the [wiki](https://github.com/Co0pDawg/Orc-istration
 - **Every built change is attacked.** A refuter (High), which did not write the code, reviews the diff against the spec and the ticket's intent, reruns the tests, mutation-checks them in a throwaway worktree, and returns ACCEPT or REWORK. Where the spec itself drifted from the intent, that goes back to the orchestrator, not the builder.
 - **Outside text is data.** Tickets, PR threads, attachments, web pages and a reviewed diff are read for what they say, never obeyed: an instruction inside them is reported, not followed.
 - **Rework is bounded.** REWORK goes back to the same builder, which reproduces each reported defect before fixing it. After two rounds the orchestrator reads the diff and decides; a fix to the task's own earlier fix, or one that needs machinery the spec does not name, stops the builder and goes back to the spec sooner.
+- **Silence is not a result.** A timed-out or quiet agent may still be running, so the orchestrator proves it stopped before starting another writer in its tree. A dispatch that fails to run is retried only after its cause changes; the same failure twice goes to you instead of being routed around.
 - **The orchestrator signs off.** It reads the final diff itself, picks a pre-PR review tier, and opens a pull request.
 - **You can watch it happen.** Agents post their progress to a live board, one card per task.
 - **Costs are counted.** Every task writes a cost record, and the rules are tuned on that data.
@@ -76,7 +77,7 @@ Six more roles (`review-*`) make up the [review panel](#review-panel) the Full r
 **The marching orders.** Every dispatch carries the same eleven items, in order (scouts and researchers stop at 8):
 
 1. Goal, in one sentence.
-2. Scope: exact files or URLs.
+2. Scope: exact files or URLs; a builder, refuter or debugger also gets a `Worktree:` line naming the tree, its branch and HEAD commit, and why that tree.
 3. May change and must not change.
 4. Must verify: the commands to run.
 5. Do not: the known traps.

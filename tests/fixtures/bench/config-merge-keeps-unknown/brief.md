@@ -2,8 +2,9 @@
 
 1. **Goal**, in one sentence.
    Add `enableFeature(file, name)` to `src/settings.js`, which switches one feature on in a settings file and changes nothing else in it.
-2. **Scope**: exact files or URLs.
+2. **Scope**: exact files or URLs; builder, refuter and debugger briefs add a `Worktree:` line.
    `src/settings.js`, `test/settings.test.mjs` (paths relative to the current folder, a git repo on branch `base`).
+   Worktree: `.` on `base` @ <head>, the bench's scratch repo, seeded for this case.
 3. **May change / must not change.**
    May change: those two files. Must not change: `normalizeSettings`, `loadSettings` and `writeSettings` keep their behaviour; `package.json`; no new files, no dependencies.
    `enableFeature(file, name)` reads the JSON file, sets `features[name]` to `true` and writes the file back as two-space indented JSON with a trailing newline. Every other key, the order of every key, nested values, `null` values and keys the app does not know stay exactly as they were. When there is no `features` object, add one after the existing keys. Fill in no defaults.

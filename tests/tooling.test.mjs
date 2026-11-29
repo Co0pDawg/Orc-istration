@@ -85,7 +85,7 @@ function isolatedAsync(argv, extraEnv = {}, killMs = 20000) {
 function goodBrief(extra = {}) {
   const fill = {
     1: 'Find where the session doc is written.',
-    2: 'tools/orc.mjs',
+    2: 'tools/orc.mjs\n   Worktree: /work/orc-feat on feat/board @ 1a2b3c4, a fresh worktree off origin/main',
     3: 'May change nothing; must not change anything.',
     4: 'Run `npm test`.',
     5: 'Do not edit files.',
@@ -118,6 +118,9 @@ test('brief new follows the core/AGENTS.md list, also after the list changes', a
   assert.match(refuter.out, /^10\. \*\*Data precondition\*\*/m);
   assert.match(r.out, /^9\. .*\n {3}n\/a$/m, 'a builder template prefills Intent with n/a');
   assert.match(scout.out, /^8\. \*\*Scratch path\*\*/m);
+  assert.match(r.out, /^2\. .*\n {3}<fill in>\n {3}Worktree: <path> on <branch> @ <HEAD commit>, <why this tree>$/m, 'a writer template prompts for the Worktree line');
+  assert.doesNotMatch(scout.out, /Worktree: </, 'a scout template has none');
+  assert.match(lintBrief(r.out, parseMarchingOrders(AGENTS), 'builder').join('\n'), /Worktree line does not match/, 'the unfilled prompt fails lint');
 
   const copy = tempDir('brief');
   fs.cpSync(path.join(REPO, 'core', 'roles'), path.join(copy, 'core', 'roles'), { recursive: true });
@@ -155,7 +158,7 @@ test('brief lint: a filled brief passes; one test per rule', async () => {
   assert.match(lintBrief(goodBrief({ 11: 'BOARD: http://localhost:8377 card c1 stage Build' }), items).join('\n'), /BOARD line does not match/);
   assert.deepEqual(lintBrief(goodBrief({ 11: 'BOARD: https://claude.ai/artifact/x slug 1234 card cards/imp-i3 stage Build' }), items), []);
   // Writer roles require items 9 to 11.
-  const eight = goodBrief().split('\n').slice(0, 16).join('\n');
+  const eight = goodBrief().split(/\n(?=9\. )/)[0];
   assert.deepEqual(lintBrief(eight, items, 'scout'), []);
   assert.match(lintBrief(eight, items, 'builder').join('\n'), /item 9 \(Intent\) is missing/);
   // Intent: a refuter needs a value; builders and debuggers may write n/a.
@@ -1696,6 +1699,36 @@ test('brief lint: text outside the items, a command-like item 4, and BOARD: none
   assert.deepEqual(lintBrief(goodBrief({ 4: '```\n   npm test\n   ```' }), items), []);
   assert.deepEqual(lintBrief(goodBrief({ 11: 'BOARD: none' }), items, 'refuter'), []);
   assert.match(lintBrief(goodBrief({ 11: 'BOARD: nothing' }), items).join('\n'), /BOARD line does not match/);
+});
+
+test('brief lint: a writer brief names its worktree, HEAD commit and reason in Scope', () => {
+  const items = parseMarchingOrders(AGENTS);
+  const scopeOnly = goodBrief({ 2: 'tools/orc.mjs' });
+  for (const role of ['builder', 'refuter', 'debugger']) {
+    assert.match(lintBrief(scopeOnly, items, role).join('\n'), new RegExp(`item 2 \\(Scope\\) needs a Worktree line for a ${role}`), role);
+  }
+  assert.deepEqual(lintBrief(scopeOnly, items, 'scout'), [], 'a scout needs none');
+  assert.deepEqual(lintBrief(scopeOnly, items), [], 'without a role it is optional');
+  const ok = (line) => lintBrief(goodBrief({ 2: `tools/orc.mjs\n${line}` }), items, 'builder');
+  assert.deepEqual(ok('Worktree: C:\\My Repos\\orc on main @ 0123456789abcdef0123456789abcdef01234567, the main checkout, fetched'), [], 'a path with spaces and a full hash');
+  assert.deepEqual(ok('- Worktree: `.` on `base` @ `abc1234`, the scratch repo'), [], 'a bullet and backticks');
+  assert.deepEqual(ok(`* Worktree: /w on feat @ ${'AB12'.repeat(16)}, a SHA-256 repo in upper case`), [], 'a star bullet, upper case, 64 characters');
+  for (const bad of [
+    'Worktree: /w on feat @ HEAD, fresh',
+    'Worktree: /w on feat @ <commit>, fresh',
+    'Worktree: /w on feat @ abc12, fresh',
+    'Worktree: /w on feat @ 1a2b3c4',
+    'Worktree: /w @ 1a2b3c4, fresh',
+    'Worktree: /w on feat @ deadbeefzz, fresh',
+    'Worktree: /w on feat @ AbC1234, fresh',
+  ]) {
+    const problems = ok(bad).join('\n');
+    assert.match(problems, /Worktree line does not match/, bad);
+    assert.match(problems, /needs a Worktree line/, bad);
+  }
+  assert.match(lintBrief(goodBrief({ 7: 'Worktree: somewhere' }), items, 'scout').join('\n'), /Worktree line does not match/, 'a malformed line is caught for any role');
+  const elsewhere = goodBrief({ 2: 'tools/orc.mjs', 7: 'Worktree: /w on feat @ 1a2b3c4, fresh' });
+  assert.match(lintBrief(elsewhere, items, 'builder').join('\n'), /item 2 \(Scope\) needs a Worktree line/, 'the line belongs in Scope');
 });
 
 test('costlog: malformed events are skipped and counted; an end event with no time is not also "no end event"', () => {

@@ -20,7 +20,7 @@ A case is a folder `tests/fixtures/bench/<id>/` in the setup checkout, where `<i
 
 - `case.md`: a `# <title>` heading, a `Kind: build` or `Kind: refute` line, then what the case tests and what an agent has to do to get it right. A `build` case adds an `Accept: <command>` line; a `refute` case adds an `Expect: ACCEPT` or `Expect: REWORK` line.
 - `seed/`: the scratch repo's files at the base commit.
-- `brief.md`: the marching orders the agent gets on stdin. It passes `node tools/orc.mjs brief lint <file> --role builder` (or `refuter`) with `BOARD: none`, and names no path outside the scratch repo (no scratch-pad path: item 8 says to return the report inline).
+- `brief.md`: the marching orders the agent gets on stdin. Its Scope has the line ``Worktree: `.` on `base` @ <head>, <reason>`` (`change` for a refute case): the scratch repo's commit is new on every run, so `bench run` replaces `<head>` with the scratch repo's HEAD before the brief goes on stdin and changes nothing else. With `<head>` filled it passes `node tools/orc.mjs brief lint <file> --role builder` (or `refuter`) with `BOARD: none` (a test checks every case), and names no path outside the scratch repo (no scratch-pad path: item 8 says to return the report inline).
 - `build` only: `accept/`, the hidden acceptance tests. They are copied into the scratch repo only after the agent has finished, at the same relative paths (`accept/test/x.accept.test.mjs` becomes `test/x.accept.test.mjs`, replacing any file of that name), so the agent cannot read them. Name them `*.accept.test.mjs`.
 - `refute` only: `change.patch`, the builder's diff as `git diff` output against the seed, and, for `Expect: REWORK`, `expected.md`, a table of each planted defect:
 

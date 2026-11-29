@@ -80,7 +80,7 @@ async function run(argv, data) {
 function briefFile() {
   const fill = {
     1: 'Find where the session doc is written.',
-    2: 'tools/orc.mjs',
+    2: 'tools/orc.mjs\n   Worktree: /work/orc-feat on feat/board @ 1a2b3c4, a fresh worktree off origin/main',
     3: 'May change nothing; must not change anything.',
     4: 'Run `npm test`.',
     5: 'Do not edit files.',

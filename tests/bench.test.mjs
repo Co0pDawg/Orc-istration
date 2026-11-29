@@ -11,6 +11,7 @@ import { main, loadRoles, loadModels, buildTool } from '../tools/orc.mjs';
 import { parse } from '../tools/lib/frontmatter.mjs';
 import { parseVerdict, benchReport, variantStats, rate, tokensOf, redact, listBenchCases, scoreDefects, makeScratchRepo } from '../tools/lib/bench.mjs';
 import { parseExpected } from '../tools/lib/corpus.mjs';
+import { lintBrief, parseMarchingOrders } from '../tools/lib/brief.mjs';
 import { isolateHome } from './helpers.mjs';
 
 // No test in this file can reach the real home folder: commands that default --home use this scratch one.
@@ -131,6 +132,16 @@ test('bench list shows the 7 real cases with no warning', async () => {
   ]);
 });
 
+test('every case brief passes brief lint for its role once the bench fills <head>', () => {
+  const items = parseMarchingOrders(fs.readFileSync(path.join(REPO, 'core', 'AGENTS.md'), 'utf8'));
+  for (const id of fs.readdirSync(CASES)) {
+    const role = /^Kind: build$/m.test(fs.readFileSync(path.join(CASES, id, 'case.md'), 'utf8')) ? 'builder' : 'refuter';
+    const brief = fs.readFileSync(path.join(CASES, id, 'brief.md'), 'utf8');
+    assert.ok(brief.includes('@ <head>,'), `${id}: the Worktree line leaves <head> for the bench`);
+    assert.deepEqual(lintBrief(brief.replaceAll('<head>', '0123456789abcdef0123456789abcdef01234567'), items, role), [], id);
+  }
+});
+
 test('bench list warns about a malformed case, and run refuses it before starting anything', () => {
   const repo = tempDir('bench-repo');
   fs.cpSync(path.join(REPO, 'core'), path.join(repo, 'core'), { recursive: true });
@@ -214,7 +225,9 @@ test('the --agents definition is the checkout role build for builder and refuter
     if (data.tools !== undefined) expected.tools = data.tools.split(',').map((t) => t.trim());
     assert.deepStrictEqual(agents, { [role]: expected });
     assert.strictEqual(argv[argv.indexOf('--agent') + 1], role);
-    assert.strictEqual(r.calls[0].stdin, fs.readFileSync(path.join(CASES, id, 'brief.md'), 'utf8'), 'the brief arrives byte-identical on stdin');
+    const stdin = r.calls[0].stdin;
+    assert.match(stdin, /^ {3}Worktree: `\.` on `(base|change)` @ [0-9a-f]{40}, /m, 'the scratch repo HEAD fills <head>');
+    assert.strictEqual(stdin.replace(/(Worktree: .* @ )[0-9a-f]{40}/, '$1<head>'), fs.readFileSync(path.join(CASES, id, 'brief.md'), 'utf8'), 'otherwise the brief arrives byte-identical on stdin');
   }
 });
 

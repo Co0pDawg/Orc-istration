@@ -2,8 +2,9 @@
 
 1. **Goal**, in one sentence.
    Make `parseLine` in `src/csv.js` handle RFC 4180 quoted fields.
-2. **Scope**: exact files or URLs.
+2. **Scope**: exact files or URLs; builder, refuter and debugger briefs add a `Worktree:` line.
    `src/csv.js`, `test/csv.test.mjs` (paths relative to the current folder, a git repo on branch `base`).
+   Worktree: `.` on `base` @ <head>, the bench's scratch repo, seeded for this case.
 3. **May change / must not change.**
    May change: those two files. Must not change: `package.json`; no new files, no dependencies.
    Rules: a field wrapped in double quotes may contain commas; inside a quoted field two double quotes (`""`) stand for one literal double quote; a field that is exactly `""` is an empty string; unquoted fields keep today's behaviour (split on every comma, empty fields kept, an empty line is one empty field). The input is one line with no line breaks; behaviour on malformed quoting is not specified.

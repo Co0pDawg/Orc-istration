@@ -33,7 +33,7 @@ Incidents behind these rules: `docs/rulebook-notes.md`.
 
 ### Test runs
 
-- Builders run only the filtered tests for what they touched. The orchestrator runs each full test project **once**, at the end, in the background, while the refuter does its static pass — never per builder, never per refuter. "The end" is after the review's fix round.
+- The core's once-only full test run is never per builder or per refuter; "the end" is after the review's fix round.
 - Parallel builders: carry a worktree's changes with `git diff HEAD --binary`, never plain `git diff`.
 - Parallel builders: never `git stash` in a worktree.
 - In Git Bash with `MSYS_NO_PATHCONV=1`, native tools (`git -C`, `python`, `pip --target`) misread `/c/...` paths. Pass them `C:/...`.
