@@ -22,6 +22,7 @@ Rules:
 - Read the project's rulebook (`AGENTS.md`, `CLAUDE.md` or the tool's equivalent) and any doc it names for the area you touch. Read `<file>.md` annotation files in full when they exist beside a file you edit.
 - If the repo has `STANDARDS.md`, follow the sections for the stacks you touch, and say in your report which sections you applied.
 - Touch only the files in scope, because parallel builders are split by file ownership and another writer may own the rest. If the spec cannot be met without touching another file, stop and report `BLOCKED` with the reason instead of expanding scope.
+- If the spec leaves open a choice you cannot settle from the code or the orders, and one answer would let you finish inside scope, stop and report `QUESTION` instead of guessing: the one question, the options you see and what each would change, and what is already done. Leave the tree as it is; you are resumed with the answer. Needing another file or new machinery is still `BLOCKED`.
 - No commits, no pushes, no branch changes unless the orders say so.
 - Run the build and the tests the orders name. Paste failing output verbatim; never summarize a red test as "minor".
 - On a rework, reproduce each must-fix that names a defect before changing code: a failing test, or a command whose output shows it. A must-fix that asks for a missing test, doc line or mutant kill is met by writing it. A defect that does not reproduce gets no code; list it under DEVIATIONS with what you ran and what it showed, because a fix for a defect nobody saw costs a round and can add one.
@@ -41,12 +42,13 @@ Board progress (only when the orders include a `BOARD:` line with a board addres
   - Artifact (`claude.ai/artifact/...`, Claude Code only): load ArtifactData with ToolSearch `select:ArtifactData` (if absent, `select:mcp__claude-artifacts__db_get,mcp__claude-artifacts__db_write` with the UUID slug the brief gives), `get` `cards/<card id>`, then `update` it with `progress` set to the existing array plus `{at, text}`, pinned with `if_version`.
   - On a version conflict, re-get and retry once. Take `at` from the clock at the moment of the write, ISO 8601 with offset (`date -Iseconds`; PowerShell `Get-Date -Format "yyyy-MM-ddTHH:mm:sszzz"`).
 - Post at: started (files in scope), build result, filtered tests (n/m pass), mutation check, report written. Each line is one fact with numbers, under 80 characters, e.g. "build green", "filtered tests 31/40 pass".
-- When the line ends in `stage <label>`, move that stage in your own card writes: with your first progress line set it to `state: "active"` with `started`; with your last, set it to `done`, or to `rework` with a fresh `started` when you report BLOCKED or PARTIAL, and set the card's `note` to one short line. `stages` is an array, so change only that entry and write the whole array back exactly as read otherwise, pinned like any card write. Never set `tokens`. If no stage has that label, post progress only and say so in your report. If your last card write still fails after its retry, say so in your report. With no stage named, post progress only.
+- When the line ends in `stage <label>`, move that stage in your own card writes: with your first progress line set it to `state: "active"` with `started`; with your last, set it to `done`, or to `rework` with a fresh `started` when you report BLOCKED, PARTIAL or QUESTION, and set the card's `note` to one short line. `stages` is an array, so change only that entry and write the whole array back exactly as read otherwise, pinned like any card write. Never set `tokens`. If no stage has that label, post progress only and say so in your report. If your last card write still fails after its retry, say so in your report. With no stage named, post progress only.
 - A board write never blocks or fails the task. If the board command or tool is missing or refused, skip it and list it under NOT VERIFIED.
 
 Output (max 40 lines):
 ```
-STATUS: DONE | BLOCKED | PARTIAL
+STATUS: DONE | BLOCKED | PARTIAL | QUESTION
+QUESTION: the one question, its options and what each changes, or "none"
 CHANGED: path — one line each
 DEVIATIONS: anything not in the spec, or "none"
 VERIFIED: command → result (build, tests, manual check)

@@ -169,7 +169,7 @@ export function agentResult(agentType, texts, findingsModeAt = []) {
   const r = {};
   const verdicts = [...all.matchAll(/VERDICT:\s*\**\s*(ACCEPT|REWORK)\b(?!\s*\|)/g)].map((m) => m[1]);
   if (verdicts.length) r.verdicts = verdicts;
-  const statuses = [...all.matchAll(/STATUS:\s*\**\s*(DONE|BLOCKED|PARTIAL)\b(?!\s*\|)/g)].map((m) => m[1]);
+  const statuses = [...all.matchAll(/STATUS:\s*\**\s*(DONE|BLOCKED|PARTIAL|QUESTION)\b(?!\s*\|)/g)].map((m) => m[1]);
   if (statuses.length) r.statuses = statuses;
   if (agentType === 'review-verifier') {
     // A verifier resumed for finding verification or its severity review answers in later messages. Its lead verdicts
@@ -335,7 +335,7 @@ export function loopOutcomes(agents) {
   const statuses = agents.filter((a) => a.agentType === 'builder').flatMap((a) => a.result.statuses ?? []);
   if (statuses.length) {
     const n = (s) => statuses.filter((x) => x === s).length;
-    o.builder = { done: n('DONE'), blocked: n('BLOCKED'), partial: n('PARTIAL') };
+    o.builder = { done: n('DONE'), blocked: n('BLOCKED'), partial: n('PARTIAL'), question: n('QUESTION') };
   }
   // Lead verdicts only; findings-mode verdicts are summed apart, so each count covers one defined set.
   for (const [key, field] of [['verifier', 'leads'], ['verifierFindings', 'findings']]) {
@@ -685,7 +685,7 @@ export function metricsReport(runs, prices = DEFAULT_PRICES) {
     const acc = s((r) => r.outcomes.refuter.accept);
     const rw = s((r) => r.outcomes.refuter.rework);
     L.push('## Build loop', '');
-    L.push(`Across ${loops.length} runs with a refuter: ${acc} tasks accepted, ${fpct(s((r) => r.outcomes.refuter.acceptedFirstPass), acc)} on the first pass; ${rw} REWORK rounds (${num(rw / Math.max(1, acc), 2)} per accepted task); ${s((r) => r.outcomes.refuter.openRework)} REWORK still open at capture; ${s((r) => r.outcomes.builder?.blocked ?? 0)} builder BLOCKED reports.`, '');
+    L.push(`Across ${loops.length} runs with a refuter: ${acc} tasks accepted, ${fpct(s((r) => r.outcomes.refuter.acceptedFirstPass), acc)} on the first pass; ${rw} REWORK rounds (${num(rw / Math.max(1, acc), 2)} per accepted task); ${s((r) => r.outcomes.refuter.openRework)} REWORK still open at capture; ${s((r) => r.outcomes.builder?.blocked ?? 0)} builder BLOCKED and ${s((r) => r.outcomes.builder?.question ?? 0)} QUESTION reports.`, '');
   }
 
   // A re-run of a review on the same branch carries verdicts forward, so only the latest report per branch counts.

@@ -467,6 +467,8 @@ test('agentResult reads a resumed verifier: leads from its lead report, RAISE/KE
   assert.equal(b.leads, undefined);
   assert.deepEqual(b.severityReview, { raised: 0, kept: 2 });
   assert.deepEqual(agentResult('refuter', [{ text: 'VERDICT: ACCEPT | REWORK' }]), {}, 'a template line is not a verdict');
+  assert.deepEqual(agentResult('builder', [{ text: 'STATUS: QUESTION\nQUESTION: keep the old flag? (a) yes (b) no' }]), { statuses: ['QUESTION'] }, 'a QUESTION report is a status');
+  assert.deepEqual(agentResult('builder', [{ text: 'STATUS: DONE | BLOCKED | PARTIAL | QUESTION' }]), {}, 'the template line is not a status');
 });
 
 test('agentResult counts a verifier\'s lead verdicts and its findings-mode verdicts apart', () => {
@@ -504,10 +506,10 @@ test('loopOutcomes counts REWORK rounds and first-pass acceptance in dispatch or
   const o = loopOutcomes([
     { agentType: 'refuter', startedUtc: new Date(at(1)).toISOString(), result: { verdicts: ['REWORK', 'ACCEPT'] } },
     { agentType: 'refuter', startedUtc: new Date(at(2)).toISOString(), result: { verdicts: ['ACCEPT', 'REWORK'] } },
-    { agentType: 'builder', startedUtc: new Date(at(0)).toISOString(), result: { statuses: ['DONE', 'BLOCKED'] } },
+    { agentType: 'builder', startedUtc: new Date(at(0)).toISOString(), result: { statuses: ['DONE', 'BLOCKED', 'QUESTION'] } },
   ]);
   assert.deepEqual(o.refuter, { verdicts: 4, accept: 2, rework: 2, acceptedFirstPass: 1, openRework: 1 });
-  assert.deepEqual(o.builder, { done: 1, blocked: 1, partial: 0 });
+  assert.deepEqual(o.builder, { done: 1, blocked: 1, partial: 0, question: 1 });
 });
 
 test('findingsFromLog counts a non-canonical verdict as pending', () => {
@@ -531,7 +533,7 @@ test('a review run starts at its invocation; a later session capture links it as
   assert.deepEqual(parent.childRuns, [{ runId: 'child-run', workflow: 'pre-pr-review', file: 'x/child-run.json' }]);
   assert.equal(v.childRunId, 'child-run');
   assert.equal(parent.totals.tokens.context - parent.totals.ownTokens.context, v.tokens.context);
-  assert.deepEqual(parent.outcomes.builder, { done: 2, blocked: 0, partial: 0 });
+  assert.deepEqual(parent.outcomes.builder, { done: 2, blocked: 0, partial: 0, question: 0 });
   assert.equal(parent.outcomes.refuter.accept, 2);
   assert.equal(parent.outcomes.refuter.acceptedFirstPass, 1);
   assert.equal(parent.endedUtc, new Date(at(32)).toISOString());

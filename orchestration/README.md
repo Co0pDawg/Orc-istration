@@ -8,6 +8,16 @@ Scope: one record per orchestrated task (a session where the orchestrator dispat
 
 The cost log records live tasks. To measure a change to the builder or refuter role, a rule or a model tier before keeping it, run the replay benchmark on fixed cases: `bench.md`. Unattended runs of labelled GitHub issues, outside any orchestrated task and the board, are `queue.md`.
 
+## How a dispatch ends
+
+Keep three things apart, in the cost log, on the board and in what you tell the user:
+
+- **The report**: what the agent said: a builder's DONE, BLOCKED, PARTIAL or QUESTION, a refuter's ACCEPT or REWORK, a scout's locations. Only a report settles a dispatch, and a reported failure stays a failure.
+- **The run ended**: the tool says the agent finished. A run that ended without a report is `no report`, never DONE and never a verdict.
+- **The process is gone**: the tool or the process list shows it. Until then a quiet or timed-out agent may still be running, and nothing else writes in its tree (rulebook, Test runs).
+
+In the Result column, write the report, or how the dispatch ended without one: `no report (exited)`, `no report (timed out)`, or `unknown (may still run)` when not even the end is proven.
+
 ## Record format
 
 Header lines: Date, Project, Branch, Task (ticket or one line), Outcome (shipped / partial / abandoned, and what verification passed).
@@ -23,7 +33,7 @@ One table row per dispatch, in dispatch order. A resumed agent (a rework sent to
 | Tokens | subagent tokens from the completion notification |
 | Tools | tool uses |
 | Time | wall clock, minutes |
-| Result | what came back: rows located, ACCEPT/REWORK, DONE, etc. |
+| Result | what came back: rows located, ACCEPT/REWORK, DONE/BLOCKED/PARTIAL/QUESTION, or how it ended without a report (`no report (exited)`, `no report (timed out)`, `unknown (may still run)`; see How a dispatch ends) |
 | Value | `earned` / `marginal` / `waste` plus the reason — the verdict column. `earned` = the output changed what the orchestrator did next or caught a real defect; `marginal` = correct but the orchestrator could have done it in under five tool calls; `waste` = wrong, ignored, or duplicated |
 
 Below the table:

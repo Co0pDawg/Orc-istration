@@ -38,7 +38,7 @@ export const PROCEDURES = [
     name: 'wrap-up',
     kind: 'routine',
     title: 'Wrap-up',
-    description: 'Finish an orchestrated task (full test projects once, the diff read, the pre-PR review tier, the cost log, the handoff note, the board marked Done). Use when the builder/refuter loop of an orchestrated task is accepted and before reporting it done or opening the PR; not in sprint mode, which waives most of this.',
+    description: 'Finish an orchestrated task (full test projects once, the diff read, the pre-PR review tier, the cost log, the handoff note, its own worktrees removed, the board marked Done). Use when the builder/refuter loop of an orchestrated task is accepted and before reporting it done or opening the PR; not in sprint mode, which waives most of this.',
     source: { file: 'orchestration/wrap-up.md' },
     extras: [],
   },
