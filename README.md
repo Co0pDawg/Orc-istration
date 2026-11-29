@@ -273,6 +273,8 @@ Every command is `node tools/orc.mjs <command>`. Options: `node tools/orc.mjs he
 | `standards` | List, show or detect archive coding standards, or compose a project's `STANDARDS.md` (dry run without `--apply`) |
 | `help` | List the commands, or one command's options |
 
+`brief lint`, `review-tier`, `gate` and `dispatch` end with a `next:` line on stderr naming the step that outcome calls for ([docs/cli.md](docs/cli.md#method-tooling)).
+
 CI (`.github/workflows/test.yml`) runs `npm test` and `check` on Ubuntu and Windows, and the worklog self-test on Windows.
 
 ## Review panel

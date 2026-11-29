@@ -433,7 +433,7 @@ test('gate CLI: PASS on exit 0 with an unchanged tree, the log outside it holdin
   const hashes = treeHashes(gitTop(dir));
   const r = await run(['gate', '--dir', dir, '--', process.execPath, '-e', 'console.log("hi " + process.argv[1]); console.error("there")', '--', '--help']);
   assert.strictEqual(r.code, 0, r.err);
-  assert.strictEqual(r.err, '');
+  assert.strictEqual(r.err, 'next: dispatch the refuter with this GATE PASS line under its Known');
   const m = new RegExp(`^GATE PASS exit 0 in \\d+\\.\\ds at (${ISO}) tree (${HEX}) log (.+)$`).exec(r.out);
   assert.ok(m, r.out);
   assert.ok(Math.abs(Date.parse(m[1]) - Date.now()) < 60000, 'the finish time is now');
@@ -448,6 +448,20 @@ test('gate CLI: PASS on exit 0 with an unchanged tree, the log outside it holdin
   fs.rmSync(log);
 });
 
+test('gate CLI: a command that cannot start says to fix the gate command, not to send it to the builder', async () => {
+  const dir = gateRepo();
+  const out = path.join(tempDir('gate-log'), 'run.log');
+  const r = await run(['gate', '--dir', dir, '--out', out, '--', 'orc-no-such-command-xyz']);
+  assert.notStrictEqual(r.code, 0);
+  assert.match(r.out, /^GATE FAIL exit /);
+  assert.match(r.err, /^gate: cannot start orc-no-such-command-xyz/m);
+  assert.match(r.err, /^next: the gate could not start the command, so the tree was not tested: fix the gate command/m);
+  assert.doesNotMatch(r.err, /same builder/);
+  // A test whose own output looks like that line is still a failed test, sent to the builder.
+  const lookalike = await run(['gate', '--dir', dir, '--out', out, '--', process.execPath, '-e', 'console.log("gate: cannot start foo: boom"); process.exit(1)']);
+  assert.match(lookalike.err, /^next: send this output to the same builder, not to a refuter$/m);
+});
+
 test('gate CLI: a failing command FAILs with its exit code and the last 20 log lines on stderr', async () => {
   const dir = gateRepo();
   const out = path.join(tempDir('gate-log'), 'nested', 'run.log');
@@ -455,7 +469,7 @@ test('gate CLI: a failing command FAILs with its exit code and the last 20 log l
   const r = await run(['gate', '--dir', dir, '--out', out, '--', process.execPath, '-e', script]);
   assert.strictEqual(r.code, 3);
   assert.match(r.out, new RegExp(`^GATE FAIL exit 3 in \\d+\\.\\ds at ${ISO} tree ${HEX} log ${esc(out)}$`));
-  assert.strictEqual(r.err, Array.from({ length: 20 }, (_, i) => `row ${i + 6}`).join('\n'));
+  assert.strictEqual(r.err, [...Array.from({ length: 20 }, (_, i) => `row ${i + 6}`), 'next: send this output to the same builder, not to a refuter'].join('\n'));
   assert.ok(fs.existsSync(out), 'the --out folder is created');
 });
 
@@ -466,6 +480,7 @@ test('gate CLI: a command that exits 0 but changes the tree FAILs with exit 1, a
   assert.strictEqual(touch.code, 1, touch.err);
   const m = new RegExp(`^GATE FAIL tree changed during the run \\(status (${HEX})→(${HEX}), change (${HEX})→(${HEX})\\) at ${ISO} log ${esc(out)}$`).exec(touch.out);
   assert.ok(m, touch.out);
+  assert.match(touch.err, /^next: the test run itself changed the tree: find what wrote to it/m);
   assert.notStrictEqual(m[1], m[2]);
   assert.notStrictEqual(m[3], m[4]);
   const edit = await run(['gate', '--dir', dir, '--out', out, '--', process.execPath, '-e', 'require("fs").writeFileSync("new.txt", "changed")']);

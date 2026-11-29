@@ -153,7 +153,7 @@ function runLogged(command, args, { cwd, fd, timeoutSec, verbatim, err }) {
 }
 
 // One gate run. `argv` (no shell) or `shellLine` (the platform shell); `iso` formats the finish time.
-// Resolves to {code, line?, err?}: `line` is the one stdout line; `err` goes to stderr (the log's last 20 lines on a
+// Resolves to {code, line?, err?, cannotStart?}: `line` is the one stdout line; `cannotStart` when the command never ran; `err` goes to stderr (the log's last 20 lines on a
 // FAIL). A usage problem found here (a log inside the work tree) is code 2 with no line.
 export async function runGate({ argv = null, shellLine = null, dir, out, timeoutSec = 0, iso, err = () => {}, platform = process.platform, env = process.env }) {
   const top = gitTop(dir);
@@ -212,5 +212,5 @@ export async function runGate({ argv = null, shellLine = null, dir, out, timeout
   }
   const tail = logTail(log);
   if (tail) notes.push(tail);
-  return { code, line, ...(notes.length ? { err: notes.join('\n') } : {}) };
+  return { code, line, ...(r.cannot ? { cannotStart: true } : {}), ...(notes.length ? { err: notes.join('\n') } : {}) };
 }

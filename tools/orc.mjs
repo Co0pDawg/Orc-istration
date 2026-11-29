@@ -805,6 +805,46 @@ export async function compareInstall(repo, home, toolId, opt, io, configBoard = 
 
 // `ctx` is internal to --all: {configBoard} (the board default from config.json) and {preflight} (a dry run that
 // counts files in the way as a refusal).
+// The `next:` line some commands print on stderr: what the orchestrator does with this outcome, so the procedure
+// lives beside the result instead of only in the rulebook. stdout stays the command's own output.
+const briefNext = (problems, role) => {
+  if (problems) return 'fix each problem above and lint again; dispatch only after `brief ok`';
+  if (!role) return 'lint again with --role <name> before dispatching: the role\'s own items are checked only then';
+  if (role === 'refuter') return 'for the loop\'s refuter, gate the builder\'s tree (`orc gate`) and put its PASS line under Known (the second reviewer runs the Clean-tree check instead), then dispatch the refuter by its roster name with this brief';
+  return `dispatch the ${role} by its roster name with this brief`;
+};
+const tierNext = (tier) => (tier === 'Full'
+  ? 'run the review panel (review/PROCEDURE.md in the setup checkout), staged 3+3, then the second reviewer (orchestration/wrap-up.md)'
+  : 'if those hold, run the Light review: a docs/comment review plus your own full diff read; otherwise run Full (review/PROCEDURE.md)');
+const gateNext = (r) => (r.line.startsWith('GATE PASS')
+  ? 'dispatch the refuter with this GATE PASS line under its Known'
+  : r.cannotStart
+    ? 'the gate could not start the command, so the tree was not tested: fix the gate command (an executable, or --shell) and gate again'
+    : /tree changed/.test(r.line)
+      ? 'the test run itself changed the tree: find what wrote to it, and send that to the same builder before any refuter'
+      : 'send this output to the same builder, not to a refuter');
+// The loop's own dispatches retry only once the cause changed (rulebook, Test runs). Two procedures never retry: a
+// routed review-* agent falls back in-session (review/PROCEDURE.md), and the second reviewer is recorded as not run
+// (orchestration/wrap-up.md); a refuter dispatch may be either, so its lines name both.
+const dispatchNext = (code, role, { timedOut = false, signalled = null, startFailed = false, binVar = 'ORC_TOOL_BIN_<TOOL>' } = {}) => {
+  const isReview = /^review-/.test(role ?? '');
+  const noRetry = isReview
+    ? 'do not retry: run this role in-session and note `<role> ran in-session: <tool> failed (<reason>)` (review/PROCEDURE.md)'
+    : null;
+  const secondReview = role === 'refuter' ? '; if this was the second reviewer, do not retry: tell the user and record why it did not run (orchestration/wrap-up.md)' : '';
+  if (code === 0 && !timedOut && !signalled) {
+    if (role === 'refuter') return 'a verdict counts only from one line `VERDICT: ACCEPT` or `VERDICT: REWORK`: handle it as the build loop says (REWORK back to the same builder, SPEC VS INTENT back to your spec); for the second reviewer, record the verdict, or with none tell the user it did not run (orchestration/wrap-up.md)';
+    if (role === 'builder') return 'read the report; before a refuter, gate the tree (`orc gate`)';
+    if (isReview) return 'read the report; with no report in the expected format, run this role in-session and note `<role> ran in-session: <tool> failed (<reason>)` (review/PROCEDURE.md)';
+    return 'read the report';
+  }
+  if (noRetry) return `the run ${timedOut ? 'timed out' : startFailed ? 'could not start' : signalled ? 'was stopped by a signal' : 'failed'}: ${noRetry}`;
+  if (timedOut) return `the run timed out: it may have left changes or may still hold the tree, so check the tree before dispatching again; retry only once the cause changed (rulebook, Test runs)${secondReview}`;
+  if (startFailed) return `the tool could not start: fix its executable (${binVar}, or binaries in config.json) before retrying${secondReview}`;
+  if (signalled) return `the run was stopped by ${signalled}: check the tree before dispatching again${secondReview}`;
+  return `the run failed: retry only once its cause changed; the same failure twice goes to the user${secondReview}`;
+};
+
 export async function main(argv, io = { out: console.log, err: console.error, stdin: () => fs.readFileSync(0) }, ctx = {}) {
   const fail = (msg) => {
     io.err(msg);
@@ -1642,6 +1682,7 @@ export async function main(argv, io = { out: console.log, err: console.error, st
         const problems = lintBrief(read(path.resolve(opt._[2])), marchingOrders(), opt.role);
         problems.forEach((p) => io.err(p));
         if (!problems.length) io.out(`brief ok: ${opt._[2]}`);
+        io.err(`next: ${briefNext(problems.length, opt.role)}`);
         return problems.length ? 1 : 0;
       }
     } catch (e) {
@@ -1659,6 +1700,7 @@ export async function main(argv, io = { out: console.log, err: console.error, st
       if (tier === 'Light-eligible') {
         io.out("Light also needs a refuter ACCEPT after mutation checks, with the repo's test conventions as its checklist (rulebook conditions 2 and 3; not computable here).");
       }
+      io.err(`next: ${tierNext(tier)}`);
       return 0;
     } catch (e) {
       return fail(e.message);
@@ -1732,6 +1774,7 @@ export async function main(argv, io = { out: console.log, err: console.error, st
     }
     if (r.line) io.out(r.line);
     if (r.err) io.err(r.err);
+    if (r.line) io.err(`next: ${gateNext(r)}`);
     return r.code;
   }
 
@@ -1965,7 +2008,10 @@ export async function main(argv, io = { out: console.log, err: console.error, st
     if (opt['dry-run']) return 0;
     if (plan.exe.reason) return fail(`cannot run ${plan.toolId}: ${plan.exe.reason}`);
     if (plan.exe.missing) return fail(`cannot run ${plan.command}: not found${plan.exe.shim ? ' (only a .cmd/.bat shim)' : ''}; set ${binEnv(plan.toolId)} to its full path`);
-    return runDispatch(plan, { timeoutSec, err: io.err });
+    const ended = {};
+    const code = await runDispatch(plan, { timeoutSec, err: io.err, ended });
+    io.err(`next: ${dispatchNext(code, opt.role, { ...ended, binVar: binEnv(plan.toolId) })}`);
+    return code;
   }
 
   if (cmd === 'hooks') {
