@@ -614,7 +614,7 @@ test('dispatch: the next: line follows the role and how the run ended, never gue
   assert.strictEqual(go('builder', '124').err, NEXT_FAILED, "a tool's own 124 is not orc's timeout");
 });
 
-test('dispatch: next: lines for a tool that cannot start, a review role that times out, and a signal to orc', { skip: process.platform === 'win32' && 'POSIX permissions and signals' }, async () => {
+test('dispatch: next: lines for a tool that cannot start, a review role that times out, and a signal to orc', { skip: process.platform === 'win32' && 'POSIX permissions and signals', timeout: 60000 }, async () => {
   const dir = tempDir('stub-next-ends');
   const outFile = path.join(dir, 'stdout.txt');
   fs.writeFileSync(outFile, 'report\n');

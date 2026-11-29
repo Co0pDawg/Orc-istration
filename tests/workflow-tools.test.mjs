@@ -560,7 +560,7 @@ test('gate CLI: usage errors exit 2; outside a work tree or a command that canno
     // The shell starts but cannot find the command: exit 127, which may be the gate command or one the tests call.
     const shellGone = await run(['gate', '--dir', dir, '--out', out, '--shell', 'orc-no-such-command-xyz']);
     assert.strictEqual(shellGone.code, 127, shellGone.err);
-    assert.match(shellGone.err, /^next: the shell could not find a command: if it is the gate command itself, fix it/m);
+    assert.match(shellGone.err, /^next: the shell may not have found a command .*: if the log shows the gate command itself missing, fix it/m);
   }
   const other = await run(['review-tier', '--shell', 'x']);
   assert.strictEqual(other.code, 1);

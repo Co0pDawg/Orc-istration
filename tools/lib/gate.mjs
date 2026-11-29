@@ -217,7 +217,7 @@ export async function runGate({ argv = null, shellLine = null, dir, out, timeout
   const ended = r.cannot ? { cannotStart: true }
     : r.timedOut ? { timedOut: true }
       : r.signalled ? { signalled: r.signalled }
-        : shellLine !== null && (platform === 'win32' ? /is not recognized as an internal or external command/.test(tail) : r.code === 127) ? { shellNotFound: true }
+        : shellLine !== null && r.code !== 0 && (platform === 'win32' ? /is not recognized as an internal or external command/.test(tail) : r.code === 127) ? { shellNotFound: true }
           : {};
   return { code, line, ...ended, ...(notes.length ? { err: notes.join('\n') } : {}) };
 }

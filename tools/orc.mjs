@@ -818,7 +818,7 @@ const gateNext = (r) => {
   if (r.line.startsWith('GATE PASS')) return 'dispatch the refuter with this GATE PASS line under its Known';
   if (r.cannotStart) return 'the gate could not start the command, so the tree was not tested: fix the gate command (an executable, or --shell) and gate again';
   if (r.timedOut || r.signalled) return `the gate ${r.timedOut ? 'timed out' : `was stopped by ${r.signalled}`}, so it proves nothing about the code and its test process may still hold the tree: prove it is gone, then gate again (a longer --timeout) or tell the user; send it to the builder only when the log shows its tests hang`;
-  if (r.shellNotFound) return 'the shell could not find a command: if it is the gate command itself, fix it and gate again; if it is one the tests call, send this output to the same builder';
+  if (r.shellNotFound) return 'the shell may not have found a command (POSIX exit 127, or cmd\'s "not recognized"): if the log shows the gate command itself missing, fix it and gate again; otherwise send this output to the same builder';
   if (/tree changed/.test(r.line)) return 'the test run itself changed the tree: find what wrote to it, and send that to the same builder before any refuter';
   return 'send this output to the same builder, not to a refuter';
 };
