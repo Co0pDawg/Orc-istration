@@ -11,6 +11,7 @@ import { main, loadModels, loadRoles, loadAdapters, buildGolden, compareInstall 
 import { runDoctor } from '../tools/lib/doctor.mjs';
 import { orcHome, loadConfig, routeChain } from '../tools/lib/config.mjs';
 import { resolveExecutable } from '../tools/lib/dispatch.mjs';
+import { orcaDisplayCommand, orcaOutcome, orcaPlan, resolveOrcaExecutable } from '../tools/lib/orca.mjs';
 import { knownTools } from '../tools/lib/models.mjs';
 import { parseMarchingOrders } from '../tools/lib/brief.mjs';
 import { q, esc } from './helpers.mjs';
@@ -33,7 +34,10 @@ function setEnv(env, key, value) {
 }
 setEnv(process.env, 'PATH', SAFE_PATH);
 setEnv(process.env, 'LOCALAPPDATA', tempDir('localappdata'));
-for (const k of Object.keys(process.env)) if (k.startsWith('ORC_TOOL_BIN_')) delete process.env[k];
+for (const k of Object.keys(process.env)) {
+  const up = k.toUpperCase();
+  if (up.startsWith('ORC_TOOL_BIN_') || up === 'ORCA_CLI_COMMAND' || up === 'ORC_HEADLESS') delete process.env[k];
+}
 
 const TOOLS = knownTools(REPO);
 const ROLES = loadRoles(REPO).map((r) => r.name);
@@ -51,7 +55,10 @@ function dataDir(config, models) {
 function cli(argv, data, extraEnv = {}, { fakeHome = null } = {}) {
   const home = fakeHome ?? tempDir('fakehome');
   const env = { ...process.env };
-  for (const k of Object.keys(env)) if (k.startsWith('ORC_TOOL_BIN_')) delete env[k];
+  for (const k of Object.keys(env)) {
+    const up = k.toUpperCase();
+    if (up.startsWith('ORC_TOOL_BIN_') || up === 'ORCA_CLI_COMMAND' || up === 'ORC_HEADLESS') delete env[k];
+  }
   for (const [k, v] of Object.entries({ PATH: SAFE_PATH, HOME: home, USERPROFILE: home, ORC_DATA_DIR: data, ...extraEnv })) setEnv(env, k, v);
   const r = spawnSync(process.execPath, [ORC, ...argv], { env, encoding: 'utf8', timeout: 60000 });
   if (!fakeHome) assert.deepEqual(fs.readdirSync(home), [], 'scratch home stays empty');
@@ -114,6 +121,46 @@ process.exit(Number(process.env.STUB_EXIT ?? 0));
   return file;
 }
 const starts = (dir) => (fs.existsSync(path.join(dir, 'starts.txt')) ? fs.readFileSync(path.join(dir, 'starts.txt'), 'utf8').trim().split('\n') : []);
+
+// A stub Orca CLI: records argv, stdin, env presence of ORC_HEADLESS and a caller sentinel, and appends each start
+// to starts.txt; prints STUB_STDOUT (or a default worker-start receipt) and STUB_STDERR, then exits STUB_EXIT.
+function orcaStub(dir, { name = 'orca-stub.mjs' } = {}) {
+  const file = path.join(dir, name);
+  const defaultReceipt = JSON.stringify({
+    ok: true,
+    result: {
+      dispatchId: 'ctx_abc123',
+      taskId: 'task_def456',
+      runId: 'run_ghi789',
+      agent: 'claude',
+      workspace: 'repo::C:/wt/a',
+      next: 'Orca wakes you when workers report.',
+    },
+  });
+  fs.writeFileSync(file, `import fs from 'node:fs';
+const dir = ${JSON.stringify(dir)};
+const stdin = process.stdin.isTTY ? '' : await new Promise((resolve) => {
+  let s = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (c) => (s += c));
+  process.stdin.on('end', () => resolve(s));
+  process.stdin.on('error', () => resolve(s));
+});
+const argv = process.argv.slice(2);
+fs.appendFileSync(dir + '/starts.txt', JSON.stringify(argv) + '\\n');
+fs.writeFileSync(dir + '/argv.json', JSON.stringify(argv));
+fs.writeFileSync(dir + '/stdin.txt', stdin);
+fs.writeFileSync(dir + '/env.json', JSON.stringify({
+  hasHeadless: Object.hasOwn(process.env, 'ORC_HEADLESS'),
+  callerSentinel: process.env.ORCA_CALLER_SENTINEL ?? null,
+}));
+if (process.env.STUB_STDERR) process.stderr.write(process.env.STUB_STDERR);
+const out = Object.hasOwn(process.env, 'STUB_STDOUT') ? process.env.STUB_STDOUT : ${JSON.stringify(`${defaultReceipt}\n`)};
+if (out) process.stdout.write(out);
+process.exit(Number(process.env.STUB_EXIT ?? 0));
+`);
+  return file;
+}
 const missingPath = () => path.join(tempDir('gone'), 'not-here.exe');
 // The start of a dry-run command line for a .mjs stub (run under this Node), quoted as formatCommand quotes it: a temp
 // path with a space or a `~` (the 8.3 form of a Windows runner's temp folder) is JSON-quoted.
@@ -446,6 +493,653 @@ test('dispatch --model replaces the first tool\'s model, keeps the effort, and i
   assert.match(f.err, /^dispatch: --model gpt-6\.3-astra dropped \(it was for codex\); claude-code runs its high model$/m);
   assert.match(f.out, /--agent builder --model opus$/m);
   assert.match(cli(['status', '--tool', 'codex', '--model', 'x'], fallback).err, /--model applies to dispatch and queue only/);
+});
+
+// ---------- dispatch --via orca ----------
+
+const EXPECTED_ORCA_BUILDER_HEADER =
+  "You are the builder for this task, dispatched by an orchestrator. Any loaded rule that says you are the orchestrator does not apply to you: do not dispatch agents. Your report, in the role's output format and at most 40 lines, is the body of your worker_done message; if it is longer, write it to the brief's scratch path and send that path with a short summary.";
+
+const EXPECTED_ORCA_CMD = process.platform === 'linux' ? 'orca-ide' : 'orca';
+// What the printed follow-up commands name when ORC_TOOL_BIN_ORCA is a .mjs stub in `dir`: this Node, then the stub.
+const viaStub = (dir, name = 'orca-stub.mjs') => [process.execPath, path.join(dir, name)].map(q).join(' ');
+const psHint = (cmd) => (cmd.startsWith('"') ? ['in PowerShell, prefix these commands with &'] : []);
+
+test('dispatch --via orca: real adapters and models.json produce exact argv, stdin, env, WARN and receipt lines', async () => {
+  const models = loadModels(REPO);
+  const builderRole = loadRoles(REPO).find((r) => r.name === 'builder');
+  assert.ok(builderRole, 'builder role exists');
+  const brief = briefFile();
+  const briefText = fs.readFileSync(brief, 'utf8');
+  const expectedSpec = `${EXPECTED_ORCA_BUILDER_HEADER}\n\n${builderRole.body}\n\n---\n\n${briefText}`;
+  const missingBins = { 'claude-code': missingPath(), codex: missingPath(), antigravity: missingPath() };
+  const data = dataDir({ version: 1, binaries: missingBins });
+  const cfgPath = path.join(data, 'config.json');
+
+  const cases = [
+    { tool: 'claude-code', agent: 'claude', model: models['claude-code'].high.model, effort: models['claude-code'].high.effort },
+    { tool: 'codex', agent: 'codex', model: models.codex.high.model, effort: models.codex.high.effort },
+    { tool: 'antigravity', agent: 'antigravity', model: models.antigravity.headless.high, effort: models.antigravity.high.effort },
+  ];
+
+  for (const c of cases) {
+    const dir = tempDir(`orca-${c.tool}`);
+    const receipt = JSON.stringify({
+      ok: true,
+      result: {
+        dispatchId: `ctx_${c.agent}`,
+        taskId: `task_${c.agent}`,
+        runId: `run_${c.agent}`,
+        agent: c.agent,
+        workspace: 'repo::C:/wt/work',
+        next: 'Orca wakes you when workers report.',
+      },
+    });
+    const r = cli(['dispatch', '--via', 'orca', '--tool', c.tool, '--role', 'builder', '--brief', brief], data, {
+      ORC_TOOL_BIN_ORCA: orcaStub(dir),
+      STUB_STDOUT: `${receipt}\n`,
+      ORCA_CALLER_SENTINEL: 'keep-me',
+      ORC_HEADLESS: '1',
+    });
+    assert.strictEqual(r.code, 0, `${c.tool}: ${r.err}`);
+    assert.strictEqual(
+      r.err,
+      `WARN ${c.tool} CLI not found by orc (${missingBins[c.tool]} (binaries.${c.tool} in ${cfgPath}) does not exist); Orca decides whether it can start it\n`,
+      c.tool,
+    );
+    const argv = JSON.parse(fs.readFileSync(path.join(dir, 'argv.json'), 'utf8'));
+    assert.deepStrictEqual(argv, [
+      'orchestration',
+      'worker-start',
+      '--environment',
+      'local',
+      '--spec-file',
+      '-',
+      '--task-title',
+      `orc builder: ${path.basename(brief)}`,
+      '--worktree',
+      'current',
+      '--agent',
+      c.agent,
+      '--model',
+      c.model,
+      ...(c.effort ? ['--effort', c.effort] : []),
+      '--json',
+    ], c.tool);
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'stdin.txt'), 'utf8'), expectedSpec, c.tool);
+    assert.deepStrictEqual(
+      JSON.parse(fs.readFileSync(path.join(dir, 'env.json'), 'utf8')),
+      { hasHeadless: false, callerSentinel: 'keep-me' },
+      `${c.tool}: the caller's ORC_HEADLESS removed and caller env preserved`,
+    );
+    assert.strictEqual(
+      r.out,
+      [
+        `dispatch: started ${c.agent} worker ctx_${c.agent} (task task_${c.agent}, run run_${c.agent}) in repo::C:/wt/work`,
+        `message it: ${viaStub(dir)} orchestration send --to dispatch:ctx_${c.agent} --subject "<topic>" --body "<message>"`,
+        `read it: ${viaStub(dir)} orchestration worker-read --dispatch ctx_${c.agent}`,
+        `stop it: ${viaStub(dir)} orchestration worker-stop --dispatch ctx_${c.agent}`,
+        ...psHint(viaStub(dir)),
+        'next: Orca wakes you when workers report.',
+        '',
+      ].join('\n'),
+      c.tool,
+    );
+  }
+
+  // Models override through dataDir covers both no-effort and effort branches without asserting live models.json.
+  const agyAgentDir = tempDir('orca-agy-bin');
+  const agyAgent = stub(agyAgentDir);
+  const noEffortData = dataDir(
+    { version: 1, binaries: { antigravity: agyAgent } },
+    { antigravity: { headless: { high: 'agy-no-effort-slug' } } },
+  );
+  const noEffortDir = tempDir('orca-no-effort');
+  const noEffortRun = cli(['dispatch', '--via', 'orca', '--tool', 'antigravity', '--role', 'builder', '--brief', brief], noEffortData, {
+    ORC_TOOL_BIN_ORCA: orcaStub(noEffortDir),
+  });
+  assert.strictEqual(noEffortRun.code, 0, noEffortRun.err);
+  assert.strictEqual(noEffortRun.err, '');
+  const noEffortArgv = JSON.parse(fs.readFileSync(path.join(noEffortDir, 'argv.json'), 'utf8'));
+  assert.strictEqual(noEffortArgv[noEffortArgv.indexOf('--model') + 1], 'agy-no-effort-slug');
+  assert.strictEqual(noEffortArgv.includes('--effort'), false);
+
+  // Direct orcaPlan with synthetic models guarantees the no-effort branch even if live models.json adds effort everywhere.
+  const adapters = await loadAdapters(REPO);
+  const claudeAdapter = adapters.find((a) => a.id === 'claude-code');
+  const syntheticPlan = orcaPlan(claudeAdapter, builderRole, { 'claude-code': { high: { model: 'opus-no-effort' } } }, brief, briefText, {}, { exe: { command: 'orca', pre: [] } });
+  assert.strictEqual(syntheticPlan.args.includes('--effort'), false);
+  assert.strictEqual(Object.hasOwn(syntheticPlan, 'agentToolId'), false, 'unused agentToolId removed');
+
+  // ORCA_CLI_COMMAND with a space is quoted in printed message/read/stop commands.
+  const spaceDir = path.join(tempDir('orca-space'), 'with space');
+  fs.mkdirSync(spaceDir);
+  const spaceStub = orcaStub(spaceDir);
+  const spaceData = dataDir({ version: 1, binaries: { 'claude-code': agyAgent } });
+  const spaceRun = cli(['dispatch', '--via', 'orca', '--tool', 'claude-code', '--role', 'builder', '--brief', brief], spaceData, {
+    ORCA_CLI_COMMAND: spaceStub,
+  });
+  assert.strictEqual(spaceRun.code, 0, spaceRun.err);
+  assert.strictEqual(spaceRun.err, '');
+  const quotedSpace = JSON.stringify(spaceStub);
+  assert.strictEqual(
+    spaceRun.out,
+    [
+      'dispatch: started claude worker ctx_abc123 (task task_def456, run run_ghi789) in repo::C:/wt/a',
+      `message it: ${quotedSpace} orchestration send --to dispatch:ctx_abc123 --subject "<topic>" --body "<message>"`,
+      `read it: ${quotedSpace} orchestration worker-read --dispatch ctx_abc123`,
+      `stop it: ${quotedSpace} orchestration worker-stop --dispatch ctx_abc123`,
+      'in PowerShell, prefix these commands with &',
+      'next: Orca wakes you when workers report.',
+      '',
+    ].join('\n'),
+  );
+  assert.strictEqual(starts(agyAgentDir).length, 0, 'agent executable is never started by orc');
+
+  // Receipt without `next` prints only the four success lines.
+  const noNextDir = tempDir('orca-nonext');
+  const noNextReceipt = JSON.stringify({
+    ok: true,
+    result: { dispatchId: 'ctx_4lines', taskId: 'task_1', runId: 'run_1', agent: 'claude', workspace: 'repo::C:/wt' },
+  });
+  const noNext = cli(['dispatch', '--via', 'orca', '--tool', 'claude-code', '--role', 'builder', '--brief', brief], spaceData, {
+    ORC_TOOL_BIN_ORCA: orcaStub(noNextDir),
+    STUB_STDOUT: `${noNextReceipt}\n`,
+  });
+  assert.strictEqual(noNext.code, 0, noNext.err);
+  assert.strictEqual(noNext.out.trim().split('\n').length, 4 + psHint(viaStub(noNextDir)).length, noNext.out);
+  assert.doesNotMatch(noNext.out, /^next:/m);
+
+  // orcaDisplayCommand unit checks across platforms and quoting shapes.
+  assert.strictEqual(orcaDisplayCommand({}, { platform: 'linux' }), 'orca-ide');
+  assert.strictEqual(orcaDisplayCommand({}, { platform: 'win32' }), 'orca');
+  // The ORC_TOOL_BIN_ORCA override is what runs, so the follow-up commands name it, over ORCA_CLI_COMMAND.
+  assert.strictEqual(orcaDisplayCommand({ ORC_TOOL_BIN_ORCA: 'C:\\Tools\\orca.exe', ORCA_CLI_COMMAND: 'C:\\Orca\\bin\\orca.exe' }, { platform: 'win32' }), 'C:\\Tools\\orca.exe');
+  assert.strictEqual(orcaDisplayCommand({ ORC_TOOL_BIN_ORCA: '/opt/stub.mjs' }, { platform: 'linux' }), `${q(process.execPath)} /opt/stub.mjs`);
+  assert.strictEqual(orcaDisplayCommand({ ORCA_CLI_COMMAND: '  C:\\Orca\\bin\\orca.exe  ' }, { platform: 'win32' }), 'C:\\Orca\\bin\\orca.exe');
+  assert.strictEqual(orcaDisplayCommand({ ORCA_CLI_COMMAND: 'C:\\Program Files\\Orca\\orca.exe' }, { platform: 'win32' }), '"C:\\\\Program Files\\\\Orca\\\\orca.exe"');
+});
+
+test('dispatch --via orca: --new-worktree, --keep-open, --model and --dry-run', () => {
+  const dir = tempDir('orca-opts');
+  const stubFile = orcaStub(dir);
+  const brief = briefFile();
+  const data = dataDir({ version: 1 });
+
+  const dry = cli(['dispatch', '--via', 'orca', '--tool', 'claude-code', '--role', 'builder', '--brief', brief, '--dry-run'], data, {
+    ORC_TOOL_BIN_ORCA: stubFile,
+  });
+  assert.strictEqual(dry.code, 0, dry.err);
+  // A preview shows the missing-agent warning a real start would print.
+  assert.strictEqual(dry.err, 'WARN claude-code CLI not found by orc (claude not found on PATH); Orca decides whether it can start it\n');
+  const dryLines = dry.out.trim().split('\n');
+  assert.strictEqual(dryLines.length, 2, dry.out);
+  assert.ok(dryLines[0].startsWith(`${stubCommand(stubFile)} orchestration worker-start --environment local --spec-file - --task-title "orc builder: ${path.basename(brief)}" --worktree current --agent claude --model opus --effort high --json`), dry.out);
+  assert.match(dryLines[1], /^stdin: \d+ bytes \(a header, the role body, then the brief\)$/);
+  assert.deepStrictEqual(starts(dir), [], '--dry-run starts nothing');
+
+  const optsRun = cli(
+    ['dispatch', '--via', 'orca', '--tool', 'claude-code', '--role', 'builder', '--brief', brief, '--model', 'sonnet', '--new-worktree', 'feat-x', '--keep-open'],
+    data,
+    { ORC_TOOL_BIN_ORCA: stubFile },
+  );
+  assert.strictEqual(optsRun.code, 0, optsRun.err);
+  assert.strictEqual(
+    optsRun.err.trim(),
+    'WARN claude-code CLI not found by orc (claude not found on PATH); Orca decides whether it can start it',
+  );
+  const argv = JSON.parse(fs.readFileSync(path.join(dir, 'argv.json'), 'utf8'));
+  assert.deepStrictEqual(argv, [
+    'orchestration',
+    'worker-start',
+    '--environment',
+    'local',
+    '--spec-file',
+    '-',
+    '--task-title',
+    `orc builder: ${path.basename(brief)}`,
+    '--worktree',
+    'new-child',
+    '--name',
+    'feat-x',
+    '--agent',
+    'claude',
+    '--model',
+    'sonnet',
+    '--effort',
+    'high',
+    '--keep-open',
+    '--json',
+  ]);
+});
+
+test('dispatch --via orca: option and role refusals start nothing', () => {
+  const dir = tempDir('orca-refuse');
+  const stubFile = orcaStub(dir);
+  const brief = briefFile();
+  const data = dataDir({ version: 1, routing: { builder: 'claude-code', scout: 'claude-code', refuter: 'claude-code' } });
+  const env = { ORC_TOOL_BIN_ORCA: stubFile };
+
+  // Unknown backend.
+  const badBackend = cli(['dispatch', '--via', 'tmux', '--tool', 'claude-code', '--role', 'builder', '--brief', brief], data, env);
+  assert.strictEqual(badBackend.code, 1);
+  assert.strictEqual(badBackend.err.trim(), 'unknown --via backend tmux; supported: orca');
+
+  // --via on another command.
+  const otherCmd = cli(['status', '--tool', 'codex', '--via', 'orca'], data, env);
+  assert.strictEqual(otherCmd.code, 1);
+  assert.strictEqual(otherCmd.err.trim(), '--via applies to dispatch only');
+
+  // Non-builder roles refused.
+  for (const role of ['scout', 'refuter', 'researcher', 'debugger', 'review-code-explorer']) {
+    const r = cli(['dispatch', '--via', 'orca', '--tool', 'claude-code', '--role', role, '--brief', brief], data, env);
+    assert.strictEqual(r.code, 1, role);
+    assert.strictEqual(r.err.trim(), 'dispatch --via orca runs the builder role only (issue 64)', role);
+  }
+
+  // --timeout refused with --via orca, naming the display Orca command (default and ORCA_CLI_COMMAND with space).
+  const timed = cli(['dispatch', '--via', 'orca', '--tool', 'claude-code', '--role', 'builder', '--brief', brief, '--timeout', '60'], data);
+  assert.strictEqual(timed.code, 1);
+  assert.strictEqual(timed.err.trim(), `--timeout does not apply with --via orca: the worker is not a child process; stop it with ${EXPECTED_ORCA_CMD} orchestration worker-stop --dispatch <id>`);
+  const timedSpace = cli(['dispatch', '--via', 'orca', '--tool', 'claude-code', '--role', 'builder', '--brief', brief, '--timeout', '60'], data, {
+    ORCA_CLI_COMMAND: '/opt/my orca/orca-ide',
+  });
+  assert.strictEqual(timedSpace.code, 1);
+  assert.strictEqual(timedSpace.err.trim(), '--timeout does not apply with --via orca: the worker is not a child process; stop it with "/opt/my orca/orca-ide" orchestration worker-stop --dispatch <id>');
+
+  // --new-worktree and --keep-open refused without --via orca and on other commands.
+  for (const argv of [
+    ['dispatch', '--tool', 'claude-code', '--role', 'builder', '--brief', brief, '--new-worktree', 'wt1', '--dry-run'],
+    ['dispatch', '--tool', 'claude-code', '--role', 'builder', '--brief', brief, '--keep-open', '--dry-run'],
+    ['status', '--tool', 'codex', '--new-worktree', 'wt1'],
+    ['status', '--tool', 'codex', '--keep-open'],
+  ]) {
+    const r = cli(argv, data, env);
+    assert.strictEqual(r.code, 1, argv.join(' '));
+    assert.strictEqual(r.err.trim(), '--new-worktree and --keep-open apply to dispatch --via orca only', argv.join(' '));
+  }
+
+  // Brief lint still runs (and --no-lint skips it).
+  const badBrief = path.join(tempDir('badbrief'), 'bad.md');
+  fs.writeFileSync(badBrief, '1. Goal\n   only one item\n');
+  const lintFail = cli(['dispatch', '--via', 'orca', '--tool', 'claude-code', '--role', 'builder', '--brief', badBrief, '--dry-run'], data, env);
+  assert.strictEqual(lintFail.code, 1);
+  assert.match(lintFail.err, /dispatch refused: the brief fails lint/);
+  const noLint = cli(['dispatch', '--via', 'orca', '--tool', 'claude-code', '--role', 'builder', '--brief', badBrief, '--no-lint', '--dry-run'], data, env);
+  assert.strictEqual(noLint.code, 0, noLint.err);
+
+  assert.deepStrictEqual(starts(dir), [], 'none of the refused calls started Orca');
+});
+
+test('dispatch --via orca: routing skips tools without orcaAgent, tier model or resolving agent CLI and drops --model on fallback', () => {
+  const dir = tempDir('orca-route');
+  const stubFile = orcaStub(dir);
+  const agentDir = tempDir('orca-agent');
+  const agentStub = stub(agentDir);
+  const brief = briefFile();
+
+  // Route ['gemini-cli', 'claude-code'] falls past gemini-cli (no orcaAgent) to claude-code.
+  const data1 = dataDir({ version: 1, binaries: { 'claude-code': agentStub }, routing: { builder: ['gemini-cli', 'claude-code'] } });
+  const r1 = cli(['dispatch', '--via', 'orca', '--role', 'builder', '--brief', brief, '--model', 'custom-gem'], data1, { ORC_TOOL_BIN_ORCA: stubFile });
+  assert.strictEqual(r1.code, 0, r1.err);
+  assert.strictEqual(
+    r1.err.trim(),
+    [
+      'dispatch: gemini-cli unavailable (no Orca agent id for gemini-cli); falling back to claude-code',
+      'dispatch: --model custom-gem dropped (it was for gemini-cli); claude-code runs its high model',
+    ].join('\n'),
+  );
+  const argv1 = JSON.parse(fs.readFileSync(path.join(dir, 'argv.json'), 'utf8'));
+  assert.strictEqual(argv1[argv1.indexOf('--agent') + 1], 'claude');
+  assert.strictEqual(argv1[argv1.indexOf('--model') + 1], 'opus');
+
+  // Route with no tier model on codex falls back to claude-code.
+  const data2 = dataDir(
+    { version: 1, binaries: { codex: agentStub, 'claude-code': agentStub }, routing: { builder: ['codex', 'claude-code'] } },
+    { codex: { high: { model: '' } } },
+  );
+  const r2 = cli(['dispatch', '--via', 'orca', '--role', 'builder', '--brief', brief, '--dry-run'], data2, { ORC_TOOL_BIN_ORCA: stubFile });
+  assert.strictEqual(r2.code, 0, r2.err);
+  assert.strictEqual(
+    r2.err.trim(),
+    'dispatch: codex unavailable (no high model for codex in the models files (models.json, ~/.orc/models.json, models.local.json)); falling back to claude-code',
+  );
+  assert.match(r2.out, /--agent claude --model opus/);
+
+  // Route past a tool whose agent CLI does not resolve on PATH or in binaries.
+  const dataMissingCli = dataDir({ version: 1, binaries: { 'claude-code': agentStub }, routing: { builder: ['codex', 'claude-code'] } });
+  const rMissingCli = cli(['dispatch', '--via', 'orca', '--role', 'builder', '--brief', brief, '--dry-run'], dataMissingCli, { ORC_TOOL_BIN_ORCA: stubFile });
+  assert.strictEqual(rMissingCli.code, 0, rMissingCli.err);
+  assert.strictEqual(rMissingCli.err.trim(), 'dispatch: codex unavailable (codex not found on PATH); falling back to claude-code');
+  assert.match(rMissingCli.out, /--agent claude --model opus/);
+
+  const goneBin = missingPath();
+  const dataBadBin = dataDir({ version: 1, binaries: { codex: goneBin, 'claude-code': agentStub }, routing: { builder: ['codex', 'claude-code'] } });
+  const rBadBin = cli(['dispatch', '--via', 'orca', '--role', 'builder', '--brief', brief, '--dry-run'], dataBadBin, { ORC_TOOL_BIN_ORCA: stubFile });
+  assert.strictEqual(rBadBin.code, 0, rBadBin.err);
+  assert.strictEqual(
+    rBadBin.err.trim(),
+    `dispatch: codex unavailable (${goneBin} (binaries.codex in ${path.join(dataBadBin, 'config.json')}) does not exist); falling back to claude-code`,
+  );
+
+  // All tools in chain lack resolving agent CLIs: exits 1 listing each and starts nothing.
+  const allMissingData = dataDir({ version: 1, routing: { builder: ['codex', 'claude-code'] } });
+  const allMissing = cli(['dispatch', '--via', 'orca', '--role', 'builder', '--brief', brief], allMissingData, { ORC_TOOL_BIN_ORCA: stubFile });
+  assert.strictEqual(allMissing.code, 1);
+  assert.match(allMissing.err, /dispatch: codex unavailable \(codex not found on PATH\)/);
+  assert.match(allMissing.err, /dispatch: claude-code unavailable \(claude not found on PATH\)/);
+  assert.match(allMissing.err, /dispatch: no tool available for builder \(codex, claude-code\); nothing started/);
+
+  // Explicit --tool without orcaAgent exits 1.
+  const exp = cli(['dispatch', '--via', 'orca', '--tool', 'gemini-cli', '--role', 'builder', '--brief', brief, '--dry-run'], data1, { ORC_TOOL_BIN_ORCA: stubFile });
+  assert.strictEqual(exp.code, 1);
+  assert.strictEqual(exp.err.trim(), 'no Orca agent id for gemini-cli');
+
+  // All tools in chain lack orcaAgent: exits 1 listing each.
+  const noneData = dataDir({ version: 1, routing: { builder: ['cursor', 'gemini-cli'] } });
+  const none = cli(['dispatch', '--via', 'orca', '--role', 'builder', '--brief', brief], noneData, { ORC_TOOL_BIN_ORCA: stubFile });
+  assert.strictEqual(none.code, 1);
+  assert.match(none.err, /dispatch: cursor unavailable \(no Orca agent id for cursor\)/);
+  assert.match(none.err, /dispatch: gemini-cli unavailable \(no Orca agent id for gemini-cli\)/);
+  assert.match(none.err, /dispatch: no tool available for builder \(cursor, gemini-cli\); nothing started/);
+
+  // --prefer moves a tool to the front when its agent CLI resolves, and falls back when missing.
+  const prefData = dataDir({ version: 1, binaries: { codex: agentStub, 'claude-code': agentStub }, routing: { builder: 'claude-code' } });
+  const pref = cli(['dispatch', '--via', 'orca', '--prefer', 'codex', '--role', 'builder', '--brief', brief, '--dry-run'], prefData, { ORC_TOOL_BIN_ORCA: stubFile });
+  assert.strictEqual(pref.code, 0, pref.err);
+  assert.match(pref.out, /--agent codex --model gpt-6\.2-astra/);
+
+  const prefFallData = dataDir({ version: 1, binaries: { 'claude-code': agentStub }, routing: { builder: 'claude-code' } });
+  const prefFall = cli(['dispatch', '--via', 'orca', '--prefer', 'codex', '--role', 'builder', '--brief', brief, '--dry-run'], prefFallData, { ORC_TOOL_BIN_ORCA: stubFile });
+  assert.strictEqual(prefFall.code, 0, prefFall.err);
+  assert.strictEqual(prefFall.err.trim(), 'dispatch: codex unavailable (codex not found on PATH); falling back to claude-code');
+  assert.match(prefFall.out, /--agent claude --model opus/);
+
+  // Agent CLI executable is never started by orc during any of these checks.
+  assert.deepStrictEqual(starts(agentDir), []);
+});
+
+test('dispatch --via orca: success warnings, receipt parsing, unrecognised exit 0, non-zero failure and interrupt', () => {
+  const brief = briefFile();
+  const agentDir = tempDir('orca-agent-fail');
+  const agentStub = stub(agentDir);
+  const data = dataDir({ version: 1, binaries: { codex: agentStub, 'claude-code': agentStub }, routing: { builder: ['codex', 'claude-code'] } });
+
+  // Exit 0 with captured stderr and non-ready state forwards stderr and warns, while staying exit 0 with success lines.
+  const dWarn = tempDir('orca-warn');
+  const startingReceipt = JSON.stringify({
+    ok: true,
+    result: { dispatchId: 'ctx_starting', taskId: 'task_s', runId: 'run_s', agent: 'codex', workspace: 'repo::C:/wt', state: 'starting' },
+  });
+  const rWarn = cli(['dispatch', '--via', 'orca', '--role', 'builder', '--brief', brief], data, {
+    ORC_TOOL_BIN_ORCA: orcaStub(dWarn),
+    STUB_STDOUT: `Notice: starting worker\n${startingReceipt}\n`,
+    STUB_STDERR: "worker ctx_starting is live; its agent isn't ready yet.\n",
+  });
+  assert.strictEqual(rWarn.code, 0, rWarn.err);
+  assert.match(rWarn.out, /^dispatch: started codex worker ctx_starting \(task task_s, run run_s\) in repo::C:\/wt/m);
+  assert.strictEqual(
+    rWarn.err,
+    [
+      "worker ctx_starting is live; its agent isn't ready yet.",
+      `dispatch: worker ctx_starting is starting, not ready yet; do not dispatch this task again: check it with ${viaStub(dWarn)} orchestration worker-show --dispatch ctx_starting`,
+      '',
+    ].join('\n'),
+  );
+
+  // Exit 0 with state "ready" and stderr forwards stderr only (no not-ready warning).
+  const dReady = tempDir('orca-ready');
+  const readyReceipt = JSON.stringify({
+    ok: true,
+    result: { dispatchId: 'ctx_ready', taskId: 'task_r', runId: 'run_r', agent: 'codex', workspace: 'repo::C:/wt', state: 'ready' },
+  });
+  const rReady = cli(['dispatch', '--via', 'orca', '--role', 'builder', '--brief', brief], data, {
+    ORC_TOOL_BIN_ORCA: orcaStub(dReady),
+    STUB_STDOUT: `${readyReceipt}\n`,
+    STUB_STDERR: 'minor orca notice\n',
+  });
+  assert.strictEqual(rReady.code, 0, rReady.err);
+  assert.strictEqual(rReady.err, 'minor orca notice\n');
+
+  // The receipt is the last stdout line that parses as a JSON object: an earlier object and a trailing array lose.
+  const dLast = tempDir('orca-last-line');
+  const rLast = cli(['dispatch', '--via', 'orca', '--role', 'builder', '--brief', brief], data, {
+    ORC_TOOL_BIN_ORCA: orcaStub(dLast),
+    STUB_STDOUT: '{"ok":true,"result":{"dispatchId":"ctx_first"}}\n{"ok":true,"result":{"dispatchId":"ctx_second"}}\n[1]\n',
+  });
+  assert.strictEqual(rLast.code, 0, rLast.err);
+  assert.match(rLast.out, /worker ctx_second /);
+  assert.doesNotMatch(rLast.out, /ctx_first/);
+
+  // Receipt edge cases: missing taskId/runId/workspace print unknown, missing agent prints plan.orcaAgent.
+  const dMinimal = tempDir('orca-minimal');
+  const rMinimal = cli(['dispatch', '--via', 'orca', '--role', 'builder', '--brief', brief], data, {
+    ORC_TOOL_BIN_ORCA: orcaStub(dMinimal),
+    STUB_STDOUT: '{"ok":true,"result":{"dispatchId":"ctx_min"}}\n',
+  });
+  assert.strictEqual(rMinimal.code, 0, rMinimal.err);
+  assert.strictEqual(rMinimal.err, '');
+  assert.match(rMinimal.out, /^dispatch: started codex worker ctx_min \(task unknown, run unknown\) in unknown\n/);
+
+  // Exit 0 with unrecognised receipts (including empty stdout, {"ok":true}, array, ok:false, missing dispatchId, non-JSON)
+  // warns that a worker may be running, exits 1, and starts once with no fallback.
+  for (const badOut of [
+    '',
+    'not json\n',
+    '[1,2,3]\n',
+    '{"ok":true}\n',
+    '{"ok":true,"result":{"taskId":"t1"}}\n',
+    '{"ok":false,"error":"not inside an Orca session"}\n',
+    '{"ok":false,"result":{"dispatchId":"ctx_nope"}}\n',
+  ]) {
+    const dBad = tempDir('orca-fail-exit0');
+    const rBad = cli(['dispatch', '--via', 'orca', '--role', 'builder', '--brief', brief], data, {
+      ORC_TOOL_BIN_ORCA: orcaStub(dBad),
+      STUB_STDOUT: badOut,
+      STUB_STDERR: 'stderr hint\n',
+      STUB_EXIT: '0',
+    });
+    assert.strictEqual(rBad.code, 1, JSON.stringify(badOut));
+    assert.strictEqual(rBad.out, '', JSON.stringify(badOut));
+    const expectedErr = [
+      ...(badOut.replace(/\r?\n$/, '') ? [badOut.replace(/\r?\n$/, '')] : []),
+      'stderr hint',
+      `dispatch: orca worker-start exited 0 but its receipt was not recognised; a worker may be running: check ${viaStub(dBad)} orchestration worker-list before dispatching again`,
+      '',
+    ].join('\n');
+    assert.strictEqual(rBad.err, expectedErr, JSON.stringify(badOut));
+    assert.strictEqual(starts(dBad).length, 1, 'started once, no retry or fallback');
+  }
+
+  // Non-zero exit with both stdout and stderr keeps the failure message.
+  const d2 = tempDir('orca-fail-nz');
+  const r2 = cli(['dispatch', '--via', 'orca', '--role', 'builder', '--brief', brief], data, {
+    ORC_TOOL_BIN_ORCA: orcaStub(d2),
+    STUB_STDOUT: '{"ok":false,"error":"boom"}\n',
+    STUB_STDERR: 'orca stderr detail\n',
+    STUB_EXIT: '2',
+  });
+  assert.strictEqual(r2.code, 1);
+  assert.strictEqual(r2.out, '');
+  assert.strictEqual(
+    r2.err.trim(),
+    '{"ok":false,"error":"boom"}\norca stderr detail\ndispatch: orca worker-start failed (exit 2); not retried: do only what Orca printed above',
+  );
+  assert.strictEqual(starts(d2).length, 1, 'started once, no retry or fallback');
+
+  // A non-zero exit is a failure even when the receipt says ok:true with a dispatchId.
+  const d4 = tempDir('orca-fail-nz-ok');
+  const r4 = cli(['dispatch', '--via', 'orca', '--role', 'builder', '--brief', brief], data, {
+    ORC_TOOL_BIN_ORCA: orcaStub(d4),
+    STUB_EXIT: '2',
+  });
+  assert.strictEqual(r4.code, 1);
+  assert.strictEqual(r4.out, '');
+  assert.match(r4.err, /dispatch: orca worker-start failed \(exit 2\); not retried: do only what Orca printed above/);
+  assert.strictEqual(starts(d4).length, 1);
+
+  // Interrupt outcome unit tests (orcaOutcome): prints captured stdout/stderr and warns a worker may exist.
+  const sigLinux = orcaOutcome(
+    { orcaAgent: 'claude' },
+    { signalled: 'SIGINT', code: 130, stdout: 'partial out\n', stderr: 'partial err\n' },
+    {},
+    'linux',
+  );
+  assert.deepStrictEqual(sigLinux, {
+    code: 130,
+    out: [],
+    err: [
+      'partial out',
+      'partial err',
+      'dispatch: interrupted during worker-start; a worker may already exist: check orca-ide orchestration worker-list before dispatching again',
+    ],
+  });
+  const sigSpace = orcaOutcome(
+    { orcaAgent: 'claude' },
+    { signalled: 'SIGTERM', code: 143, stdout: '', stderr: '' },
+    { ORCA_CLI_COMMAND: 'C:\\Program Files\\Orca\\orca.exe' },
+    'win32',
+  );
+  assert.deepStrictEqual(sigSpace, {
+    code: 143,
+    out: [],
+    err: [
+      'dispatch: interrupted during worker-start; a worker may already exist: check "C:\\\\Program Files\\\\Orca\\\\orca.exe" orchestration worker-list before dispatching again',
+    ],
+  });
+});
+
+test('dispatch --via orca: Orca executable resolution, missing Orca exits 1, unspawnable exits 127', () => {
+  const brief = briefFile();
+  const data = dataDir({ version: 1 });
+
+  // Missing Orca (no ORC_TOOL_BIN_ORCA, no ORCA_CLI_COMMAND, empty SAFE_PATH) exits 1 and starts nothing.
+  const missing = cli(['dispatch', '--via', 'orca', '--tool', 'claude-code', '--role', 'builder', '--brief', brief], data);
+  assert.strictEqual(missing.code, 1);
+  assert.strictEqual(missing.out, '');
+  assert.strictEqual(missing.err.trim(), `dispatch: orca unavailable (${EXPECTED_ORCA_CMD} not found on PATH); nothing started`);
+
+  // ORCA_CLI_COMMAND is used when ORC_TOOL_BIN_ORCA is unset; ORC_TOOL_BIN_ORCA wins over it.
+  const dCli = tempDir('orca-env-cli');
+  const dBin = tempDir('orca-env-bin');
+  const cliStub = orcaStub(dCli, { name: 'cli-stub.mjs' });
+  const binStub = orcaStub(dBin, { name: 'bin-stub.mjs' });
+  const viaCli = cli(['dispatch', '--via', 'orca', '--tool', 'claude-code', '--role', 'builder', '--brief', brief], data, { ORCA_CLI_COMMAND: cliStub });
+  assert.strictEqual(viaCli.code, 0, viaCli.err);
+  assert.strictEqual(starts(dCli).length, 1);
+  const viaBin = cli(['dispatch', '--via', 'orca', '--tool', 'claude-code', '--role', 'builder', '--brief', brief], data, {
+    ORCA_CLI_COMMAND: cliStub,
+    ORC_TOOL_BIN_ORCA: binStub,
+  });
+  assert.strictEqual(viaBin.code, 0, viaBin.err);
+  assert.strictEqual(starts(dBin).length, 1);
+  assert.strictEqual(starts(dCli).length, 1, 'ORC_TOOL_BIN_ORCA beat ORCA_CLI_COMMAND');
+
+  // Missing ORCA_CLI_COMMAND path exits 1 naming it.
+  const gone = missingPath();
+  const badCli = cli(['dispatch', '--via', 'orca', '--tool', 'claude-code', '--role', 'builder', '--brief', brief], data, { ORCA_CLI_COMMAND: gone });
+  assert.strictEqual(badCli.code, 1);
+  assert.strictEqual(badCli.err.trim(), `dispatch: orca unavailable (ORCA_CLI_COMMAND names ${gone}, which does not exist); nothing started`);
+
+  // A .cmd/.bat shim in ORCA_CLI_COMMAND cannot be started without a shell: exit 1, nothing started.
+  const shim = path.join(tempDir('orca-shim'), 'orca.cmd');
+  fs.writeFileSync(shim, '@echo off\r\n');
+  const shimCli = cli(['dispatch', '--via', 'orca', '--tool', 'claude-code', '--role', 'builder', '--brief', brief], data, { ORCA_CLI_COMMAND: shim });
+  assert.strictEqual(shimCli.code, 1);
+  assert.strictEqual(shimCli.err.trim(), `dispatch: orca unavailable (ORCA_CLI_COMMAND names ${shim}, a .cmd/.bat shim, which cannot be started without a shell); nothing started`);
+
+  // Direct resolveOrcaExecutable checks:
+  // 1. Linux PATH lookup uses `orca-ide` (never bare `orca`, which can be the GNOME screen reader).
+  const linuxMissing = resolveOrcaExecutable({ PATH: tempDir('empty-linux') }, { platform: 'linux' });
+  assert.strictEqual(linuxMissing.missing, true);
+  assert.strictEqual(linuxMissing.command, 'orca-ide');
+
+  // 2. Bare-name ORCA_CLI_COMMAND found on temp PATH (with .exe on win32).
+  const pathDir = tempDir('orca-path');
+  const bareExe = path.join(pathDir, process.platform === 'win32' ? 'orca-custom.exe' : 'orca-custom');
+  fs.writeFileSync(bareExe, '');
+  const bareFound = resolveOrcaExecutable({ PATH: pathDir, ORCA_CLI_COMMAND: 'orca-custom' });
+  assert.deepStrictEqual(bareFound, { command: bareExe, pre: [], source: 'PATH' });
+
+  // 3. Bare-name ORCA_CLI_COMMAND not found on PATH: reason names it.
+  const bareMissing = resolveOrcaExecutable({ PATH: tempDir('empty-bare'), ORCA_CLI_COMMAND: 'my-orca-cli' });
+  assert.strictEqual(bareMissing.missing, true);
+  assert.strictEqual(bareMissing.reason, 'my-orca-cli (from ORCA_CLI_COMMAND) not found on PATH');
+
+  // 4. Directory in ORCA_CLI_COMMAND is refused as not a regular file.
+  const dirPath = tempDir('orca-dir-path');
+  const dirRes = resolveOrcaExecutable({ ORCA_CLI_COMMAND: dirPath });
+  assert.strictEqual(dirRes.missing, true);
+  assert.strictEqual(dirRes.reason, `ORCA_CLI_COMMAND names ${dirPath}, which is not a regular file`);
+
+  // 5. Real non-js regular file (absolute path to orca.exe under a folder with no spaces, matching live shape).
+  const realBinDir = tempDir('orca-real-bin');
+  const realExe = path.join(realBinDir, 'orca.exe');
+  fs.writeFileSync(realExe, '');
+  const realRes = resolveOrcaExecutable({ ORCA_CLI_COMMAND: realExe });
+  assert.deepStrictEqual(realRes, { command: realExe, pre: [], source: 'env' });
+
+  // 6. Whitespace-only ORC_TOOL_BIN_ORCA falls through to ORCA_CLI_COMMAND.
+  const blankOverride = resolveOrcaExecutable({ ORC_TOOL_BIN_ORCA: '   \t ', ORCA_CLI_COMMAND: realExe });
+  assert.deepStrictEqual(blankOverride, { command: realExe, pre: [], source: 'env' });
+
+  // Unspawnable Orca executable exits 127 with "cannot start".
+  const cantSpawn = cli(['dispatch', '--via', 'orca', '--tool', 'claude-code', '--role', 'builder', '--brief', brief], data, {
+    ORC_TOOL_BIN_ORCA: 'no-such-orca-binary-xyz',
+  });
+  assert.strictEqual(cantSpawn.code, 127);
+  assert.match(cantSpawn.err, /dispatch: cannot start no-such-orca-binary-xyz/);
+});
+
+test('dispatch --via orca: capture settle guard returns promptly when a detached grandchild holds stdout open', () => {
+  const dir = tempDir('orca-settle');
+  const pidFile = path.join(dir, 'grandchild.pid');
+  const stubFile = path.join(dir, 'orca-grandchild-stub.mjs');
+  const receipt = JSON.stringify({
+    ok: true,
+    result: { dispatchId: 'ctx_settle', taskId: 'task_1', runId: 'run_1', agent: 'claude', workspace: 'repo::C:/wt' },
+  });
+  fs.writeFileSync(
+    stubFile,
+    `import fs from 'node:fs';
+import { spawn } from 'node:child_process';
+const gc = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
+  detached: true,
+  stdio: ['ignore', 'inherit', 'inherit'],
+  windowsHide: true,
+});
+fs.writeFileSync(${JSON.stringify(pidFile)}, String(gc.pid));
+gc.unref();
+process.stdout.write(${JSON.stringify(`${receipt}\n`)});
+process.exit(0);
+`,
+  );
+  const brief = briefFile();
+  const agentDir = tempDir('orca-settle-agent');
+  const data = dataDir({ version: 1, binaries: { 'claude-code': stub(agentDir) } });
+  const t0 = Date.now();
+  const r = cli(['dispatch', '--via', 'orca', '--tool', 'claude-code', '--role', 'builder', '--brief', brief], data, {
+    ORC_TOOL_BIN_ORCA: stubFile,
+  });
+  const elapsed = Date.now() - t0;
+  const gcPid = Number(fs.readFileSync(pidFile, 'utf8'));
+  let gcStillAlive = false;
+  try {
+    process.kill(gcPid, 0);
+    gcStillAlive = true;
+  } catch {
+    gcStillAlive = false;
+  } finally {
+    try {
+      process.kill(gcPid);
+    } catch {
+      // Already exited.
+    }
+  }
+  assert.strictEqual(r.code, 0, r.err);
+  assert.match(r.out, /^dispatch: started claude worker ctx_settle \(task task_1, run run_1\) in repo::C:\/wt/m);
+  assert.ok(gcStillAlive, 'grandchild was still running when dispatch returned (pipe was held open)');
+  assert.ok(elapsed >= 1500 && elapsed < 15000, `expected settle return around ~2s, got ${elapsed}ms`);
 });
 
 // ---------- doctor ----------

@@ -92,6 +92,7 @@ function renderProcedure(p) {
 export default {
   id: 'claude-code',
   title: 'Claude Code',
+  orcaAgent: 'claude',
   home: { root: '.claude', rulebook: '.claude/CLAUDE.md', agentsDir: '.claude/agents' },
   capabilityTools,
   // Scripts the example hooks (adapters/claude-code/settings.example.json, hooks.node.example.json) run; install copies them to <root>/tools/.
