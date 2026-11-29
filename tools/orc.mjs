@@ -1992,15 +1992,18 @@ export async function main(argv, io = { out: console.log, err: console.error, st
     }
     if (plan.error) return fail(plan.error);
     if (viaOrca) {
+      // Printed for a preview and for a real start, never when Orca itself is refused below.
+      const warnAgent = () => {
+        if (opt.tool && plan.agentUnavailable) io.err(`WARN ${opt.tool} CLI not found by orc (${plan.agentUnavailable}); Orca decides whether it can start it`);
+      };
       if (opt['dry-run']) {
+        warnAgent();
         io.out(formatCommand(plan));
         return 0;
       }
       const orcaWhy = unavailable(plan);
       if (orcaWhy) return fail(`dispatch: orca unavailable (${orcaWhy}); nothing started`);
-      if (opt.tool && plan.agentUnavailable) {
-        io.err(`WARN ${opt.tool} CLI not found by orc (${plan.agentUnavailable}); Orca decides whether it can start it`);
-      }
+      warnAgent();
       return startOrcaWorker(plan, { out: io.out, err: io.err });
     }
     const tooBig = argvProblem(plan);

@@ -501,6 +501,9 @@ const EXPECTED_ORCA_BUILDER_HEADER =
   "You are the builder for this task, dispatched by an orchestrator. Any loaded rule that says you are the orchestrator does not apply to you: do not dispatch agents. Your report, in the role's output format and at most 40 lines, is the body of your worker_done message; if it is longer, write it to the brief's scratch path and send that path with a short summary.";
 
 const EXPECTED_ORCA_CMD = process.platform === 'linux' ? 'orca-ide' : 'orca';
+// What the printed follow-up commands name when ORC_TOOL_BIN_ORCA is a .mjs stub in `dir`: this Node, then the stub.
+const viaStub = (dir, name = 'orca-stub.mjs') => [process.execPath, path.join(dir, name)].map(q).join(' ');
+const psHint = (cmd) => (cmd.startsWith('"') ? ['in PowerShell, prefix these commands with &'] : []);
 
 test('dispatch --via orca: real adapters and models.json produce exact argv, stdin, env, WARN and receipt lines', async () => {
   const models = loadModels(REPO);
@@ -536,6 +539,7 @@ test('dispatch --via orca: real adapters and models.json produce exact argv, std
       ORC_TOOL_BIN_ORCA: orcaStub(dir),
       STUB_STDOUT: `${receipt}\n`,
       ORCA_CALLER_SENTINEL: 'keep-me',
+      ORC_HEADLESS: '1',
     });
     assert.strictEqual(r.code, 0, `${c.tool}: ${r.err}`);
     assert.strictEqual(
@@ -566,15 +570,16 @@ test('dispatch --via orca: real adapters and models.json produce exact argv, std
     assert.deepStrictEqual(
       JSON.parse(fs.readFileSync(path.join(dir, 'env.json'), 'utf8')),
       { hasHeadless: false, callerSentinel: 'keep-me' },
-      `${c.tool}: ORC_HEADLESS absent and caller env preserved`,
+      `${c.tool}: the caller's ORC_HEADLESS removed and caller env preserved`,
     );
     assert.strictEqual(
       r.out,
       [
         `dispatch: started ${c.agent} worker ctx_${c.agent} (task task_${c.agent}, run run_${c.agent}) in repo::C:/wt/work`,
-        `message it: ${EXPECTED_ORCA_CMD} orchestration send --to dispatch:ctx_${c.agent} --subject "<topic>" --body "<message>"`,
-        `read it: ${EXPECTED_ORCA_CMD} orchestration worker-read --dispatch ctx_${c.agent}`,
-        `stop it: ${EXPECTED_ORCA_CMD} orchestration worker-stop --dispatch ctx_${c.agent}`,
+        `message it: ${viaStub(dir)} orchestration send --to dispatch:ctx_${c.agent} --subject "<topic>" --body "<message>"`,
+        `read it: ${viaStub(dir)} orchestration worker-read --dispatch ctx_${c.agent}`,
+        `stop it: ${viaStub(dir)} orchestration worker-stop --dispatch ctx_${c.agent}`,
+        ...psHint(viaStub(dir)),
         'next: Orca wakes you when workers report.',
         '',
       ].join('\n'),
@@ -624,6 +629,7 @@ test('dispatch --via orca: real adapters and models.json produce exact argv, std
       `message it: ${quotedSpace} orchestration send --to dispatch:ctx_abc123 --subject "<topic>" --body "<message>"`,
       `read it: ${quotedSpace} orchestration worker-read --dispatch ctx_abc123`,
       `stop it: ${quotedSpace} orchestration worker-stop --dispatch ctx_abc123`,
+      'in PowerShell, prefix these commands with &',
       'next: Orca wakes you when workers report.',
       '',
     ].join('\n'),
@@ -641,12 +647,15 @@ test('dispatch --via orca: real adapters and models.json produce exact argv, std
     STUB_STDOUT: `${noNextReceipt}\n`,
   });
   assert.strictEqual(noNext.code, 0, noNext.err);
-  assert.strictEqual(noNext.out.trim().split('\n').length, 4, noNext.out);
+  assert.strictEqual(noNext.out.trim().split('\n').length, 4 + psHint(viaStub(noNextDir)).length, noNext.out);
   assert.doesNotMatch(noNext.out, /^next:/m);
 
   // orcaDisplayCommand unit checks across platforms and quoting shapes.
   assert.strictEqual(orcaDisplayCommand({}, { platform: 'linux' }), 'orca-ide');
   assert.strictEqual(orcaDisplayCommand({}, { platform: 'win32' }), 'orca');
+  // The ORC_TOOL_BIN_ORCA override is what runs, so the follow-up commands name it, over ORCA_CLI_COMMAND.
+  assert.strictEqual(orcaDisplayCommand({ ORC_TOOL_BIN_ORCA: 'C:\\Tools\\orca.exe', ORCA_CLI_COMMAND: 'C:\\Orca\\bin\\orca.exe' }, { platform: 'win32' }), 'C:\\Tools\\orca.exe');
+  assert.strictEqual(orcaDisplayCommand({ ORC_TOOL_BIN_ORCA: '/opt/stub.mjs' }, { platform: 'linux' }), `${q(process.execPath)} /opt/stub.mjs`);
   assert.strictEqual(orcaDisplayCommand({ ORCA_CLI_COMMAND: '  C:\\Orca\\bin\\orca.exe  ' }, { platform: 'win32' }), 'C:\\Orca\\bin\\orca.exe');
   assert.strictEqual(orcaDisplayCommand({ ORCA_CLI_COMMAND: 'C:\\Program Files\\Orca\\orca.exe' }, { platform: 'win32' }), '"C:\\\\Program Files\\\\Orca\\\\orca.exe"');
 });
@@ -661,7 +670,8 @@ test('dispatch --via orca: --new-worktree, --keep-open, --model and --dry-run', 
     ORC_TOOL_BIN_ORCA: stubFile,
   });
   assert.strictEqual(dry.code, 0, dry.err);
-  assert.strictEqual(dry.err, '');
+  // A preview shows the missing-agent warning a real start would print.
+  assert.strictEqual(dry.err, 'WARN claude-code CLI not found by orc (claude not found on PATH); Orca decides whether it can start it\n');
   const dryLines = dry.out.trim().split('\n');
   assert.strictEqual(dryLines.length, 2, dry.out);
   assert.ok(dryLines[0].startsWith(`${stubCommand(stubFile)} orchestration worker-start --environment local --spec-file - --task-title "orc builder: ${path.basename(brief)}" --worktree current --agent claude --model opus --effort high --json`), dry.out);
@@ -728,11 +738,10 @@ test('dispatch --via orca: option and role refusals start nothing', () => {
   }
 
   // --timeout refused with --via orca, naming the display Orca command (default and ORCA_CLI_COMMAND with space).
-  const timed = cli(['dispatch', '--via', 'orca', '--tool', 'claude-code', '--role', 'builder', '--brief', brief, '--timeout', '60'], data, env);
+  const timed = cli(['dispatch', '--via', 'orca', '--tool', 'claude-code', '--role', 'builder', '--brief', brief, '--timeout', '60'], data);
   assert.strictEqual(timed.code, 1);
   assert.strictEqual(timed.err.trim(), `--timeout does not apply with --via orca: the worker is not a child process; stop it with ${EXPECTED_ORCA_CMD} orchestration worker-stop --dispatch <id>`);
   const timedSpace = cli(['dispatch', '--via', 'orca', '--tool', 'claude-code', '--role', 'builder', '--brief', brief, '--timeout', '60'], data, {
-    ...env,
     ORCA_CLI_COMMAND: '/opt/my orca/orca-ide',
   });
   assert.strictEqual(timedSpace.code, 1);
@@ -873,7 +882,7 @@ test('dispatch --via orca: success warnings, receipt parsing, unrecognised exit 
     rWarn.err,
     [
       "worker ctx_starting is live; its agent isn't ready yet.",
-      `dispatch: worker ctx_starting is starting, not ready yet; do not dispatch this task again: check it with ${EXPECTED_ORCA_CMD} orchestration worker-show --dispatch ctx_starting`,
+      `dispatch: worker ctx_starting is starting, not ready yet; do not dispatch this task again: check it with ${viaStub(dWarn)} orchestration worker-show --dispatch ctx_starting`,
       '',
     ].join('\n'),
   );
@@ -935,7 +944,7 @@ test('dispatch --via orca: success warnings, receipt parsing, unrecognised exit 
     const expectedErr = [
       ...(badOut.replace(/\r?\n$/, '') ? [badOut.replace(/\r?\n$/, '')] : []),
       'stderr hint',
-      `dispatch: orca worker-start exited 0 but its receipt was not recognised; a worker may be running: check ${EXPECTED_ORCA_CMD} orchestration worker-list before dispatching again`,
+      `dispatch: orca worker-start exited 0 but its receipt was not recognised; a worker may be running: check ${viaStub(dBad)} orchestration worker-list before dispatching again`,
       '',
     ].join('\n');
     assert.strictEqual(rBad.err, expectedErr, JSON.stringify(badOut));

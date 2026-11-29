@@ -4,13 +4,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isRegularFile, quote, resolveExecutable, runTool, tierSettings, unavailable } from './dispatch.mjs';
 
-// Orca CLI name for printed follow-up commands and diagnostics: ORCA_CLI_COMMAND when set, else `orca-ide` on Linux,
-// else `orca`, quoted with formatCommand's rule.
+// Orca CLI for printed follow-up commands and diagnostics, quoted with formatCommand's rule: the ORC_TOOL_BIN_ORCA
+// override when it is the one that runs (a .js/.mjs override prints as this Node, then the file), else
+// ORCA_CLI_COMMAND when set, else `orca-ide` on Linux, else `orca`.
 export function orcaDisplayCommand(env = process.env, { platform = process.platform } = {}) {
+  const override = typeof env.ORC_TOOL_BIN_ORCA === 'string' ? env.ORC_TOOL_BIN_ORCA.trim() : '';
+  if (override) {
+    const exe = resolveExecutable('orca', 'orca', env);
+    return [exe.command, ...exe.pre].map(quote).join(' ');
+  }
   const cliCmd = typeof env.ORCA_CLI_COMMAND === 'string' ? env.ORCA_CLI_COMMAND.trim() : '';
-  const name = cliCmd || (platform === 'linux' ? 'orca-ide' : 'orca');
-  return quote(name);
+  return quote(cliCmd || (platform === 'linux' ? 'orca-ide' : 'orca'));
 }
+
+// A quoted executable is a string, not a command, to PowerShell: the caller is told to prefix `&` there.
+export const POWERSHELL_HINT = 'in PowerShell, prefix these commands with &';
 
 // Finds the Orca executable: ORC_TOOL_BIN_ORCA (same rules as other ORC_TOOL_BIN_* overrides), else
 // ORCA_CLI_COMMAND, else PATH (`orca-ide` on Linux so bare `orca` never resolves the GNOME screen reader,
@@ -173,6 +181,7 @@ export function orcaOutcome(plan, r, env = process.env, platform = process.platf
       out.push(`message it: ${orca} orchestration send --to dispatch:${id} --subject "<topic>" --body "<message>"`);
       out.push(`read it: ${orca} orchestration worker-read --dispatch ${id}`);
       out.push(`stop it: ${orca} orchestration worker-stop --dispatch ${id}`);
+      if (orca.startsWith('"')) out.push(POWERSHELL_HINT);
       if (typeof res.next === 'string' && res.next) out.push(`next: ${res.next}`);
       if (errText) err.push(errText);
       if (typeof res.state === 'string' && res.state && res.state !== 'ready') {
@@ -195,9 +204,12 @@ export function orcaOutcome(plan, r, env = process.env, platform = process.platf
   return { code: 1, out, err };
 }
 
-// Spawns Orca with the inherited environment unchanged (no ORC_HEADLESS: a person can answer this worker).
+// Spawns Orca with the inherited environment minus ORC_HEADLESS (set when the caller is itself a headless run): a
+// person can answer this worker, so a hook must not be told nobody is there.
 export async function startOrcaWorker(plan, { out = console.log, err = console.error } = {}) {
-  const r = await runTool(plan, { capture: true, captureStderr: true, settle: true, err });
+  const env = { ...process.env };
+  for (const k of Object.keys(env)) if (k.toUpperCase() === 'ORC_HEADLESS') delete env[k];
+  const r = await runTool(plan, { capture: true, captureStderr: true, settle: true, err, env });
   const outcome = orcaOutcome(plan, r, process.env, process.platform);
   for (const line of outcome.out) out(line);
   for (const line of outcome.err) err(line);
