@@ -12,6 +12,7 @@ import { parse } from '../tools/lib/frontmatter.mjs';
 import { parseVerdict, benchReport, variantStats, rate, tokensOf, redact, listBenchCases, scoreDefects, makeScratchRepo } from '../tools/lib/bench.mjs';
 import { parseExpected } from '../tools/lib/corpus.mjs';
 import { lintBrief, parseMarchingOrders } from '../tools/lib/brief.mjs';
+import { readText } from '../tools/lib/text.mjs';
 import { isolateHome } from './helpers.mjs';
 
 // No test in this file can reach the real home folder: commands that default --home use this scratch one.
@@ -133,10 +134,11 @@ test('bench list shows the 7 real cases with no warning', async () => {
 });
 
 test('every case brief passes brief lint for its role once the bench fills <head>', () => {
-  const items = parseMarchingOrders(fs.readFileSync(path.join(REPO, 'core', 'AGENTS.md'), 'utf8'));
+  // readText turns CRLF into LF, as a Windows checkout under core.autocrlf has it.
+  const items = parseMarchingOrders(readText(path.join(REPO, 'core', 'AGENTS.md')));
   for (const id of fs.readdirSync(CASES)) {
-    const role = /^Kind: build$/m.test(fs.readFileSync(path.join(CASES, id, 'case.md'), 'utf8')) ? 'builder' : 'refuter';
-    const brief = fs.readFileSync(path.join(CASES, id, 'brief.md'), 'utf8');
+    const role = /^Kind: build$/m.test(readText(path.join(CASES, id, 'case.md'))) ? 'builder' : 'refuter';
+    const brief = readText(path.join(CASES, id, 'brief.md'));
     assert.ok(brief.includes('@ <head>,'), `${id}: the Worktree line leaves <head> for the bench`);
     assert.deepEqual(lintBrief(brief.replaceAll('<head>', '0123456789abcdef0123456789abcdef01234567'), items, role), [], id);
   }
