@@ -154,10 +154,13 @@ export function killTree(child, { platform = process.platform, runSync = spawnSy
 // When the adapter can read its result object (headlessResult), stdout is passed through `out` unchanged while its
 // last RESULT_TAIL_BYTES are kept; a run that ends with a result object saying it did no work exits 1 with one stderr
 // line. A timeout or signal code always wins, and output with no result object keeps the process exit code.
-export async function runDispatch(plan, { timeoutSec, err = console.error, env = process.env, out = process.stdout } = {}) {
+// `ended`, when given, is filled with how the run ended ({timedOut, signalled, startFailed}), so a caller can tell a
+// tool's own exit code from orc's 124, 127 and 128+signal.
+export async function runDispatch(plan, { timeoutSec, err = console.error, env = process.env, out = process.stdout, ended = null } = {}) {
   const reads = typeof plan.headlessResult === 'function';
   const tee = { out, bytes: RESULT_TAIL_BYTES, broken: false };
   const r = await runTool(plan, { timeoutSec, err, env: { ...env, ORC_HEADLESS: '1' }, ...(reads ? { tee } : {}) });
+  if (ended) Object.assign(ended, { timedOut: Boolean(r.timedOut), signalled: r.signalled ?? null, startFailed: Boolean(r.startFailed) });
   if (!reads) return r.code;
   // isMain exits as soon as this resolves: let the passed-through output drain first (not once its reader is gone).
   if (!tee.broken) await new Promise((resolve) => out.write('', () => resolve()));
@@ -209,7 +212,7 @@ export function runTool(plan, { timeoutSec, err = console.error, capture = false
       });
     } catch (e) {
       cannot(e);
-      done(127);
+      done(127, { startFailed: true });
       return;
     }
     if (capture) {
@@ -299,7 +302,7 @@ export function runTool(plan, { timeoutSec, err = console.error, capture = false
       if (timer) clearTimeout(timer);
       unhook();
       cannot(e);
-      done(127);
+      done(127, { startFailed: true });
     });
     child.on('close', (code) => {
       if (settleTimer) clearTimeout(settleTimer);

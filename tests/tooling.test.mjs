@@ -81,11 +81,14 @@ function isolatedAsync(argv, extraEnv = {}, killMs = 20000) {
   });
 }
 
+// The next: line dispatch prints on stderr after a run that failed.
+const NEXT_FAILED = 'next: the run failed: retry only once its cause changed; the same failure twice goes to the user\n';
+
 // A brief that passes lint for any role: every rulebook item, filled.
 function goodBrief(extra = {}) {
   const fill = {
     1: 'Find where the session doc is written.',
-    2: 'tools/orc.mjs',
+    2: 'tools/orc.mjs\n   Worktree: /work/orc-feat on feat/board @ 1a2b3c4, a fresh worktree off origin/main',
     3: 'May change nothing; must not change anything.',
     4: 'Run `npm test`.',
     5: 'Do not edit files.',
@@ -118,6 +121,9 @@ test('brief new follows the core/AGENTS.md list, also after the list changes', a
   assert.match(refuter.out, /^10\. \*\*Data precondition\*\*/m);
   assert.match(r.out, /^9\. .*\n {3}n\/a$/m, 'a builder template prefills Intent with n/a');
   assert.match(scout.out, /^8\. \*\*Scratch path\*\*/m);
+  assert.match(r.out, /^2\. .*\n {3}<fill in>\n {3}Worktree: <path> on <branch> @ <HEAD commit>, <why this tree>$/m, 'a writer template prompts for the Worktree line');
+  assert.doesNotMatch(scout.out, /Worktree: </, 'a scout template has none');
+  assert.match(lintBrief(r.out, parseMarchingOrders(AGENTS), 'builder').join('\n'), /Worktree line does not match/, 'the unfilled prompt fails lint');
 
   const copy = tempDir('brief');
   fs.cpSync(path.join(REPO, 'core', 'roles'), path.join(copy, 'core', 'roles'), { recursive: true });
@@ -155,7 +161,7 @@ test('brief lint: a filled brief passes; one test per rule', async () => {
   assert.match(lintBrief(goodBrief({ 11: 'BOARD: http://localhost:8377 card c1 stage Build' }), items).join('\n'), /BOARD line does not match/);
   assert.deepEqual(lintBrief(goodBrief({ 11: 'BOARD: https://claude.ai/artifact/x slug 1234 card cards/imp-i3 stage Build' }), items), []);
   // Writer roles require items 9 to 11.
-  const eight = goodBrief().split('\n').slice(0, 16).join('\n');
+  const eight = goodBrief().split(/\n(?=9\. )/)[0];
   assert.deepEqual(lintBrief(eight, items, 'scout'), []);
   assert.match(lintBrief(eight, items, 'builder').join('\n'), /item 9 \(Intent\) is missing/);
   // Intent: a refuter needs a value; builders and debuggers may write n/a.
@@ -199,7 +205,14 @@ test('brief lint: a filled brief passes; one test per rule', async () => {
   fs.writeFileSync(path.join(dir, 'bad.md'), goodBrief({ 4: 'nothing' }));
   const bad = await run(['brief', 'lint', path.join(dir, 'bad.md')]);
   assert.equal(bad.code, 1);
-  assert.equal(bad.err.split('\n').length, 1, 'one line per problem');
+  const [problem, nextLine, ...rest] = bad.err.split('\n');
+  assert.ok(problem && !rest.length, 'one line per problem, then the next: line');
+  assert.strictEqual(nextLine, 'next: fix each problem above and lint again; dispatch only after `brief ok`');
+  fs.writeFileSync(path.join(dir, 'good.md'), goodBrief());
+  const lintNext = async (...role) => (await run(['brief', 'lint', path.join(dir, 'good.md'), ...role])).err;
+  assert.match(await lintNext(), /^next: lint again with --role <name> before dispatching/, 'no role: the role items were not checked');
+  assert.match(await lintNext('--role', 'builder'), /^next: dispatch the builder by its roster name with this brief$/m);
+  assert.match(await lintNext('--role', 'refuter'), /^next: for the loop's refuter, gate the builder's tree \(`orc gate`\).*second reviewer runs the Clean-tree check instead.*then dispatch the refuter/m);
 });
 
 // ---------- review-tier ----------
@@ -243,6 +256,7 @@ test('review-tier on real git repositories', async () => {
   let r = await tier(tests);
   assert.match(r.out, /^Light-eligible: all 3 changed path\(s\) are tests or docs/);
   assert.match(r.out, /refuter ACCEPT after mutation checks/);
+  assert.match(r.err, /^next: if those hold, run the Light review: .*otherwise run Full/m);
 
   const docs = repoWith(start);
   commit(docs, (d) => {
@@ -259,6 +273,7 @@ test('review-tier on real git repositories', async () => {
   r = await tier(mixed);
   assert.match(r.out, /^Full: not tests or docs: src\/app\.js$/m);
   assert.doesNotMatch(r.out, /ACCEPT/);
+  assert.match(r.err, /^next: run the review panel \(review\/PROCEDURE\.md in the setup checkout\), staged 3\+3, then the second reviewer/m);
 
   const deleted = repoWith(start);
   commit(deleted, (d) => fs.rmSync(path.join(d, 'src/app.js')));
@@ -509,7 +524,7 @@ const AGY_DENIED = '{"conversation_id":"x","status":"SUCCESS","response":"","dur
 const AGY_ERROR = '{"conversation_id":"y","status":"ERROR","response":"","duration_seconds":236,"num_turns":1,"usage":{"total_tokens":349212}}';
 const AGY_OK = '{"conversation_id":"z","status":"SUCCESS","response":"STATUS: DONE\\nCHANGED: a.mjs","duration_seconds":12,"num_turns":3,"usage":{"total_tokens":900},"denied_actions":[]}';
 
-test('dispatch antigravity: exit 1 with one stderr line when agy reports ERROR or a denied permission and no report (issue 51)', () => {
+test('dispatch antigravity: exit 1 with one stderr line, then the next: line, when agy reports ERROR or a denied permission and no report (issue 51)', () => {
   const dir = tempDir('stub-result');
   const brief = briefFile();
   const runWith = (stdout, extra = {}) => {
@@ -521,33 +536,33 @@ test('dispatch antigravity: exit 1 with one stderr line when agy reports ERROR o
 
   const denied = runWith(`${AGY_DENIED}\n`);
   assert.strictEqual(denied.code, 1);
-  assert.strictEqual(denied.err, 'dispatch: antigravity ended with a denied permission and no report\n');
+  assert.strictEqual(denied.err, `dispatch: antigravity ended with a denied permission and no report\n${NEXT_FAILED}`);
   assert.strictEqual(command(denied.out), `${AGY_DENIED}\n`, 'the output passes through unchanged');
 
   const error = runWith(AGY_ERROR);
   assert.strictEqual(error.code, 1);
-  assert.strictEqual(error.err, 'dispatch: antigravity reported ERROR: no response\n');
+  assert.strictEqual(error.err, `dispatch: antigravity reported ERROR: no response\n${NEXT_FAILED}`);
   assert.strictEqual(command(error.out), AGY_ERROR);
   // A pretty-printed ERROR object after other lines, with a reason in its response, and a non-zero tool exit.
   const pretty = runWith(`working...\n${JSON.stringify({ ...JSON.parse(AGY_ERROR), response: 'quota reached\nmore' }, null, 2)}\n`, { STUB_EXIT: '2' });
   assert.strictEqual(pretty.code, 1);
-  assert.strictEqual(pretty.err, 'dispatch: antigravity reported ERROR: quota reached\n');
+  assert.strictEqual(pretty.err, `dispatch: antigravity reported ERROR: quota reached\n${NEXT_FAILED}`);
 
   // A denied permission with a report is not a failure: the agent worked around it and said so.
   const deniedWithReport = JSON.stringify({ ...JSON.parse(AGY_DENIED), response: 'STATUS: DONE\nCHANGED: a.mjs' });
   const worked = runWith(`${deniedWithReport}\n`);
   assert.strictEqual(worked.code, 0, worked.err);
-  assert.strictEqual(worked.err, '');
+  assert.strictEqual(worked.err, 'next: read the report\n');
 
   const ok = runWith(`${AGY_OK}\n`);
   assert.strictEqual(ok.code, 0, ok.err);
-  assert.strictEqual(ok.err, '');
+  assert.strictEqual(ok.err, 'next: read the report\n');
   assert.strictEqual(command(ok.out), `${AGY_OK}\n`);
   // A successful run keeps the tool's own exit code; output that is not a result object keeps it too.
   assert.strictEqual(runWith(`${AGY_OK}\n`, { STUB_EXIT: '3' }).code, 3);
   const plain = runWith('no json here\n{"status": broken\n', { STUB_EXIT: '0' });
   assert.strictEqual(plain.code, 0);
-  assert.strictEqual(plain.err, '');
+  assert.strictEqual(plain.err, 'next: read the report\n');
 });
 
 test('dispatch antigravity: a large output streams through whole before the result object is read', () => {
@@ -560,7 +575,7 @@ test('dispatch antigravity: a large output streams through whole before the resu
   const body = r.out.split('\n').slice(2).join('\n');
   assert.strictEqual(body.length, pad + AGY_ERROR.length + 1, 'every byte arrives, in order');
   assert.ok(body.endsWith(`x\n${AGY_ERROR}\n`));
-  assert.strictEqual(r.err, 'dispatch: antigravity reported ERROR: no response\n');
+  assert.strictEqual(r.err, `dispatch: antigravity reported ERROR: no response\n${NEXT_FAILED}`);
 });
 
 test('dispatch: a tool with no headlessResult keeps its own exit code and stream, whatever it prints', () => {
@@ -571,10 +586,61 @@ test('dispatch: a tool with no headlessResult keeps its own exit code and stream
     const env = { [`ORC_TOOL_BIN_${tool.toUpperCase().replace('-', '_')}`]: resultStub(dir), STUB_STDOUT_FILE: outFile };
     const r = isolated(['dispatch', '--tool', tool, '--role', role, '--brief', briefFile()], env);
     assert.strictEqual(r.code, 0, `${tool}: ${r.err}`);
-    assert.strictEqual(r.err, '', tool);
+    assert.strictEqual(r.err, 'next: read the report: with no STATUS line it is `no report (exited)`, not DONE, so neither gate nor refute; otherwise gate the tree (`orc gate`) before a refuter\n', tool);
     assert.ok(r.out.endsWith(`${AGY_ERROR}\n${AGY_DENIED}\n`), tool);
-    assert.strictEqual(isolated(['dispatch', '--tool', tool, '--role', role, '--brief', briefFile()], { ...env, STUB_EXIT: '4' }).code, 4, tool);
+    const failed = isolated(['dispatch', '--tool', tool, '--role', role, '--brief', briefFile()], { ...env, STUB_EXIT: '4' });
+    assert.strictEqual(failed.code, 4, tool);
+    assert.strictEqual(failed.err, NEXT_FAILED, `${tool}: a failed run says to retry only once the cause changed`);
   }
+});
+
+test('dispatch: the next: line follows the role and how the run ended, never guessing from the exit code', () => {
+  const dir = tempDir('stub-next');
+  const outFile = path.join(dir, 'stdout.txt');
+  fs.writeFileSync(outFile, 'report\n');
+  const env = (exit) => ({ ORC_TOOL_BIN_CODEX: resultStub(dir), STUB_STDOUT_FILE: outFile, STUB_EXIT: exit });
+  const go = (role, exit) => isolated(['dispatch', '--tool', 'codex', '--role', role, '--brief', briefFile(), '--no-lint'], env(exit));
+  const review = go('review-code-explorer', '2');
+  assert.strictEqual(review.code, 2);
+  assert.match(review.err, /^next: the run failed: do not retry: run this role in-session and note `<role> ran in-session: <tool> failed \(<reason>\)` \(review\/PROCEDURE\.md\)$/m, 'a routed review agent falls back in-session');
+  const refuter = go('refuter', '1');
+  assert.match(refuter.err, /^next: the run failed: retry only once its cause changed.*; if this was the second reviewer, do not retry: tell the user and record why it did not run/m);
+  assert.match(go('refuter', '0').err, /^next: a verdict counts only from one line .*SPEC VS INTENT back to your spec.*with none tell the user it did not run/m);
+  assert.match(go('builder', '0').err, /^next: read the report: with no STATUS line it is `no report \(exited\)`, not DONE/m);
+  assert.match(go('review-code-explorer', '0').err, /^next: read the report; with no report in the expected format, run this role in-session/m);
+  const own255 = go('builder', '255');
+  assert.strictEqual(own255.code, 255);
+  assert.strictEqual(own255.err, NEXT_FAILED, "a tool's own 255 is a failure, not a signal");
+  assert.strictEqual(go('builder', '124').err, NEXT_FAILED, "a tool's own 124 is not orc's timeout");
+});
+
+test('dispatch: next: lines for a tool that cannot start, a review role that times out, and a signal to orc', { skip: process.platform === 'win32' && 'POSIX permissions and signals', timeout: 60000 }, async () => {
+  const dir = tempDir('stub-next-ends');
+  const outFile = path.join(dir, 'stdout.txt');
+  fs.writeFileSync(outFile, 'report\n');
+  // A file that exists but cannot be executed passes the resolve step and fails at spawn (EACCES).
+  const noExec = path.join(dir, 'codex-noexec');
+  fs.writeFileSync(noExec, 'not a program\n', { mode: 0o644 });
+  const cannot = isolated(['dispatch', '--tool', 'codex', '--role', 'builder', '--brief', briefFile()], { ORC_TOOL_BIN_CODEX: noExec });
+  assert.strictEqual(cannot.code, 127, cannot.err);
+  assert.match(cannot.err, /^next: the tool could not start: fix its executable \(ORC_TOOL_BIN_CODEX, or binaries in config\.json\) before retrying$/m);
+  const review = await isolatedAsync(['dispatch', '--tool', 'codex', '--role', 'review-code-explorer', '--brief', briefFile(), '--no-lint', '--timeout', '2'], { ORC_TOOL_BIN_CODEX: resultStub(dir), STUB_STDOUT_FILE: outFile, STUB_HANG: '1' });
+  assert.strictEqual(review.code, 124, review.err);
+  assert.match(review.err, /^next: the run timed out: do not retry: run this role in-session/m);
+  // SIGTERM to orc itself: it kills the tool's tree and says the agent may still hold the tree.
+  const ready = path.join(dir, 'ready');
+  const fakeHome = tempDir('fakehome-sig');
+  const env = agentFree({ ...process.env, HOME: fakeHome, USERPROFILE: fakeHome }, { ORC_TOOL_BIN_CODEX: resultStub(dir), STUB_STDOUT_FILE: outFile, STUB_HANG: '1', STUB_READY_FILE: ready });
+  const child = spawn(process.execPath, [ORC, 'dispatch', '--tool', 'codex', '--role', 'builder', '--brief', briefFile()], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let stderr = '';
+  child.stderr.on('data', (c) => (stderr += c));
+  child.stdout.resume();
+  for (let i = 0; i < 100 && !fs.existsSync(ready); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.ok(fs.existsSync(ready), 'the stub started');
+  child.kill('SIGTERM');
+  const code = await new Promise((resolve) => child.on('close', (c) => resolve(c)));
+  assert.strictEqual(code, 143, stderr);
+  assert.match(stderr, /^next: the run was stopped by SIGTERM: it may still hold the tree, so prove it stopped/m);
 });
 
 test('dispatch antigravity: a timeout wins over a result object already printed', async () => {
@@ -588,7 +654,7 @@ test('dispatch antigravity: a timeout wins over a result object already printed'
     const r = await isolatedAsync(['dispatch', '--tool', 'antigravity', '--role', 'scout', '--brief', briefFile(), '--timeout', '4'], { ORC_TOOL_BIN_ANTIGRAVITY: resultStub(dir), STUB_STDOUT_FILE: outFile, STUB_HANG: '1', STUB_READY_FILE: ready });
     assert.ok(fs.existsSync(ready), 'the stub was up and had printed before the timeout');
     assert.strictEqual(r.code, 124, r.err);
-    assert.match(r.err, /^dispatch: timed out after 4s; killing the process tree\n$/);
+    assert.match(r.err, /^dispatch: timed out after 4s; killing the process tree\nnext: the run timed out: .*check the tree before dispatching again.*\n$/);
     assert.ok(r.out.endsWith(`${printed}\n`));
   });
   await Promise.all(runs);
@@ -625,7 +691,7 @@ process.stdout.write(process.env.STUB_RESULT + '\\n', () => process.exit(Number(
     const failed = await isolatedAsync(['dispatch', '--tool', 'antigravity', '--role', 'scout', '--brief', brief], { ORC_TOOL_BIN_ANTIGRAVITY: file, STUB_RESULT: AGY_ERROR, STUB_EXIT: '0' }, 15000);
     kill();
     assert.strictEqual(failed.code, 1, failed.err);
-    assert.strictEqual(failed.err, 'dispatch: antigravity reported ERROR: no response\n');
+    assert.strictEqual(failed.err, `dispatch: antigravity reported ERROR: no response\n${NEXT_FAILED}`);
     assert.ok(failed.ms < 6000, `returned after ${failed.ms} ms`);
   } finally {
     kill();
@@ -648,7 +714,7 @@ test('dispatch antigravity: a reader that closes early stops the pass-through, n
   });
   const code = await new Promise((resolve) => child.on('close', (c) => resolve(c)));
   assert.ok(read >= 100 * 1024 && read < 2 * 1024 * 1024, `the reader closed early (${read} bytes)`);
-  assert.strictEqual(stderr, 'dispatch: antigravity reported ERROR: no response\n', 'the tail was still read; no stack trace');
+  assert.strictEqual(stderr, `dispatch: antigravity reported ERROR: no response\n${NEXT_FAILED}`, 'the tail was still read; no stack trace');
   assert.strictEqual(code, 1);
 });
 
@@ -1696,6 +1762,36 @@ test('brief lint: text outside the items, a command-like item 4, and BOARD: none
   assert.deepEqual(lintBrief(goodBrief({ 4: '```\n   npm test\n   ```' }), items), []);
   assert.deepEqual(lintBrief(goodBrief({ 11: 'BOARD: none' }), items, 'refuter'), []);
   assert.match(lintBrief(goodBrief({ 11: 'BOARD: nothing' }), items).join('\n'), /BOARD line does not match/);
+});
+
+test('brief lint: a writer brief names its worktree, HEAD commit and reason in Scope', () => {
+  const items = parseMarchingOrders(AGENTS);
+  const scopeOnly = goodBrief({ 2: 'tools/orc.mjs' });
+  for (const role of ['builder', 'refuter', 'debugger']) {
+    assert.match(lintBrief(scopeOnly, items, role).join('\n'), new RegExp(`item 2 \\(Scope\\) needs a Worktree line for a ${role}`), role);
+  }
+  assert.deepEqual(lintBrief(scopeOnly, items, 'scout'), [], 'a scout needs none');
+  assert.deepEqual(lintBrief(scopeOnly, items), [], 'without a role it is optional');
+  const ok = (line) => lintBrief(goodBrief({ 2: `tools/orc.mjs\n${line}` }), items, 'builder');
+  assert.deepEqual(ok('Worktree: C:\\My Repos\\orc on main @ 0123456789abcdef0123456789abcdef01234567, the main checkout, fetched'), [], 'a path with spaces and a full hash');
+  assert.deepEqual(ok('- Worktree: `.` on `base` @ `abc1234`, the scratch repo'), [], 'a bullet and backticks');
+  assert.deepEqual(ok(`* Worktree: /w on feat @ ${'AB12'.repeat(16)}, a SHA-256 repo in upper case`), [], 'a star bullet, upper case, 64 characters');
+  for (const bad of [
+    'Worktree: /w on feat @ HEAD, fresh',
+    'Worktree: /w on feat @ <commit>, fresh',
+    'Worktree: /w on feat @ abc12, fresh',
+    'Worktree: /w on feat @ 1a2b3c4',
+    'Worktree: /w @ 1a2b3c4, fresh',
+    'Worktree: /w on feat @ deadbeefzz, fresh',
+    'Worktree: /w on feat @ AbC1234, fresh',
+  ]) {
+    const problems = ok(bad).join('\n');
+    assert.match(problems, /Worktree line does not match/, bad);
+    assert.match(problems, /needs a Worktree line/, bad);
+  }
+  assert.match(lintBrief(goodBrief({ 7: 'Worktree: somewhere' }), items, 'scout').join('\n'), /Worktree line does not match/, 'a malformed line is caught for any role');
+  const elsewhere = goodBrief({ 2: 'tools/orc.mjs', 7: 'Worktree: /w on feat @ 1a2b3c4, fresh' });
+  assert.match(lintBrief(elsewhere, items, 'builder').join('\n'), /item 2 \(Scope\) needs a Worktree line/, 'the line belongs in Scope');
 });
 
 test('costlog: malformed events are skipped and counted; an end event with no time is not also "no end event"', () => {

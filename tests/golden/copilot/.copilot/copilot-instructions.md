@@ -27,7 +27,7 @@ Reports are capped at 40 lines; anything longer goes to a scratch file and the r
 
 ## Marching orders (every dispatch, in this order)
 1. **Goal**, in one sentence.
-2. **Scope**: exact files or URLs.
+2. **Scope**: exact files or URLs; builder, refuter and debugger briefs add a `Worktree:` line.
 3. **May change / must not change.**
 4. **Must verify**: exact commands.
 5. **Do not**: known traps.
@@ -72,7 +72,7 @@ Spec → builder → refuter → orchestrator reads the diff.
 - Builders run filtered tests only. The orchestrator runs each full test project once at the end, in the background, while the refuter does its static pass: re-running suites once took ~3 h of a 7 h fix loop.
 - Run full suites by project name, one at a time.
 - Refuters rerun only targeted tests (`--no-build`) and mutation tests (built in their throwaway worktree).
-- If a completion notice is late, or a background agent's output has been silent for ~10 min, read its output and logs on disk: agents twice sat for hours on an unanswered permission prompt. Tell the user which command is waiting for approval, then resume the agent once it is answered.
+- If a completion notice is late, or an agent has been silent for ~10 min, read its output and logs on disk: agents twice sat for hours on an unanswered permission prompt. Tell the user which command awaits approval; resume the agent once answered. Silence never proves an agent stopped: prove it before another writer enters its tree. Retry a dispatch that failed to run only once its cause changed; the same failure twice goes to the user.
 - If findings conflict, read the code and fixture yourself before speccing a fix.
 - State a cross-cutting rule in one spec; the others reference it. Two specs stating one rule drifted apart within a round.
 - Live-app verification gets its own builder, worktree and DB copy, so it never shares build output with a code builder. At most 2 apps on a shared dev DB. A setup-timeout failure gets 1 rerun, and both results are reported.
