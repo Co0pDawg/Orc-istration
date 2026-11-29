@@ -73,6 +73,7 @@ function renderProcedure(p) {
 export default {
   id: 'antigravity',
   title: 'Antigravity CLI',
+  orcaAgent: 'antigravity',
   home: { root: '.gemini', rulebook: '.gemini/AGENTS.md', agentsDir: '.gemini/config/agents' },
   capabilityTools,
   // Script wired by `orc hooks --tool antigravity`; install copies it to <root>/tools/guard.mjs.

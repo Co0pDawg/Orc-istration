@@ -23,6 +23,7 @@ import { listBenchCases, runBench, loadBenchResults, benchReport, BENCH_USAGE } 
 import { runQueue, QUEUE_USAGE } from './lib/queue.mjs';
 import { capture, loadRuns, metricsReport, repoTop, DEFAULT_PRICES } from './lib/metrics.mjs';
 import { dispatchPlan, runDispatch, formatCommand, argvProblem, binEnv, unavailable } from './lib/dispatch.mjs';
+import { resolveOrcaExecutable, orcaPlan, startOrcaWorker } from './lib/orca.mjs';
 import { mergeHooks, formatLike, readSettings, writeSettings, ANTIGRAVITY_GUARD_KEY, antigravityGuardPath, antigravityGuardScript, setAntigravityGuard, removeAntigravityGuard } from './lib/hooks.mjs';
 import { KIT_HOOK_SCRIPTS, KIT_PROCEDURES, KIT_NOTES, KNOWN_STACKS, presetRules, detectStacks, kitHookExample, planKitSettings, removeKitSettings, kitRecordProblem, guardStatus } from './lib/sprintkit.mjs';
 import { decodeText, readText } from './lib/text.mjs';
@@ -635,7 +636,7 @@ function stamp(d = new Date()) {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
-const VALUE_OPTIONS = ['home', 'tool', 'out', 'board', 'board-repo', 'repo', 'profile', 'role', 'base', 'repo-dir', 'session', 'board-export', 'brief', 'timeout', 'logs', 'min-precision', 'workflow', 'transcript', 'log', 'mode', 'version', 'dir', 'prices', 'stack', 'from', 'case', 'report', 'variant', 'models', 'budget-usd', 'runs', 'label', 'author', 'max', 'until', 'model', 'allow', 'state', 'issue', 'family', 'prefer', 'head', 'sensitive', 'max-words', 'max-bytes', 'every', 'shell'];
+const VALUE_OPTIONS = ['home', 'tool', 'out', 'board', 'board-repo', 'repo', 'profile', 'role', 'base', 'repo-dir', 'session', 'board-export', 'brief', 'timeout', 'logs', 'min-precision', 'workflow', 'transcript', 'log', 'mode', 'version', 'dir', 'prices', 'stack', 'from', 'case', 'report', 'variant', 'models', 'budget-usd', 'runs', 'label', 'author', 'max', 'until', 'model', 'allow', 'state', 'issue', 'family', 'prefer', 'head', 'sensitive', 'max-words', 'max-bytes', 'every', 'shell', 'via', 'new-worktree'];
 
 // Value options that may repeat; each value may also be comma-separated.
 const LIST_OPTIONS = ['profile', 'stack'];
@@ -643,7 +644,7 @@ const LIST_OPTIONS = ['profile', 'stack'];
 // Value options that may repeat but are never comma-split (paths, case ids, logins, tool rules).
 const REPEAT_OPTIONS = ['from', 'case', 'author', 'allow'];
 
-const FLAG_OPTIONS = ['help', 'apply', 'force', 'from-stdin', 'dry-run', 'no-lint', 'node', 'no-profile', 'no-board', 'print', 'json', 'sprint-kit', 'keep', 'keep-output', 'all', 'remove', 'ascii'];
+const FLAG_OPTIONS = ['help', 'apply', 'force', 'from-stdin', 'dry-run', 'no-lint', 'node', 'no-profile', 'no-board', 'print', 'json', 'sprint-kit', 'keep', 'keep-output', 'all', 'remove', 'ascii', 'keep-open'];
 
 // The argv index of the command word (the first argument that is neither an option nor an option's value).
 function commandIndex(argv) {
@@ -866,6 +867,8 @@ export async function main(argv, io = { out: console.log, err: console.error, st
   if (opt.node && cmd !== 'hooks') return fail('--node applies to hooks only');
   if (opt.model !== undefined && !['dispatch', 'queue'].includes(cmd)) return fail('--model applies to dispatch and queue only');
   if (opt.prefer !== undefined && cmd !== 'dispatch') return fail('--prefer applies to dispatch only');
+  if (opt.via !== undefined && cmd !== 'dispatch') return fail('--via applies to dispatch only');
+  if ((opt['new-worktree'] !== undefined || opt['keep-open']) && cmd !== 'dispatch') return fail('--new-worktree and --keep-open apply to dispatch --via orca only');
   if (opt.all && !['install', 'status'].includes(cmd)) return fail('--all applies to install and status only');
   if (opt.all && opt.tool) return fail('pass --all or --tool, not both');
   if (opt['sprint-kit'] && !['install', 'status'].includes(cmd)) return fail('--sprint-kit applies to install and status only (uninstall reads the kit from the manifest)');
@@ -1900,18 +1903,33 @@ export async function main(argv, io = { out: console.log, err: console.error, st
   }
 
   if (cmd === 'dispatch') {
-    if (!opt.role || !opt.brief) return fail('usage: dispatch [--tool <id> | --prefer <id>] --role <name> --brief <file> [--model <slug>] [--dry-run] [--timeout <seconds>] [--no-lint]');
+    if (opt.via !== undefined && opt.via !== 'orca') return fail(`unknown --via backend ${opt.via}; supported: orca`);
+    const viaOrca = opt.via === 'orca';
+    if (!viaOrca && (opt['new-worktree'] !== undefined || opt['keep-open'])) {
+      return fail('--new-worktree and --keep-open apply to dispatch --via orca only');
+    }
+    if (!opt.role || !opt.brief) {
+      return fail('usage: dispatch [--tool <id> | --prefer <id>] --role <name> --brief <file> [--model <slug>] [--via orca [--new-worktree <name>] [--keep-open]] [--dry-run] [--timeout <seconds>] [--no-lint]');
+    }
+    if (viaOrca && opt.timeout !== undefined) {
+      return fail('--timeout does not apply with --via orca: the worker is not a child process; stop it with orca orchestration worker-stop --dispatch <id>');
+    }
     const timeoutSec = parseTimeout(opt.timeout);
     if (Number.isNaN(timeoutSec)) return fail(TIMEOUT_USAGE(opt.timeout));
     let plan;
     try {
       const role = knownRole(opt.role);
+      if (viaOrca && role.name !== 'builder') return fail('dispatch --via orca runs the builder role only (issue 64)');
       const adapters = await loadAdapters(repo);
       if (opt.tool && opt.prefer) return fail('pass --tool or --prefer, not both (--tool has no fallback)');
       if (opt.tool) {
         const adapter = adapters.find((a) => a.id === opt.tool);
         if (!adapter) return fail(`unknown tool ${opt.tool}`);
-        if (typeof adapter.headless !== 'function') return fail(`no headless recipe for ${adapter.id}`);
+        if (viaOrca) {
+          if (!adapter.orcaAgent) return fail(`no Orca agent id for ${adapter.id}`);
+        } else if (typeof adapter.headless !== 'function') {
+          return fail(`no headless recipe for ${adapter.id}`);
+        }
       }
       if (opt.prefer && !adapters.some((a) => a.id === opt.prefer)) return fail(`unknown tool ${opt.prefer}`);
       // With --tool only `binaries` is used, so a config.json still invalid after its unknown entries are skipped is
@@ -1940,25 +1958,47 @@ export async function main(argv, io = { out: console.log, err: console.error, st
         }
       }
       const models = loadModels(repo, { shared: true, warn: (w) => io.err(`WARN ${w}`) });
-      const bins = { binaries: cfg.config?.binaries ?? null, configFile: cfg.file };
       // --model belongs to the first tool in the chain: dropped when another tool runs.
-      const plans = chain.map((id, i) => dispatchPlan(adapters.find((a) => a.id === id), role, models, briefText, process.env, { ...bins, model: i === 0 ? opt.model : undefined }));
+      const plans = viaOrca
+        ? (() => {
+            const orcaExe = resolveOrcaExecutable(process.env);
+            return chain.map((id, i) => orcaPlan(adapters.find((a) => a.id === id), role, models, briefPath, briefText, process.env, {
+              model: i === 0 ? opt.model : undefined,
+              newWorktree: opt['new-worktree'],
+              keepOpen: Boolean(opt['keep-open']),
+              exe: orcaExe,
+            }));
+          })()
+        : (() => {
+            const bins = { binaries: cfg.config?.binaries ?? null, configFile: cfg.file };
+            return chain.map((id, i) => dispatchPlan(adapters.find((a) => a.id === id), role, models, briefText, process.env, { ...bins, model: i === 0 ? opt.model : undefined }));
+          })();
+      const reasonOf = viaOrca ? (p) => p.error ?? null : (p) => unavailable(p);
       if (opt.tool) plan = plans[0];
       else {
         // Decided before anything starts: a tool that starts and fails is never retried on another.
-        const pick = plans.findIndex((p) => !unavailable(p));
+        const pick = plans.findIndex((p) => !reasonOf(p));
         if (pick < 0) {
-          chain.forEach((id, i) => io.err(`dispatch: ${id} unavailable (${unavailable(plans[i])})`));
+          chain.forEach((id, i) => io.err(`dispatch: ${id} unavailable (${reasonOf(plans[i])})`));
           return fail(`dispatch: no tool available for ${role.name} (${chain.join(', ')}); nothing started`);
         }
-        for (let i = 0; i < pick; i++) io.err(`dispatch: ${chain[i]} unavailable (${unavailable(plans[i])}); falling back to ${chain[i + 1]}`);
+        for (let i = 0; i < pick; i++) io.err(`dispatch: ${chain[i]} unavailable (${reasonOf(plans[i])}); falling back to ${chain[i + 1]}`);
         if (pick > 0 && opt.model) io.err(`dispatch: --model ${opt.model} dropped (it was for ${chain[0]}); ${chain[pick]} runs its ${role.tier} model`);
         plan = plans[pick];
       }
     } catch (e) {
-      return fail(e.message);
+      return fail(e instanceof Error ? e.message : String(e));
     }
     if (plan.error) return fail(plan.error);
+    if (viaOrca) {
+      if (opt['dry-run']) {
+        io.out(formatCommand(plan));
+        return 0;
+      }
+      const orcaWhy = unavailable(plan);
+      if (orcaWhy) return fail(`dispatch: orca unavailable (${orcaWhy}); nothing started`);
+      return startOrcaWorker(plan, { out: io.out, err: io.err });
+    }
     const tooBig = argvProblem(plan);
     if (tooBig) return fail(`dispatch refused: ${tooBig}; nothing started`);
     io.out(formatCommand(plan));

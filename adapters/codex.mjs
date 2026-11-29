@@ -11,6 +11,7 @@ const READ_ONLY_SANDBOX = new Set(['scout', 'researcher']);
 export default {
   id: 'codex',
   title: 'Codex CLI',
+  orcaAgent: 'codex',
   home: { root: '.codex', rulebook: '.codex/AGENTS.md', agentsDir: '.codex/agents' },
   capabilityTools: null,
   limits: { ruleBytes: 32768 },
