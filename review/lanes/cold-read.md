@@ -13,6 +13,7 @@ Findings carry the lane tag `[cold-read]`.
 `review-cold-reader`'s report, in this shape:
 
 ```
+BLIND: yes | no — <any intent seen outside the diff and the code: branch name, commit subjects, a description>
 COLD READ
 Summary: <two or three sentences: what the change does>
 Behaviour:
@@ -43,9 +44,9 @@ there is one, and the `BRIEF` path. It reads the account, then compares item by 
 Settle each difference against the code before reporting it: the cold reader can be wrong too. A difference that comes
 from a wrong cold read is dropped and counted.
 
-**Coordination with `ticket-coverage`.** When `ticket-coverage` also ran, a ticket spec item the diff does not
-implement is its finding, not this lane's. This lane still reports a PR description or commit message that claims the
-item is done.
+**Coordination with `ticket-coverage`.** Your prompt says whether `ticket-coverage` ran. When it ran, every claim
+about a spec item, in the PR description or the brief, is its finding, not this lane's: compare only the commit
+messages and the claims that name no spec item. When it did not run, compare the whole account.
 
 ## Severity
 
@@ -57,23 +58,29 @@ item is done.
 | An `omission` of a part that rides along with no such effect | `suggestion:`, with the question whether it belongs in this change |
 | Any other `omission` | `suggestion:` |
 
+**No PR description yet.** The review usually runs before the PR exists, when the account is commit subjects and
+perhaps a brief. Subjects summarise; they are not expected to list failure paths and side effects. With no PR
+description, every `omission` is a `suggestion:` at most, phrased as what the PR description must cover;
+contradictions and unsupported claims keep their severity.
+
 The usual fix is to the account (rewrite the PR description or commit message), unless the code is what is wrong; say
 which in `Suggested fix:`.
 
 ## Grade
 
-The verifier grades how far a reviewer can rely on the account, from the settled differences:
+The verifier grades how far a reviewer can rely on the account, from the settled differences. When several rows
+match, the lowest grade applies.
 
 | Grade | When |
 |---|---|
 | `A` | No `issue:` or `warning:` difference; at most two `suggestion:` omissions. |
-| `B` | No `issue:` difference and one `warning:`, or more than two `suggestion:` omissions. |
+| `B` | No `issue:` difference, and one `warning:` or more than two `suggestion:` omissions. |
 | `C` | Two or three `warning:` differences. |
 | `D` | One `issue:` difference, or four or more `warning:` differences. |
 | `F` | Two or more `issue:` differences, or the account describes a different change from the one the diff makes (often one written for an earlier state of the branch). |
 
 A grade of `C` or worse means the account cannot stand in for reading the diff: the report says so, and the author
-rewrites the description before the PR is opened. Anything but `A` means the account is not enough on its own to merge on.
+rewrites the description before the PR is opened (with no PR description yet, writes one that covers the findings). Anything but `A` means the account is not enough on its own to merge on.
 
 ## What not to report
 

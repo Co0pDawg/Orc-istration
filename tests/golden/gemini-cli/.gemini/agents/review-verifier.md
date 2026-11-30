@@ -74,13 +74,15 @@ settle also gets a `Runtime steps:` line: what to do in the running app and what
 
 ## Cold-read mode
 
-When your prompt says **cold-read mode**, you get `review-cold-reader`'s cold read and the change's own account (the
-commit messages, the PR description when there is one, and the `BRIEF` path). Follow `review/lanes/cold-read.md`:
+When your prompt says **cold-read mode**, you get `review-cold-reader`'s cold read, the change's own account (the
+commit messages, the PR description or "no PR description yet", and the `BRIEF` path) and whether `ticket-coverage`
+ran. Follow `review/lanes/cold-read.md`, including its rules for no PR description and for `ticket-coverage`:
 compare the two, classify each difference (`omission`, `contradiction`, `unsupported`), and settle it against the code
 before reporting it, as you would a lead. The cold read is a second opinion, not evidence: a difference that comes from
 the cold reader misreading the code is dropped and counted.
 
-Output each settled difference as a finding, then the grade:
+Output each settled difference as a finding, then the grade. Write no numbered `CONFIRMED`, `PLAUSIBLE` or
+`REFUTED` lines in this mode: the metrics capture reads those as lead verdicts.
 
 ```
 FINDINGS

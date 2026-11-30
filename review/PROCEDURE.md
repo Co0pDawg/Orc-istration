@@ -169,16 +169,16 @@ In lite mode, follow [Lite mode](#lite-mode) wherever it differs from this step.
 **Choose the tiers.** The procedure does not pin models; the developer chooses, and the default is each agent's own
 tier (its role file, the table in Step 2) with one adjustment. Ask with the tool's question mechanism, single choice:
 
-- **Default (Recommended):** each explorer and the verifier on its own tier, except `review-checklist-explorer` on High
+- **Default (Recommended):** each explorer, the cold reader and the verifier on its own tier, except `review-checklist-explorer` on High
   when the `ui-test-reviewer` lane is selected (UI test convention findings were lost when that lane ran on Mid).
-- **All Mid (lite):** every explorer and the verifier on Mid. Cheapest; weaker on docs and code-correctness lanes.
-- **All High:** every explorer and the verifier on High. Most thorough; the checklist explorer costs several times more.
+- **All Mid (lite):** every explorer, the cold reader and the verifier on Mid. Cheapest; weaker on docs and code-correctness lanes.
+- **All High:** every explorer, the cold reader and the verifier on High. Most thorough; the checklist explorer costs several times more.
 - **Role tiers only:** each agent on its role's tier, with no adjustment for the UI test lane.
 
 Do not ask when the answer is already known or no one can answer: lite mode pre-selects **All Mid**; a line
 `Orc review models: default|mid|high|role-tiers` in the developer's rulebook pre-selects that option; and when another
 workflow invoked this one or the session is non-interactive, use **Default**. Say the choice in one line. Pass the
-chosen tier as a per-dispatch model override on each explorer and verifier launch (the tool notes map tiers to
+chosen tier as a per-dispatch model override on each explorer, cold-reader and verifier launch (the tool notes map tiers to
 models), and omit it for agents that keep their own tier.
 
 Before launching, for every changed code file look for its exact sibling `<path>.md` in the same directory (per the
@@ -210,8 +210,11 @@ Each explorer's prompt holds:
 Note each explorer's agent id; lead routing resumes them.
 
 With `cold-read` selected, launch `review-cold-reader` in the same parallel batch. Its prompt holds **only**
-`CHECKOUT`, `BRANCH`, `BASE`, the diff command and the changed-file list: no commit messages, PR description, ticket
-brief, plan or area doc, and no word on what the change is for. Its reading is worth something only while it is blind.
+`CHECKOUT`, the diff command with `<TARGET>` replaced by its commit id (`git rev-parse <TARGET>`) and the changed-file
+list: no branch name (it often says what the change is for), commit messages, PR description, ticket brief, plan or
+area doc. Its reading is worth something only while it is blind. Some tools add context of their own to every agent
+(Claude Code adds git status with the branch and recent commit subjects); the reader reports on its `BLIND:` line
+whether it saw any intent, and the report carries that.
 
 ### Routed agents
 
@@ -230,19 +233,26 @@ Before launching, read `routing` from the shared `config.json` (under `ORC_DATA_
 
 ### Waiting
 
-Wait for every explorer to complete before routing leads. While agents run and as results arrive, do **not** relay
+Wait for every explorer and the cold reader to complete before routing leads. While agents run and as results arrive, do **not** relay
 raw agent output or per-finding commentary into the conversation — at most a one-line status per agent
 (`review-code-explorer: done, 9 findings, 4 leads`). Findings appear only once, in the consolidated Step 4 report.
 
 ### Cold-read comparison
 
-When `review-cold-reader` returned a cold read, launch one `review-verifier` in **cold-read mode**, in parallel with
-lead routing: the cold read verbatim, the commit messages, the PR description when you hold one, `CHECKOUT`, `BRANCH`,
-`BASE`, the diff command, the project's review rules path and the `BRIEF` path. It compares the two accounts per
-`review/lanes/cold-read.md`, settles each difference against the code and returns `[cold-read]` findings and a
-`COLD READ GRADE:` line. Its findings are already verified: they skip finding verification and go to severity review
-like any other. If the cold reader failed or returned nothing usable, say so in one line, report `Cold read: not run`
-and go on.
+**The account** is what the change says about itself: the commit messages, the PR description when you hold one,
+and the `BRIEF`. With none of them (uncommitted work, per `review/selection.md`), there is nothing to compare: report
+`Cold read: not run (no account)` and skip this step; the cold reader's report is not used.
+
+Otherwise, when `review-cold-reader` returned a cold read, launch one `review-verifier` in **cold-read mode**, in
+parallel with lead routing: the cold read verbatim, the commit messages, the PR description or "no PR description
+yet", `CHECKOUT`, `BRANCH`, `BASE`, the diff command, the project's review rules path, the `BRIEF` path, and whether
+`ticket-coverage` ran. It compares the two accounts per `review/lanes/cold-read.md`, settles each difference against
+the code and returns `[cold-read]` findings and a `COLD READ GRADE:` line. Its findings are already verified and its
+severities come from the lane's own table: they skip finding verification and severity review, so the grade stays
+true to them. Wait for it before finding verification starts.
+
+If the cold reader or this verifier failed, returned nothing usable, or the verifier gave no `COLD READ GRADE:` line,
+say so in one line, report `Cold read: not run (<which agent>: <reason>)` and go on. Never compute a grade yourself.
 
 ### Lead routing
 
@@ -269,7 +279,8 @@ or asking them as questions. Settle every lead before the report:
 
 Explorers verify their own findings, but an explorer that is wrong about a caller or a guard is wrong with
 confidence, and a fix built on a wrong finding costs more than the check. Before severity review, send every `issue:`
-and `warning:` finding that did not come from a lead the verifier or an owning explorer already settled to
+and `warning:` finding that did not come from a lead the verifier or an owning explorer already settled, other than
+`[cold-read]` findings, to
 `review-verifier` in **findings mode**: one batch, each with its number, lane tag, severity, text, location and
 evidence, plus `CHECKOUT`, `BRANCH`, `BASE`, the diff command, the project's review rules path and the `BRIEF` path.
 Resume the lead-routing verifier if one ran and can be resumed (not routed); otherwise launch one. Skip the step when
@@ -286,7 +297,8 @@ there are no issues or warnings.
 
 ### Severity review
 
-After lead routing, send every remaining `suggestion:`, `nit:` and `question:` to `review-verifier` in
+After lead routing and the cold-read comparison, send every remaining `suggestion:`, `nit:` and `question:` (other
+than `[cold-read]` ones) to `review-verifier` in
 **severity-review** mode: one line each (number, lane tag, severity, text, location), with `CHECKOUT`, `BRANCH`,
 `BASE`, the diff command and the `BRIEF` path. Resume the lead-routing verifier if one ran and can be resumed (not
 routed); otherwise launch one. Apply every `RAISE` line: the item moves to its new severity section, keeps its lane
@@ -346,15 +358,18 @@ approved | needs changes | informational — N issue / N warning / N suggestion 
 Leads: N raised, N confirmed, N plausible, N refuted
 Verification: N checked, N confirmed, N plausible, N refuted
 Severity review: N raised
-Cold read: <grade> — N omission / N contradiction / N unsupported
+Cold read: <grade> — N omission / N contradiction / N unsupported, N dropped; blind | not blind (<what was seen>)
 Agents: <routed agents, e.g. review-failure-explorer on codex (silent-failure-hunter), or <role> ran in-session: <tool> failed (<reason>)>
 ```
 
 **Ticket coverage** (only with a `BRIEF`) has one row per id from the brief's Spec items table, plus the edge-case
 rows (`<id>a`) the agents added. **Static** is `ticket-coverage`'s status. Omit **Not verified** when it listed
 nothing. Omit **Runtime checks**, **Refuted by verification** and the `Verification:` line when they would be empty.
-`Cold read:` is the verifier's grade, or `not run` with the reason; with a grade of `C` or worse, add under the
-Verdict block: "The description cannot stand in for the diff: rewrite it before opening the PR."
+`Cold read:` is the verifier's grade and counts (`dropped` is its count of differences that came from a wrong cold
+read), and the cold reader's `BLIND:` line; or `not run` with the reason. With a grade of `C` or worse, add under the
+Verdict block: "The description cannot stand in for the diff: rewrite it before opening the PR." With no PR
+description yet, say instead: "Cover these in the PR description." A cold read that was not blind keeps its grade,
+but say in one line that it may have missed what the leaked intent described.
 Include `Agents:` only when a role was routed (including fallbacks), and note any unreadable or unparseable `config.json` in the report; omit `Agents:` when every agent ran in-session without routing.
 The counts in the first Verdict line leave refuted findings out.
 

@@ -18,7 +18,7 @@ Agents: <explorers run, each with its lanes — naming `on <tool>` for any route
 Leads: <N raised, N confirmed, N plausible, N refuted>
 Verification: <N checked, N confirmed, N plausible, N refuted>   <!-- only when finding verification ran -->
 Verdict: <verdict> — N issue / N warning / N suggestion / N nit / N question
-Cold read: <grade> — N omission / N contradiction / N unsupported   <!-- or `not run` with the reason -->
+Cold read: <grade> — N omission / N contradiction / N unsupported, N dropped; blind | not blind (<what was seen>)   <!-- or `not run (<reason>)` -->
 Carried forward: N of M findings (from <previous log file>)   <!-- only when a previous run exists -->
 Searched: <secondary-artifacts' Searched: line, verbatim>   <!-- only when secondary-artifacts ran; its Not searched: lines go here too -->
 

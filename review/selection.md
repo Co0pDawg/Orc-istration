@@ -45,7 +45,9 @@ way means the rerun never happens and the polish findings are never delivered.
 
 Run `ticket-coverage` whenever the run has a ticket brief, whatever the diff contains.
 
-Run `cold-read` on every PR. It needs no ticket brief: the commit messages are always an account to check.
+Run `cold-read` on every PR. It needs no ticket brief: the commit messages are an account to check. With no commits,
+PR description or brief (uncommitted work), the comparison is skipped and the report says `Cold read: not run (no
+account)`.
 
 ## Step 2 — Run based on file patterns
 
