@@ -281,10 +281,11 @@ export const HELP = {
   release: {
     repo: true,
     summary: 'Check package.json and CHANGELOG.md, print release notes, or cut a release (dry run without --apply; never runs git)',
-    synopsis: 'release check | release notes [<version>] | release <patch|minor|major|X.Y.Z> [--date YYYY-MM-DD] [--apply]',
+    synopsis: 'release check [--base-changelog <file>] | release notes [<version>] | release <patch|minor|major|X.Y.Z> [--date YYYY-MM-DD] [--apply]',
     options: {
+      '--base-changelog <file>': 'check: also fail when any released section in <file> is missing or differs in CHANGELOG.md',
       '--date <YYYY-MM-DD>': 'release date for the new changelog heading (default: today, local time)',
-      '--apply': 'write package.json and CHANGELOG.md (without it, print what would be released and write nothing)',
+      '--apply': 'write CHANGELOG.md and package.json (without it, print what would be released and write nothing)',
     },
   },
   hooks: {

@@ -31,7 +31,7 @@ import { USAGE, globalHelp, commandHelp } from './lib/help.mjs';
 import { validateArchive, runStandards, backupPath } from './lib/standards.mjs';
 import { orcHome, configFile, loadConfig, routeChain, jsonProblem, boardDefault } from './lib/config.mjs';
 import { runDoctor } from './lib/doctor.mjs';
-import { parseVersion, isValidDate, releaseProblems, releaseNotes, cutRelease } from './lib/release.mjs';
+import { parseVersion, isValidDate, releaseProblems, baseChangelogProblems, releaseNotes, cutRelease } from './lib/release.mjs';
 
 const DEFAULT_REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -637,7 +637,7 @@ function stamp(d = new Date()) {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
-const VALUE_OPTIONS = ['home', 'tool', 'out', 'board', 'board-repo', 'repo', 'profile', 'role', 'base', 'repo-dir', 'session', 'board-export', 'brief', 'timeout', 'logs', 'min-precision', 'workflow', 'transcript', 'log', 'mode', 'version', 'dir', 'prices', 'stack', 'from', 'case', 'report', 'variant', 'models', 'budget-usd', 'runs', 'label', 'author', 'max', 'until', 'model', 'allow', 'state', 'issue', 'family', 'prefer', 'head', 'sensitive', 'max-words', 'max-bytes', 'every', 'shell', 'via', 'new-worktree', 'date'];
+const VALUE_OPTIONS = ['home', 'tool', 'out', 'board', 'board-repo', 'repo', 'profile', 'role', 'base', 'repo-dir', 'session', 'board-export', 'brief', 'timeout', 'logs', 'min-precision', 'workflow', 'transcript', 'log', 'mode', 'version', 'dir', 'prices', 'stack', 'from', 'case', 'report', 'variant', 'models', 'budget-usd', 'runs', 'label', 'author', 'max', 'until', 'model', 'allow', 'state', 'issue', 'family', 'prefer', 'head', 'sensitive', 'max-words', 'max-bytes', 'every', 'shell', 'via', 'new-worktree', 'date', 'base-changelog'];
 
 // Value options that may repeat; each value may also be comma-separated.
 const LIST_OPTIONS = ['profile', 'stack'];
@@ -929,6 +929,7 @@ export async function main(argv, io = { out: console.log, err: console.error, st
   if (opt.until !== undefined && !['queue', 'poll'].includes(cmd)) return fail('--until applies to queue and poll only');
   if (opt.every !== undefined && cmd !== 'poll') return fail('--every applies to poll only');
   if (opt.date !== undefined && cmd !== 'release') return fail('--date applies to release only');
+  if (opt['base-changelog'] !== undefined && (cmd !== 'release' || opt._[1] !== 'check')) return fail('--base-changelog applies to release check only');
   if (opt.shell !== undefined && cmd !== 'gate') return fail('--shell applies to gate only');
   if ((opt.head !== undefined || opt.sensitive !== undefined) && cmd !== 'pr-size') return fail('--head and --sensitive apply to pr-size only');
   if ((opt['max-words'] !== undefined || opt['max-bytes'] !== undefined || opt.ascii) && cmd !== 'text-check') return fail('--max-words, --max-bytes and --ascii apply to text-check only');
@@ -1083,13 +1084,16 @@ export async function main(argv, io = { out: console.log, err: console.error, st
     if (fs.existsSync(pkgFile)) {
       let pkgText = null;
       let pkg = null;
+      let pkgErr = null;
       try {
         pkgText = fs.readFileSync(pkgFile, 'utf8');
         pkg = JSON.parse(pkgText.replace(/^\uFEFF/, ''));
-      } catch {
-        pkg = null;
+      } catch (e) {
+        pkgErr = e instanceof Error ? e.message : String(e);
       }
-      if (pkg && typeof pkg === 'object' && !Array.isArray(pkg) && Object.hasOwn(pkg, 'version')) {
+      if (pkgErr !== null) {
+        problems.push(`${pkgFile} could not be read or parsed (${pkgErr})`);
+      } else if (pkg && typeof pkg === 'object' && !Array.isArray(pkg) && Object.hasOwn(pkg, 'version')) {
         const changelogFile = path.join(repo, 'CHANGELOG.md');
         const changelogText = fs.existsSync(changelogFile) ? fs.readFileSync(changelogFile, 'utf8') : null;
         problems.push(...releaseProblems({ pkgText, changelogText }));
@@ -2230,7 +2234,7 @@ export async function main(argv, io = { out: console.log, err: console.error, st
   }
 
   if (cmd === 'release') {
-    const RELEASE_USAGE = 'usage: release check | release notes [<version>] | release <patch|minor|major|X.Y.Z> [--date YYYY-MM-DD] [--apply]';
+    const RELEASE_USAGE = 'usage: release check [--base-changelog <file>] | release notes [<version>] | release <patch|minor|major|X.Y.Z> [--date YYYY-MM-DD] [--apply]';
     const sub = opt._[1];
     const pkgFile = path.join(repo, 'package.json');
     const changelogFile = path.join(repo, 'CHANGELOG.md');
@@ -2242,9 +2246,20 @@ export async function main(argv, io = { out: console.log, err: console.error, st
     try {
       if (sub === 'check') {
         if (opt._.length !== 2 || opt.date !== undefined || opt.apply) return fail(RELEASE_USAGE);
+        let baseChangelogText = null;
+        if (opt['base-changelog'] !== undefined) {
+          const baseFile = opt['base-changelog'] ? path.resolve(opt['base-changelog']) : '';
+          if (!baseFile || !fs.existsSync(baseFile) || !fs.statSync(baseFile).isFile()) {
+            return fail(`release check: --base-changelog file does not exist: ${opt['base-changelog']}`);
+          }
+          baseChangelogText = fs.readFileSync(baseFile, 'utf8');
+        }
         const pkgText = readRawOptional(pkgFile);
         const changelogText = readRawOptional(changelogFile);
         const problems = releaseProblems({ pkgText, changelogText });
+        if (baseChangelogText !== null && changelogText !== null) {
+          problems.push(...baseChangelogProblems(changelogText, baseChangelogText));
+        }
         if (problems.length) {
           problems.forEach((p) => io.err(`FAIL ${p}`));
           return 1;
@@ -2293,8 +2308,24 @@ export async function main(argv, io = { out: console.log, err: console.error, st
           io.out('dry run; add --apply to write package.json and CHANGELOG.md');
           return 0;
         }
-        fs.writeFileSync(pkgFile, cut.pkgText, 'utf8');
-        fs.writeFileSync(changelogFile, cut.changelogText, 'utf8');
+        const writeFile = io.writeFile ?? fs.writeFileSync;
+        writeFile(changelogFile, cut.changelogText, 'utf8');
+        try {
+          writeFile(pkgFile, cut.pkgText, 'utf8');
+        } catch (e) {
+          const writeErr = e instanceof Error ? e.message : String(e);
+          try {
+            writeFile(changelogFile, changelogText, 'utf8');
+          } catch (re) {
+            const restoreErr = re instanceof Error ? re.message : String(re);
+            return fail(
+              `release: failed writing ${pkgFile} (${writeErr}) and could not restore ${changelogFile} (${restoreErr}); CHANGELOG.md was changed while package.json was not — run \`git checkout -- CHANGELOG.md\` to restore it`,
+            );
+          }
+          return fail(
+            `release: failed writing ${pkgFile} (${writeErr}); release was not applied and package.json and CHANGELOG.md are as before`,
+          );
+        }
         io.out(`released ${cut.version} in package.json and CHANGELOG.md`);
         io.err(`next: ${releaseNext(cut.version)}`);
         return 0;

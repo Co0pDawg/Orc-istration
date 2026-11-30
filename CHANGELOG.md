@@ -19,6 +19,7 @@ Versions follow [Semantic Versioning](https://semver.org/): while the version is
 - Project coding standards (`standards` CLI and cited archive across eleven stacks) that detect stacks and compose a project's `STANDARDS.md` with edit and drop protection.
 - Timeboxed sprint mode (`orchestration/sprint.md`), its themed story-page report (`make-story.mjs`) and the temporary-machine sprint kit (`install --tool claude-code --sprint-kit`).
 - PreToolUse git guard (`tools/guard.mjs`, `tools/guard.ps1`) and Claude Code board-reminder hook, wired and removed through `hooks` for Claude Code and Antigravity CLI.
+- Versioning and release tooling (`--version`/`version`, `release` with `check`, `notes` and dry-run/apply cut, changelog checks in `check`, and the release workflow that tags and publishes each new version from `main`).
 
 [Unreleased]: https://github.com/Co0pDawg/Orc-istration/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/Co0pDawg/Orc-istration/releases/tag/v0.1.0

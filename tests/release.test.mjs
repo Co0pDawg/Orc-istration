@@ -13,6 +13,7 @@ import {
   isValidDate,
   parseChangelog,
   releaseProblems,
+  baseChangelogProblems,
   releaseNotes,
   cutRelease,
 } from '../tools/lib/release.mjs';
@@ -198,6 +199,133 @@ test('releaseProblems catches every rule individually and accepts a clean fixtur
   // 9. Package.json version section is empty (only blank lines and ### headings)
   const emptySection = '# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-11-30\n\n### Added\n\n### Fixed\n';
   assert.match(releaseProblems({ pkgText: BASE_PKG, changelogText: emptySection }).join('\n'), /section for 0\.1\.0 is empty/);
+
+  // 10. F5: HTML comments (single-line and multi-line) do not count as content
+  const commentOnlySection =
+    '# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-11-30\n\n### Added\n<!-- placeholder -->\n<!--\n- Draft bullet\n-->\n';
+  assert.match(releaseProblems({ pkgText: BASE_PKG, changelogText: commentOnlySection }).join('\n'), /section for 0\.1\.0 is empty/);
+
+  const commentWithContent =
+    '# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-11-30\n\n<!-- note -->\n- Real item.\n';
+  assert.deepStrictEqual(releaseProblems({ pkgText: BASE_PKG, changelogText: commentWithContent }), []);
+
+  // 11. F6: unclosed code fence reports the line where it opened (backtick and tilde)
+  const openBacktick = '# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-11-30\n\n- Example:\n```md\nnot closed\n';
+  assert.match(releaseProblems({ pkgText: BASE_PKG, changelogText: openBacktick }).join('\n'), /line 8:.*unclosed code fence/);
+
+  const openTilde = '# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-11-30\n\n~~~\nstill open\n';
+  assert.match(releaseProblems({ pkgText: BASE_PKG, changelogText: openTilde }).join('\n'), /line 7:.*unclosed code fence/);
+
+  // Inline triple-backtick code span is not an open fence.
+  const inlineTriple = '# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-11-30\n\n```code``` inline.\n';
+  assert.deepStrictEqual(releaseProblems({ pkgText: BASE_PKG, changelogText: inlineTriple }), []);
+});
+
+// ---------- F8: releaseNotes link-reference definitions ----------
+
+test('F8: releaseNotes appends used trailing link definitions in block order and skips unused/inline/code', () => {
+  const md = `# Changelog
+
+## [Unreleased]
+
+## [0.2.0] - 2026-12-01
+
+### Added
+- Full ref [see guide][Guide], collapsed [RFC][], shortcut [0.1.0].
+- Inline link [InlineOnly](https://other.example) must not pull its ref.
+- Full ref whose text matches a def [UnusedText][Docs] pulls only Docs.
+- Code span \`[InCode]\` and fenced block must not pull refs:
+\`\`\`md
+[InFence]
+\`\`\`
+
+## [0.1.0] - 2026-11-30
+
+### Added
+- Plain bullet with no links.
+
+[Unreleased]: https://example.com/compare/v0.2.0...HEAD
+[0.2.0]: https://example.com/compare/v0.1.0...v0.2.0
+[docs]: https://example.com/docs
+[InlineOnly]: https://example.com/inline-def
+[UnusedText]: https://example.com/unused-text
+[InCode]: https://example.com/in-code
+[InFence]: https://example.com/in-fence
+[guide]: https://example.com/guide
+[rfc]: https://example.com/rfc
+[0.1.0]: https://example.com/releases/tag/v0.1.0
+`;
+
+  // 0.2.0 gets only docs, guide, rfc, 0.1.0 in the trailing block's order.
+  const notes020 = releaseNotes(md, '0.2.0');
+  const expectedDefs = [
+    '[docs]: https://example.com/docs',
+    '[guide]: https://example.com/guide',
+    '[rfc]: https://example.com/rfc',
+    '[0.1.0]: https://example.com/releases/tag/v0.1.0',
+  ].join('\n');
+  assert.ok(notes020.endsWith(`\n\n${expectedDefs}`), `got:\n${notes020}`);
+  for (const excluded of ['[Unreleased]:', '[0.2.0]:', '[InlineOnly]:', '[UnusedText]:', '[InCode]:', '[InFence]:']) {
+    assert.strictEqual(notes020.includes(excluded), false, `should not include ${excluded}`);
+  }
+
+  // 0.1.0 uses no link references -> nothing appended.
+  assert.strictEqual(releaseNotes(md, '0.1.0'), '### Added\n- Plain bullet with no links.');
+});
+
+// ---------- F11: baseChangelogProblems ----------
+
+test('F11: baseChangelogProblems checks released sections with normalised EOLs and trailing blank lines ignored', () => {
+  const base = `# Changelog
+
+## [Unreleased]
+
+## [0.2.0] - 2026-12-01
+
+### Added
+- Feature B.
+
+## [0.1.0] - 2026-11-30
+
+### Added
+- Feature A.
+
+[Unreleased]: https://example.com/compare/v0.2.0...HEAD
+[0.2.0]: https://example.com/compare/v0.1.0...v0.2.0
+[0.1.0]: https://example.com/releases/tag/v0.1.0
+`;
+
+  // Identical, different line endings (CRLF), extra trailing blank lines, and new Unreleased items -> clean.
+  const withUnreleasedAndCrlf = base
+    .replace('## [Unreleased]\n', '## [Unreleased]\n\n### Added\n- Next item.\n')
+    .replace('- Feature B.\n', '- Feature B.\n\n\n')
+    .replaceAll('\n', '\r\n');
+  assert.deepStrictEqual(baseChangelogProblems(withUnreleasedAndCrlf, base), []);
+
+  // Release PR adding 0.3.0 above unchanged 0.2.0 and 0.1.0 -> clean.
+  const withNewRelease = base.replace(
+    '## [0.2.0] - 2026-12-01',
+    '## [0.3.0] - 2026-12-05\n\n### Added\n- Feature C.\n\n## [0.2.0] - 2026-12-01',
+  );
+  assert.deepStrictEqual(baseChangelogProblems(withNewRelease, base), []);
+
+  // Body edited in a released section (e.g. merge hazard) -> problem with exact text.
+  const editedBody = base.replace('- Feature B.', '- Feature B.\n- Landed in wrong section.');
+  assert.deepStrictEqual(baseChangelogProblems(editedBody, base), [
+    'CHANGELOG.md section 0.2.0 differs from the base branch: released notes do not change; put new lines under ## [Unreleased]',
+  ]);
+
+  // Heading/date edited in a released section -> problem.
+  const editedHeading = base.replace('## [0.1.0] - 2026-11-30', '## [0.1.0] - 2026-11-29');
+  assert.deepStrictEqual(baseChangelogProblems(editedHeading, base), [
+    'CHANGELOG.md section 0.1.0 differs from the base branch: released notes do not change; put new lines under ## [Unreleased]',
+  ]);
+
+  // Released section removed from current -> problem.
+  const removedSection = `# Changelog\n\n## [Unreleased]\n\n## [0.2.0] - 2026-12-01\n\n### Added\n- Feature B.\n`;
+  assert.deepStrictEqual(baseChangelogProblems(removedSection, base), [
+    'CHANGELOG.md section 0.1.0 differs from the base branch: released notes do not change; put new lines under ## [Unreleased]',
+  ]);
 });
 
 // ---------- cutRelease ----------
@@ -269,14 +397,37 @@ test('cutRelease refusals: existing problems, bad bump, non-increasing explicit 
     assert.match(low.error, /must be greater than current version 0\.1\.0/, v);
   }
 
-  // Empty Unreleased (blank or ### headings only)
+  // Empty Unreleased (blank, ### headings, or HTML comments only)
   const emptyUnreleased = '# Changelog\n\n## [Unreleased]\n\n### Added\n\n## [0.1.0] - 2026-11-30\n\n- Init.\n';
   const empty = cutRelease({ pkgText: BASE_PKG, changelogText: emptyUnreleased, bump: 'patch', date: '2026-12-02' });
   assert.match(empty.error, /nothing under Unreleased to release/);
 
+  const commentUnreleased =
+    '# Changelog\n\n## [Unreleased]\n\n### Added\n<!-- todo -->\n<!--\n- Draft\n-->\n\n## [0.1.0] - 2026-11-30\n\n- Init.\n';
+  const emptyComment = cutRelease({ pkgText: BASE_PKG, changelogText: commentUnreleased, bump: 'patch', date: '2026-12-02' });
+  assert.match(emptyComment.error, /nothing under Unreleased to release/);
+
   // Bad date
   const badDate = cutRelease({ pkgText: BASE_PKG, changelogText: BASE_CHANGELOG, bump: 'patch', date: '2026-02-29' });
   assert.match(badDate.error, /invalid date/);
+
+  // F13: malformed/stale [Unreleased]: link refused quoting the line and expected form
+  const staleLink = BASE_CHANGELOG.replace(
+    '[Unreleased]: https://github.com/Co0pDawg/Orc-istration/compare/v0.1.0...HEAD',
+    '[Unreleased]: https://github.com/Co0pDawg/Orc-istration/compare/v0.0.9...HEAD',
+  );
+  const badLinkCut = cutRelease({ pkgText: BASE_PKG, changelogText: staleLink, bump: 'patch', date: '2026-12-02' });
+  assert.ok(badLinkCut.error, 'refuses stale [Unreleased] link');
+  assert.ok(badLinkCut.error.includes('[Unreleased]: https://github.com/Co0pDawg/Orc-istration/compare/v0.0.9...HEAD'), badLinkCut.error);
+  assert.ok(badLinkCut.error.includes('[Unreleased]: <base>/compare/v0.1.0...HEAD'), badLinkCut.error);
+
+  // F13: link block with no [Unreleased]: line still cuts without adding links
+  const linkBlockNoUnreleased = `# Changelog\n\n## [Unreleased]\n\n- Next.\n\n## [0.1.0] - 2026-11-30\n\n- First.\n\n[0.1.0]: https://example.com/releases/tag/v0.1.0\n`;
+  const noUnreleasedLinkCut = cutRelease({ pkgText: BASE_PKG, changelogText: linkBlockNoUnreleased, bump: 'patch', date: '2026-12-02' });
+  assert.strictEqual(noUnreleasedLinkCut.error, undefined);
+  assert.doesNotMatch(noUnreleasedLinkCut.changelogText, /^\[Unreleased\]:/m);
+  assert.doesNotMatch(noUnreleasedLinkCut.changelogText, /^\[0\.1\.1\]:/m);
+  assert.match(noUnreleasedLinkCut.changelogText, /^\[0\.1\.0\]: https:\/\/example\.com\/releases\/tag\/v0\.1\.0$/m);
 });
 
 // ---------- CLI via main(argv, io) ----------
@@ -303,6 +454,16 @@ test('CLI: version and --version (first argument only; metrics --version preserv
   const invalid = await run(['version', '--repo', emptyDir]);
   assert.strictEqual(invalid.code, 1);
   assert.match(invalid.err, /missing or invalid version/);
+
+  // F12: version with invalid JSON and with an extra argument
+  fs.writeFileSync(path.join(emptyDir, 'package.json'), '{bad json');
+  const badJson = await run(['version', '--repo', emptyDir]);
+  assert.strictEqual(badJson.code, 1);
+  assert.match(badJson.err, /is not valid JSON/);
+
+  const extraArg = await run(['version', 'extra', '--repo', dir]);
+  assert.strictEqual(extraArg.code, 1);
+  assert.strictEqual(extraArg.err, 'usage: version');
 
   // `--version` keeps its option meaning for `metrics capture`.
   const prevClaude = process.env.CLAUDECODE;
@@ -388,7 +549,7 @@ test('CLI: release check, notes, dry-run, --apply, io.now default date, refusals
 
   const badSub = await run(['release', 'unknown', '--repo', dir]);
   assert.strictEqual(badSub.code, 1);
-  assert.match(badSub.err, /^usage: release check \| release notes/);
+  assert.match(badSub.err, /^usage: release check \[--base-changelog <file>\] \| release notes/);
 
   // release check prints FAIL lines when broken
   fs.rmSync(chPath);
@@ -397,7 +558,125 @@ test('CLI: release check, notes, dry-run, --apply, io.now default date, refusals
   assert.match(broken.err, /^FAIL CHANGELOG\.md is missing$/m);
 });
 
-test('CLI: check includes releaseProblems only when package.json has a version key', async () => {
+test('F12 & F11: CLI untested release branches and --base-changelog', async () => {
+  const dir = tempDir('branches');
+  const pkgPath = path.join(dir, 'package.json');
+  const chPath = path.join(dir, 'CHANGELOG.md');
+  fs.writeFileSync(pkgPath, BASE_PKG);
+  fs.writeFileSync(chPath, BASE_CHANGELOG);
+
+  // Usage refusals on check and notes
+  for (const argv of [
+    ['release', 'check', '--apply', '--repo', dir],
+    ['release', 'check', '--date', '2026-01-01', '--repo', dir],
+    ['release', 'notes', '0.1.0', 'extra', '--repo', dir],
+    ['release', 'notes', '--apply', '--repo', dir],
+  ]) {
+    const r = await run(argv);
+    assert.strictEqual(r.code, 1, argv.join(' '));
+    assert.match(r.err, /^usage: release check /, argv.join(' '));
+  }
+
+  // --base-changelog clean, differing, missing file, and refusals on other commands/subcommands
+  const basePath = path.join(tempDir('base'), 'CHANGELOG.md');
+  fs.writeFileSync(basePath, BASE_CHANGELOG);
+  const okBase = await run(['release', 'check', '--base-changelog', basePath, '--repo', dir]);
+  assert.strictEqual(okBase.code, 0, okBase.err);
+  assert.strictEqual(okBase.out, 'release ok: 0.1.0');
+
+  fs.writeFileSync(chPath, BASE_CHANGELOG.replace('- First release.', '- First release.\n- Edited after release.'));
+  const diffBase = await run(['release', 'check', '--base-changelog', basePath, '--repo', dir]);
+  assert.strictEqual(diffBase.code, 1);
+  assert.match(
+    diffBase.err,
+    /^FAIL CHANGELOG\.md section 0\.1\.0 differs from the base branch: released notes do not change; put new lines under ## \[Unreleased\]$/m,
+  );
+  fs.writeFileSync(chPath, BASE_CHANGELOG);
+
+  const missBase = await run(['release', 'check', '--base-changelog', path.join(dir, 'no-such-file.md'), '--repo', dir]);
+  assert.strictEqual(missBase.code, 1);
+  assert.match(missBase.err, /--base-changelog file does not exist/);
+  assert.doesNotMatch(missBase.err, /^FAIL /m);
+
+  for (const argv of [
+    ['version', '--base-changelog', basePath, '--repo', dir],
+    ['release', 'notes', '--base-changelog', basePath, '--repo', dir],
+    ['release', 'patch', '--base-changelog', basePath, '--repo', dir],
+  ]) {
+    const r = await run(argv);
+    assert.strictEqual(r.code, 1, argv.join(' '));
+    assert.match(r.err, /--base-changelog applies to release check only/, argv.join(' '));
+  }
+
+  // release notes with missing, invalid and version-less package.json and missing CHANGELOG.md
+  const emptyDir = tempDir('notes-err');
+  const nNoPkg = await run(['release', 'notes', '--repo', emptyDir]);
+  assert.strictEqual(nNoPkg.code, 1);
+  assert.match(nNoPkg.err, /package\.json does not exist/);
+
+  fs.writeFileSync(path.join(emptyDir, 'package.json'), '{not-json');
+  const nBadPkg = await run(['release', 'notes', '--repo', emptyDir]);
+  assert.strictEqual(nBadPkg.code, 1);
+  assert.match(nBadPkg.err, /is not valid JSON/);
+
+  fs.writeFileSync(path.join(emptyDir, 'package.json'), '{"name":"x"}\n');
+  const nNoVer = await run(['release', 'notes', '--repo', emptyDir]);
+  assert.strictEqual(nNoVer.code, 1);
+  assert.match(nNoVer.err, /missing or invalid version/);
+
+  fs.writeFileSync(path.join(emptyDir, 'package.json'), BASE_PKG);
+  const nNoCh = await run(['release', 'notes', '--repo', emptyDir]);
+  assert.strictEqual(nNoCh.code, 1);
+  assert.match(nNoCh.err, /CHANGELOG\.md does not exist/);
+});
+
+test('F1: release --apply writes CHANGELOG.md first, then package.json, and restores on failure', async () => {
+  const dir = tempDir('f1');
+  const pkgPath = path.join(dir, 'package.json');
+  const chPath = path.join(dir, 'CHANGELOG.md');
+  fs.writeFileSync(pkgPath, BASE_PKG);
+  fs.writeFileSync(chPath, BASE_CHANGELOG);
+
+  // 1. Second write (package.json) throws; restore succeeds -> both files end as they started.
+  const order = [];
+  const failPkg = await run(['release', 'patch', '--apply', '--repo', dir], {
+    now: () => new Date(2026, 11, 5, 10, 0, 0),
+    writeFile: (file, data, enc) => {
+      order.push(path.basename(file));
+      if (path.basename(file) === 'package.json') throw new Error('simulated EACCES');
+      fs.writeFileSync(file, data, enc);
+    },
+  });
+  assert.strictEqual(failPkg.code, 1);
+  assert.deepStrictEqual(order, ['CHANGELOG.md', 'package.json', 'CHANGELOG.md']);
+  assert.match(failPkg.err, /simulated EACCES/);
+  assert.match(failPkg.err, /release was not applied/);
+  assert.match(failPkg.err, /as before/);
+  assert.strictEqual(fs.readFileSync(pkgPath, 'utf8'), BASE_PKG);
+  assert.strictEqual(fs.readFileSync(chPath, 'utf8'), BASE_CHANGELOG);
+
+  // 2. Second write throws and restore also throws -> names CHANGELOG.md and git checkout recovery.
+  let writes = 0;
+  const failRestore = await run(['release', 'patch', '--apply', '--repo', dir], {
+    now: () => new Date(2026, 11, 5, 10, 0, 0),
+    writeFile: (file, data, enc) => {
+      writes++;
+      if (writes === 1) {
+        fs.writeFileSync(file, data, enc);
+        return;
+      }
+      if (writes === 2) throw new Error('disk full');
+      throw new Error('restore EIO');
+    },
+  });
+  assert.strictEqual(failRestore.code, 1);
+  assert.match(failRestore.err, /disk full/);
+  assert.match(failRestore.err, /restore EIO/);
+  assert.match(failRestore.err, /CHANGELOG\.md/);
+  assert.match(failRestore.err, /git checkout -- CHANGELOG\.md/);
+});
+
+test('CLI: check includes releaseProblems only when package.json has a version key and fails on unparseable package.json', async () => {
   const copy = tempDir('check-rel');
   for (const p of ['core', 'models.json', 'adapters', 'tools/lib', 'tests/golden']) {
     fs.cpSync(path.join(REPO, p), path.join(copy, p), { recursive: true });
@@ -408,6 +687,12 @@ test('CLI: check includes releaseProblems only when package.json has a version k
   // Unversioned package.json: check still passes.
   fs.writeFileSync(path.join(copy, 'package.json'), '{"name":"fixture"}\n');
   assert.strictEqual((await run(['check', '--repo', copy])).code, 0);
+
+  // F2: unparseable package.json is a FAIL problem naming the file and error, not a skip.
+  fs.writeFileSync(path.join(copy, 'package.json'), '{not-valid-json');
+  const failBadPkg = await run(['check', '--repo', copy]);
+  assert.strictEqual(failBadPkg.code, 1);
+  assert.match(failBadPkg.err, /^FAIL .*package\.json.*could not be read or parsed/m);
 
   // Versioned package.json without CHANGELOG.md: check fails with FAIL line.
   fs.writeFileSync(path.join(copy, 'package.json'), BASE_PKG);
@@ -423,19 +708,25 @@ test('CLI: check includes releaseProblems only when package.json has a version k
 test('real checkout: package.json and CHANGELOG.md pass releaseProblems and CLI checks', async () => {
   const pkgText = fs.readFileSync(path.join(REPO, 'package.json'), 'utf8');
   const changelogText = fs.readFileSync(path.join(REPO, 'CHANGELOG.md'), 'utf8');
+  const expectedVersion = JSON.parse(pkgText.replace(/^\uFEFF/, '')).version;
+  assert.ok(parseVersion(expectedVersion), 'real package.json has strict X.Y.Z version');
   assert.deepStrictEqual(releaseProblems({ pkgText, changelogText }), []);
 
   const ver = await run(['--version']);
   assert.strictEqual(ver.code, 0, ver.err);
-  assert.strictEqual(ver.out, '0.1.0');
+  assert.strictEqual(ver.out, expectedVersion);
 
   const chk = await run(['release', 'check']);
   assert.strictEqual(chk.code, 0, chk.err);
-  assert.strictEqual(chk.out, 'release ok: 0.1.0');
+  assert.strictEqual(chk.out, `release ok: ${expectedVersion}`);
+
+  const chkBase = await run(['release', 'check', '--base-changelog', path.join(REPO, 'CHANGELOG.md')]);
+  assert.strictEqual(chkBase.code, 0, chkBase.err);
+  assert.strictEqual(chkBase.out, `release ok: ${expectedVersion}`);
 
   const notes = await run(['release', 'notes']);
   assert.strictEqual(notes.code, 0, notes.err);
-  assert.match(notes.out, /### Added/);
+  assert.strictEqual(notes.out, releaseNotes(changelogText, expectedVersion));
 });
 
 test('cutRelease writes the exact changelog layout: blank lines around the Unreleased body are not carried over', () => {

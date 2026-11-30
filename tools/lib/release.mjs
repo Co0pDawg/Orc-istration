@@ -3,7 +3,7 @@
 
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const RELEASE_HEADING_RE = /^## \[([^\]]+)\] - (\d{4}-\d{2}-\d{2})$/;
-const LINK_REF_RE = /^\[[^\]]+\]:\s+\S/;
+const LINK_REF_RE = /^\[([^\]]+)\]:\s+\S/;
 
 export function parseVersion(s) {
   if (typeof s !== 'string') return null;
@@ -66,6 +66,11 @@ function scanLines(text) {
   return lines;
 }
 
+function isEmptyBody(body) {
+  const stripped = body.replace(/<!--[\s\S]*?-->/g, '');
+  return stripped.split('\n').every((line) => line.trim() === '' || /^### /.test(line));
+}
+
 function parseChangelogInternal(text) {
   const lines = scanLines(text);
   let linkBlockStart = lines.length;
@@ -91,8 +96,8 @@ function parseChangelogInternal(text) {
       continue;
     }
     const open = /^ {0,3}(`{3,}|~{3,})/.exec(t);
-    if (open) {
-      fence = { ch: open[1][0], len: open[1].length };
+    if (open && !(open[1][0] === '`' && t.slice(open[0].length).includes('`'))) {
+      fence = { ch: open[1][0], len: open[1].length, line: lines[i].line };
       continue;
     }
     if (t.startsWith('## ')) headingIndices.push(i);
@@ -104,7 +109,7 @@ function parseChangelogInternal(text) {
     const line = lines[headingIndex].line;
     const bodyLines = lines.slice(headingIndex + 1, nextIndex);
     const body = bodyLines.map((l) => l.text).join('\n');
-    const empty = bodyLines.every((l) => l.text.trim() === '' || /^### /.test(l.text));
+    const empty = isEmptyBody(body);
 
     if (heading === '## [Unreleased]') {
       return { heading, kind: 'unreleased', version: null, date: null, body, empty, line, headingIndex, nextIndex };
@@ -116,7 +121,7 @@ function parseChangelogInternal(text) {
     return { heading, kind: 'invalid', version: null, date: null, body, empty, line, headingIndex, nextIndex };
   });
 
-  return { lines, sections, linkBlockStart: sawLink ? linkBlockStart : lines.length };
+  return { lines, sections, linkBlockStart: sawLink ? linkBlockStart : lines.length, openFenceLine: fence ? fence.line : null };
 }
 
 export function parseChangelog(text) {
@@ -164,7 +169,10 @@ export function releaseProblems({ pkgText, changelogText } = {}) {
     return problems;
   }
 
-  const sections = parseChangelog(changelogText);
+  const { sections, openFenceLine } = parseChangelogInternal(changelogText);
+  if (openFenceLine !== null) {
+    problems.push(`CHANGELOG.md line ${openFenceLine}: unclosed code fence`);
+  }
   if (sections.length === 0) {
     problems.push('CHANGELOG.md has no ## [Unreleased] heading');
   } else if (sections[0].kind !== 'unreleased') {
@@ -212,10 +220,188 @@ export function releaseProblems({ pkgText, changelogText } = {}) {
   return problems;
 }
 
+const normalizeLinkLabel = (label) => label.trim().replace(/\s+/g, ' ').toLowerCase();
+
+function stripFencedCode(body) {
+  const out = [];
+  let fence = null;
+  for (const line of body.split('\n')) {
+    if (fence) {
+      const close = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line);
+      if (close && close[1][0] === fence.ch && close[1].length >= fence.len) fence = null;
+      out.push('');
+      continue;
+    }
+    const open = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (open && !(open[1][0] === '`' && line.slice(open[0].length).includes('`'))) {
+      fence = { ch: open[1][0], len: open[1].length };
+      out.push('');
+      continue;
+    }
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
+function skipCodeSpan(text, start) {
+  let endOpen = start;
+  while (endOpen < text.length && text[endOpen] === '`') endOpen++;
+  const len = endOpen - start;
+  let i = endOpen;
+  while (i < text.length) {
+    if (text[i] === '`') {
+      let endClose = i;
+      while (endClose < text.length && text[endClose] === '`') endClose++;
+      if (endClose - i === len) return endClose;
+      i = endClose;
+    } else {
+      i++;
+    }
+  }
+  return endOpen;
+}
+
+function findClosingBracket(text, openPos, allowNested) {
+  let depth = 1;
+  let i = openPos + 1;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
+    if (ch === '`') {
+      i = skipCodeSpan(text, i);
+      continue;
+    }
+    if (ch === '[') {
+      if (!allowNested) return -1;
+      depth++;
+    } else if (ch === ']') {
+      depth--;
+      if (depth === 0) return i;
+    }
+    i++;
+  }
+  return -1;
+}
+
+function usedLinkLabels(body) {
+  const text = stripFencedCode(body);
+  const used = new Set();
+  const scan = (src) => {
+    let i = 0;
+    while (i < src.length) {
+      const ch = src[i];
+      if (ch === '\\') {
+        i += 2;
+        continue;
+      }
+      if (ch === '`') {
+        i = skipCodeSpan(src, i);
+        continue;
+      }
+      if (ch === '[') {
+        const close1 = findClosingBracket(src, i, true);
+        if (close1 < 0) {
+          i++;
+          continue;
+        }
+        const first = src.slice(i + 1, close1);
+        const after1 = close1 + 1;
+        if (after1 < src.length && src[after1] === '[') {
+          const close2 = findClosingBracket(src, after1, false);
+          if (close2 >= 0) {
+            const second = src.slice(after1 + 1, close2);
+            const label = normalizeLinkLabel(second === '' ? first : second);
+            if (label) used.add(label);
+            if (first.includes('![')) scan(first);
+            i = close2 + 1;
+            continue;
+          }
+        }
+        if (after1 < src.length && src[after1] === '(') {
+          let p = after1 + 1;
+          let parenDepth = 1;
+          while (p < src.length && parenDepth > 0) {
+            if (src[p] === '\\') {
+              p += 2;
+              continue;
+            }
+            if (src[p] === '\n' && src[p + 1] === '\n') break;
+            if (src[p] === '(') parenDepth++;
+            else if (src[p] === ')') parenDepth--;
+            p++;
+          }
+          if (parenDepth === 0) {
+            if (first.includes('![')) scan(first);
+            i = p;
+            continue;
+          }
+        }
+        const lineStart = src.lastIndexOf('\n', i - 1) + 1;
+        const isDef = after1 < src.length && src[after1] === ':' && /^ {0,3}$/.test(src.slice(lineStart, i));
+        if (!isDef && !first.includes('[') && !first.includes(']')) {
+          const label = normalizeLinkLabel(first);
+          if (label) used.add(label);
+        }
+        i = first.includes('[') ? i + 1 : after1;
+        continue;
+      }
+      i++;
+    }
+  };
+  scan(text);
+  return used;
+}
+
+function trimTrailingBlankLines(body) {
+  const lines = body.split('\n');
+  while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop();
+  return lines.join('\n');
+}
+
+export function baseChangelogProblems(currentChangelogText, baseChangelogText) {
+  if (typeof baseChangelogText !== 'string') return [];
+  const baseReleases = parseChangelog(baseChangelogText).filter((s) => s.kind === 'release');
+  const curReleases = new Map();
+  if (typeof currentChangelogText === 'string') {
+    for (const s of parseChangelog(currentChangelogText)) {
+      if (s.kind === 'release' && !curReleases.has(s.version)) curReleases.set(s.version, s);
+    }
+  }
+  const problems = [];
+  const seen = new Set();
+  for (const baseSec of baseReleases) {
+    if (seen.has(baseSec.version)) continue;
+    seen.add(baseSec.version);
+    const curSec = curReleases.get(baseSec.version);
+    if (!curSec || curSec.heading !== baseSec.heading || trimTrailingBlankLines(curSec.body) !== trimTrailingBlankLines(baseSec.body)) {
+      problems.push(
+        `CHANGELOG.md section ${baseSec.version} differs from the base branch: released notes do not change; put new lines under ## [Unreleased]`,
+      );
+    }
+  }
+  return problems;
+}
+
 export function releaseNotes(changelogText, version) {
   if (typeof changelogText !== 'string' || typeof version !== 'string') return null;
-  const section = parseChangelog(changelogText).find((s) => s.kind === 'release' && s.version === version);
-  return section ? section.body.trim() : null;
+  const { lines, sections, linkBlockStart } = parseChangelogInternal(changelogText);
+  const section = sections.find((s) => s.kind === 'release' && s.version === version);
+  if (!section) return null;
+  const trimmed = section.body.trim();
+  if (linkBlockStart >= lines.length || !trimmed) return trimmed;
+  const used = usedLinkLabels(section.body);
+  if (used.size === 0) return trimmed;
+  const defs = [];
+  for (let i = linkBlockStart; i < lines.length; i++) {
+    const m = LINK_REF_RE.exec(lines[i].text);
+    if (m && used.has(normalizeLinkLabel(m[1]))) {
+      defs.push(lines[i].text);
+    }
+  }
+  return defs.length ? `${trimmed}\n\n${defs.join('\n')}` : trimmed;
 }
 
 // Textual replace of the first top-level `"version": "..."` value, keeping layout and line endings byte-for-byte.
@@ -331,15 +517,20 @@ export function cutRelease({ pkgText, changelogText, bump, date } = {}) {
     const escPrev = previous.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const linkRe = new RegExp(`^\\[Unreleased\\]: (\\S+)\\/compare\\/v${escPrev}\\.\\.\\.HEAD$`);
     for (let i = linkBlockStart; i < lines.length; i++) {
-      const m = linkRe.exec(lines[i].text);
-      if (m) {
-        const base = m[1];
-        const relStart = lines[i].start - baseOffset;
-        const relEnd = lines[i].contentEnd - baseOffset;
-        const replacement = `[Unreleased]: ${base}/compare/v${version}...HEAD${eol}[${version}]: ${base}/compare/v${previous}...v${version}`;
-        afterUnreleased = afterUnreleased.slice(0, relStart) + replacement + afterUnreleased.slice(relEnd);
-        break;
+      const lineText = lines[i].text;
+      if (!/^\[Unreleased\]:/i.test(lineText)) continue;
+      const m = linkRe.exec(lineText);
+      if (!m) {
+        return {
+          error: `CHANGELOG.md [Unreleased] link "${lineText}" does not match expected "[Unreleased]: <base>/compare/v${previous}...HEAD"`,
+        };
       }
+      const base = m[1];
+      const relStart = lines[i].start - baseOffset;
+      const relEnd = lines[i].contentEnd - baseOffset;
+      const replacement = `[Unreleased]: ${base}/compare/v${version}...HEAD${eol}[${version}]: ${base}/compare/v${previous}...v${version}`;
+      afterUnreleased = afterUnreleased.slice(0, relStart) + replacement + afterUnreleased.slice(relEnd);
+      break;
     }
   }
 

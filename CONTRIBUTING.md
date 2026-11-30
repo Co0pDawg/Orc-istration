@@ -97,18 +97,18 @@ This repo is a standalone checkout that installs into each tool's home folder; n
 - `tests/helpers.mjs`: shared test helpers; every test file that imports `main` from `tools/orc.mjs` or spawns `tools/orc.mjs` must call `isolateHome()` after its imports (enforced by a meta-test in `tests/hardening.test.mjs`, with an explicit allow-list for home-independent files).
 - `tests/bench.test.mjs`: `bench list`, `run` and `report` through a stub `claude`, over the replay cases in `tests/fixtures/bench/` (format: `orchestration/bench.md`).
 - `tests/queue.test.mjs`: `queue list` and `run` through stub `gh` and `claude` executables and real git against a temp repo with a local bare origin: eligibility, outcomes, markers and retries, the lock, the push routes and the allow rules.
-- `tests/release.test.mjs`: `tools/lib/release.mjs` (`parseVersion`, `compareVersions`, `bumpVersion`, `parseChangelog`, `releaseProblems`, `releaseNotes`, `cutRelease`), the `version`, `--version`, `release` and `check` CLI flows, and validation of the real `package.json` and `CHANGELOG.md`.
+- `tests/release.test.mjs`: `tools/lib/release.mjs` (`parseVersion`, `compareVersions`, `bumpVersion`, `parseChangelog`, `releaseProblems`, `baseChangelogProblems`, `releaseNotes`, `cutRelease`), the `version`, `--version`, `release` and `check` CLI flows, and validation of the real `package.json` and `CHANGELOG.md`.
 
 ## Changelog and releases
 
-Every user-facing pull request adds a line under `## [Unreleased]` in `CHANGELOG.md` (under `### Added`, `### Changed`, `### Fixed` or `### Removed`), written for a user of the tool. Tests, refactors and contributor-doc changes add none.
+Every user-facing pull request adds a line under `## [Unreleased]` in `CHANGELOG.md` (under `### Added`, `### Changed`, `### Fixed` or `### Removed`), written for a user of the tool. Tests, refactors and contributor-doc changes add none. Released sections never change: put new lines under `## [Unreleased]`; CI (`.github/workflows/test.yml`) enforces this on pull requests with `node tools/orc.mjs release check --base-changelog`.
 
 To cut a release:
 
 1. Preview: `node tools/orc.mjs release <patch|minor|major>` (or an explicit `X.Y.Z`) and review the notes.
-2. Apply: `node tools/orc.mjs release <patch|minor|major> --apply` (updates `package.json` and `CHANGELOG.md`; never runs git).
+2. Apply: `node tools/orc.mjs release <patch|minor|major> --apply` (updates `CHANGELOG.md` then `package.json`; never runs git).
 3. Commit both files on a branch off `main` and open a draft pull request titled `Release vX.Y.Z`.
-4. Merge the pull request into `main`: `.github/workflows/release.yml` validates the files, creates the `vX.Y.Z` tag and publishes the GitHub Release from that changelog section.
+4. Merge the pull request into `main`: `.github/workflows/release.yml` validates the files, finds the commit on `main` that set `version` in `package.json`, creates the `vX.Y.Z` tag there and publishes the GitHub Release from that changelog section. If a published release already exists it exits 0; if a draft release exists for `vX.Y.Z` it fails asking you to publish or delete the draft and re-run; if the `vX.Y.Z` tag already exists on another commit it fails naming both commits so you can move or delete the tag and re-run; a retry (such as a later changelog-only push after a failed release) still tags the commit that set `version`, not the retry push.
 
 Which bump: while the version is 0.x, use `minor` for a breaking change (a command, a `~/.orc/config.json` key or the installed layout) or a notable feature set, and `patch` otherwise.
 

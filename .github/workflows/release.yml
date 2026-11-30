@@ -8,6 +8,8 @@ on:
 permissions:
   contents: write
 
+# A run that waits here can be replaced by a newer one. That is safe: every run publishes the current version at the
+# commit that set it, whichever push started the run.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -17,20 +19,39 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: node tools/orc.mjs release check
-      # The tag and the GitHub Release are made once per version: a push that leaves the version unchanged ends here.
       - name: Publish the release when this version has none yet
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="$(node tools/orc.mjs version)"
           tag="v$version"
-          if gh release view "$tag" >/dev/null 2>&1; then
+          # A draft counts as unpublished, and nothing here can tell what it was meant to hold: stop and say so.
+          state="$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || echo missing)"
+          if [ "$state" = "false" ]; then
             echo "$tag is already released"
             exit 0
           fi
+          if [ "$state" = "true" ]; then
+            echo "::error::a draft release exists for $tag; publish or delete it, then re-run this job"
+            exit 1
+          fi
+          # The commit on main that set this version, not the push that started this run: a later changelog-only
+          # push that retries a failed release must not tag itself.
+          target="$(git log -1 --first-parent -m --format=%H -G'"version"[[:space:]]*:' -- package.json)"
+          if [ -z "$target" ]; then
+            echo "::error::cannot find the commit that set version $version in package.json"
+            exit 1
+          fi
+          existing="$(git rev-parse -q --verify "refs/tags/$tag^{commit}" || true)"
+          if [ -n "$existing" ] && [ "$existing" != "$target" ]; then
+            echo "::error::tag $tag exists at $existing, not at $target where package.json set $version; move or delete the tag, then re-run this job"
+            exit 1
+          fi
           node tools/orc.mjs release notes > "$RUNNER_TEMP/notes.md"
-          gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" --notes-file "$RUNNER_TEMP/notes.md"
+          gh release create "$tag" --target "$target" --title "$tag" --notes-file "$RUNNER_TEMP/notes.md"

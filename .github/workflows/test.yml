@@ -21,6 +21,17 @@ jobs:
           node-version: 22
       - run: npm test
       - run: node tools/orc.mjs check
+      # A branch cut before a release merges cleanly after it, and its changelog line lands in the released section.
+      - name: Released changelog sections are unchanged
+        if: github.event_name == 'pull_request' && matrix.os == 'ubuntu-latest'
+        run: |
+          git fetch --depth=1 origin "$BASE_REF"
+          if git cat-file -e FETCH_HEAD:CHANGELOG.md 2>/dev/null; then
+            git show FETCH_HEAD:CHANGELOG.md > "$RUNNER_TEMP/base-changelog.md"
+            node tools/orc.mjs release check --base-changelog "$RUNNER_TEMP/base-changelog.md"
+          fi
+        env:
+          BASE_REF: ${{ github.base_ref }}
 
   worklog:
     runs-on: windows-latest
