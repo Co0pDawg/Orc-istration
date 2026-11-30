@@ -8,11 +8,9 @@ on:
 permissions:
   contents: write
 
-# A run that waits here can be replaced by a newer one. That is safe: every run publishes the current version at the
-# commit that set it, whichever push started the run.
-concurrency:
-  group: release
-  cancel-in-progress: false
+# No concurrency group: a group keeps one waiting run and drops the rest, so two releases merged close together would
+# lose the first. Each run publishes the version its own checkout holds; two runs for one version end with one release
+# and one failed create.
 
 jobs:
   release:
@@ -43,7 +41,14 @@ jobs:
           fi
           # The commit on main that set this version, not the push that started this run: a later changelog-only
           # push that retries a failed release must not tag itself.
-          target="$(git log -1 --first-parent -m --format=%H -G'"version"[[:space:]]*:' -- package.json)"
+          # Walk back along main while package.json still parses to this version; the oldest such commit set it (a
+          # commit that only re-indents the file does not count).
+          target=""
+          for commit in $(git rev-list --first-parent HEAD -- package.json); do
+            at="$(git show "$commit:package.json" | node --input-type=commonjs -p 'JSON.parse(require("fs").readFileSync(0, "utf8").replace(/^\uFEFF/, "")).version' 2>/dev/null || true)"
+            [ "$at" = "$version" ] || break
+            target="$commit"
+          done
           if [ -z "$target" ]; then
             echo "::error::cannot find the commit that set version $version in package.json"
             exit 1

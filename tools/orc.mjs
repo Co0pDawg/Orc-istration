@@ -2308,23 +2308,46 @@ export async function main(argv, io = { out: console.log, err: console.error, st
           io.out('dry run; add --apply to write package.json and CHANGELOG.md');
           return 0;
         }
+        // Both new files are staged beside the originals first, so a write that fails part-way (a full disk) never
+        // truncates package.json or CHANGELOG.md; the renames then swap them in.
         const writeFile = io.writeFile ?? fs.writeFileSync;
-        writeFile(changelogFile, cut.changelogText, 'utf8');
+        const rename = io.rename ?? fs.renameSync;
+        const staged = (file) => `${file}.orc-tmp`;
+        const remove = io.remove ?? ((file) => fs.rmSync(file, { force: true }));
+        // Best-effort: a staged file that cannot be removed (a lock) must not hide the real error or stop the restore.
+        const dropStaged = () => {
+          for (const file of [changelogFile, pkgFile]) {
+            try {
+              remove(staged(file));
+            } catch {
+              io.err(`WARN could not remove ${staged(file)}; delete it by hand`);
+            }
+          }
+        };
+        const message = (e) => (e instanceof Error ? e.message : String(e));
+        const untouched = 'release was not applied and package.json and CHANGELOG.md are as before';
         try {
-          writeFile(pkgFile, cut.pkgText, 'utf8');
+          writeFile(staged(changelogFile), cut.changelogText, 'utf8');
+          writeFile(staged(pkgFile), cut.pkgText, 'utf8');
+          rename(staged(changelogFile), changelogFile);
         } catch (e) {
-          const writeErr = e instanceof Error ? e.message : String(e);
+          dropStaged();
+          return fail(`release: failed writing the release (${message(e)}); ${untouched}`);
+        }
+        try {
+          rename(staged(pkgFile), pkgFile);
+        } catch (e) {
+          // Restore first: the changelog is the one original already replaced.
           try {
             writeFile(changelogFile, changelogText, 'utf8');
           } catch (re) {
-            const restoreErr = re instanceof Error ? re.message : String(re);
+            dropStaged();
             return fail(
-              `release: failed writing ${pkgFile} (${writeErr}) and could not restore ${changelogFile} (${restoreErr}); CHANGELOG.md was changed while package.json was not — run \`git checkout -- CHANGELOG.md\` to restore it`,
+              `release: failed writing ${pkgFile} (${message(e)}) and could not restore ${changelogFile} (${message(re)}); CHANGELOG.md was changed while package.json was not — run \`git checkout -- CHANGELOG.md\` to restore it`,
             );
           }
-          return fail(
-            `release: failed writing ${pkgFile} (${writeErr}); release was not applied and package.json and CHANGELOG.md are as before`,
-          );
+          dropStaged();
+          return fail(`release: failed writing ${pkgFile} (${message(e)}); ${untouched}`);
         }
         io.out(`released ${cut.version} in package.json and CHANGELOG.md`);
         io.err(`next: ${releaseNext(cut.version)}`);

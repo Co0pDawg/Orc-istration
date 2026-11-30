@@ -637,43 +637,137 @@ test('F1: release --apply writes CHANGELOG.md first, then package.json, and rest
   fs.writeFileSync(pkgPath, BASE_PKG);
   fs.writeFileSync(chPath, BASE_CHANGELOG);
 
-  // 1. Second write (package.json) throws; restore succeeds -> both files end as they started.
+  const now = () => new Date(2026, 11, 5, 10, 0, 0);
+  const leftovers = () => fs.readdirSync(dir).filter((n) => n.endsWith('.orc-tmp'));
+  const asStarted = () => {
+    assert.strictEqual(fs.readFileSync(pkgPath, 'utf8'), BASE_PKG);
+    assert.strictEqual(fs.readFileSync(chPath, 'utf8'), BASE_CHANGELOG);
+    assert.deepStrictEqual(leftovers(), []);
+  };
+
+  // 1. The second swap (package.json) throws; the restore succeeds -> both files end as they started.
   const order = [];
   const failPkg = await run(['release', 'patch', '--apply', '--repo', dir], {
-    now: () => new Date(2026, 11, 5, 10, 0, 0),
-    writeFile: (file, data, enc) => {
-      order.push(path.basename(file));
-      if (path.basename(file) === 'package.json') throw new Error('simulated EACCES');
-      fs.writeFileSync(file, data, enc);
+    now,
+    rename: (from, to) => {
+      order.push(path.basename(to));
+      if (path.basename(to) === 'package.json') throw new Error('simulated EACCES');
+      fs.renameSync(from, to);
     },
   });
   assert.strictEqual(failPkg.code, 1);
-  assert.deepStrictEqual(order, ['CHANGELOG.md', 'package.json', 'CHANGELOG.md']);
+  assert.deepStrictEqual(order, ['CHANGELOG.md', 'package.json']);
   assert.match(failPkg.err, /simulated EACCES/);
   assert.match(failPkg.err, /release was not applied/);
   assert.match(failPkg.err, /as before/);
-  assert.strictEqual(fs.readFileSync(pkgPath, 'utf8'), BASE_PKG);
-  assert.strictEqual(fs.readFileSync(chPath, 'utf8'), BASE_CHANGELOG);
+  asStarted();
 
-  // 2. Second write throws and restore also throws -> names CHANGELOG.md and git checkout recovery.
-  let writes = 0;
+  // 2. The second swap throws and the restore also throws -> names CHANGELOG.md and the git checkout recovery.
   const failRestore = await run(['release', 'patch', '--apply', '--repo', dir], {
-    now: () => new Date(2026, 11, 5, 10, 0, 0),
+    now,
+    rename: (from, to) => {
+      if (path.basename(to) === 'package.json') throw new Error('disk full');
+      fs.renameSync(from, to);
+    },
     writeFile: (file, data, enc) => {
-      writes++;
-      if (writes === 1) {
-        fs.writeFileSync(file, data, enc);
-        return;
-      }
-      if (writes === 2) throw new Error('disk full');
-      throw new Error('restore EIO');
+      if (path.basename(file) === 'CHANGELOG.md') throw new Error('restore EIO');
+      fs.writeFileSync(file, data, enc);
     },
   });
   assert.strictEqual(failRestore.code, 1);
   assert.match(failRestore.err, /disk full/);
   assert.match(failRestore.err, /restore EIO/);
-  assert.match(failRestore.err, /CHANGELOG\.md/);
   assert.match(failRestore.err, /git checkout -- CHANGELOG\.md/);
+  assert.strictEqual(fs.readFileSync(pkgPath, 'utf8'), BASE_PKG);
+  assert.deepStrictEqual(leftovers(), []);
+  fs.writeFileSync(chPath, BASE_CHANGELOG);
+
+  // 3. A staged write fails part-way, after bytes reached the disk -> neither original is truncated or changed.
+  const failStage = await run(['release', 'patch', '--apply', '--repo', dir], {
+    now,
+    writeFile: (file, data, enc) => {
+      if (path.basename(file).startsWith('package.json')) {
+        fs.writeFileSync(file, String(data).slice(0, 8), enc);
+        throw new Error('ENOSPC after 8 bytes');
+      }
+      fs.writeFileSync(file, data, enc);
+    },
+  });
+  assert.strictEqual(failStage.code, 1);
+  assert.match(failStage.err, /ENOSPC after 8 bytes/);
+  assert.match(failStage.err, /as before/);
+  asStarted();
+
+  // 4. The first swap (CHANGELOG.md) throws -> nothing changed.
+  const failFirst = await run(['release', 'patch', '--apply', '--repo', dir], {
+    now,
+    rename: () => {
+      throw new Error('EBUSY');
+    },
+  });
+  assert.strictEqual(failFirst.code, 1);
+  assert.match(failFirst.err, /EBUSY/);
+  asStarted();
+
+  // 4b. The second swap throws and the staged files cannot be removed either (a lock): the changelog is still
+  // restored, the real error is reported, and each stuck file gets a WARN line.
+  const failRemove = await run(['release', 'patch', '--apply', '--repo', dir], {
+    now,
+    rename: (from, to) => {
+      if (path.basename(to) === 'package.json') throw new Error('EPERM rename');
+      fs.renameSync(from, to);
+    },
+    remove: () => {
+      throw new Error('EPERM unlink');
+    },
+  });
+  assert.strictEqual(failRemove.code, 1);
+  assert.match(failRemove.err, /EPERM rename/);
+  assert.match(failRemove.err, /as before/);
+  assert.match(failRemove.err, /WARN could not remove .*package\.json\.orc-tmp; delete it by hand/);
+  assert.strictEqual(fs.readFileSync(pkgPath, 'utf8'), BASE_PKG);
+  assert.strictEqual(fs.readFileSync(chPath, 'utf8'), BASE_CHANGELOG);
+  for (const name of leftovers()) fs.rmSync(path.join(dir, name));
+
+  // 4c. The same on a staging failure: the real error is still the one reported.
+  const failStageRemove = await run(['release', 'patch', '--apply', '--repo', dir], {
+    now,
+    writeFile: () => {
+      throw new Error('ENOSPC staging');
+    },
+    remove: () => {
+      throw new Error('EPERM unlink');
+    },
+  });
+  assert.strictEqual(failStageRemove.code, 1);
+  assert.match(failStageRemove.err, /ENOSPC staging/);
+  assert.match(failStageRemove.err, /as before/);
+  asStarted();
+
+  // 5. With nothing failing, both files are written and no staged file is left.
+  const ok = await run(['release', 'patch', '--apply', '--repo', dir], { now });
+  assert.strictEqual(ok.code, 0);
+  assert.strictEqual(JSON.parse(fs.readFileSync(pkgPath, 'utf8')).version, '0.1.1');
+  assert.match(fs.readFileSync(chPath, 'utf8'), /## \[0\.1\.1\] - 2026-12-05/);
+  assert.deepStrictEqual(leftovers(), []);
+});
+
+test('a section holding only an indented or deeper category heading is empty', () => {
+  const pkgText = '{\n  "name": "x",\n  "version": "0.1.0"\n}\n';
+  const withBody = (body) => ['# Changelog', '', '## [Unreleased]', '', '## [0.1.0] - 2026-01-01', '', ...body, ''].join('\n');
+  for (const heading of ['  ### Added', '   #### Notes', '###']) {
+    assert.match(releaseProblems({ pkgText, changelogText: withBody([heading]) }).join('\n'), /section for 0\.1\.0 is empty/, heading);
+  }
+  // Four spaces make an indented code block, and text after the heading is content.
+  assert.deepStrictEqual(releaseProblems({ pkgText, changelogText: withBody(['    ### Added']) }), []);
+  assert.deepStrictEqual(releaseProblems({ pkgText, changelogText: withBody(['  ### Added', '- A line.']) }), []);
+  const cut = cutRelease({
+    pkgText,
+    changelogText: ['# Changelog', '', '## [Unreleased]', '', '  ### Added', '', '## [0.1.0] - 2026-01-01', '', '- First.', ''].join('\n'),
+    bump: 'patch',
+    date: '2026-02-03',
+  });
+  assert.strictEqual(cut.error, 'nothing under Unreleased to release');
 });
 
 test('CLI: check includes releaseProblems only when package.json has a version key and fails on unparseable package.json', async () => {

@@ -68,7 +68,8 @@ function scanLines(text) {
 
 function isEmptyBody(body) {
   const stripped = body.replace(/<!--[\s\S]*?-->/g, '');
-  return stripped.split('\n').every((line) => line.trim() === '' || /^### /.test(line));
+  // A category heading may be indented up to three spaces and still be a heading (CommonMark).
+  return stripped.split('\n').every((line) => line.trim() === '' || /^ {0,3}#{3,6}(\s|$)/.test(line));
 }
 
 function parseChangelogInternal(text) {

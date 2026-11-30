@@ -25,13 +25,14 @@ jobs:
       - name: Released changelog sections are unchanged
         if: github.event_name == 'pull_request' && matrix.os == 'ubuntu-latest'
         run: |
-          git fetch --depth=1 origin "$BASE_REF"
-          if git cat-file -e FETCH_HEAD:CHANGELOG.md 2>/dev/null; then
-            git show FETCH_HEAD:CHANGELOG.md > "$RUNNER_TEMP/base-changelog.md"
+          # The base commit this run was started for, not the branch tip: a release merged meanwhile is not in this checkout.
+          git fetch --depth=1 origin "$BASE_SHA"
+          if git cat-file -e "$BASE_SHA:CHANGELOG.md" 2>/dev/null; then
+            git show "$BASE_SHA:CHANGELOG.md" > "$RUNNER_TEMP/base-changelog.md"
             node tools/orc.mjs release check --base-changelog "$RUNNER_TEMP/base-changelog.md"
           fi
         env:
-          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
 
   worklog:
     runs-on: windows-latest
