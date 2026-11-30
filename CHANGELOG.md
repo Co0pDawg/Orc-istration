@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes to this project are documented here, in [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
+Versions follow [Semantic Versioning](https://semver.org/): while the version is 0.x, a minor release may break a command, a `~/.orc/config.json` key or the installed layout, and a patch release never does.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-11-30
+
+### Added
+
+- Tool-neutral orchestration rulebook (`core/AGENTS.md`) and five core roles (`scout`, `researcher`, `builder`, `refuter`, `debugger`) built around the eleven-item marching orders and a bounded build-refute loop.
+- Per-tool adapters generating native files for Claude Code, Antigravity CLI, Gemini CLI, Codex CLI, Cursor, GitHub Copilot CLI and OpenCode, with golden-file parity and size-cap checks (`build`, `check`, `golden`).
+- Manifest-backed installer (`install`, `uninstall`, `status`, `sync`, `doctor`) with dry-run previews, backups on replace, hand-written file protection and live-install drift checks.
+- Shared machine state in `~/.orc/` (`config.json` and `models.json`) for active tools, board defaults, executable overrides and role routing with fallback chains.
+- Headless role dispatch (`dispatch`, plus `--via orca` for supervised builder workers), replay benchmarking (`bench`), unattended GitHub issue queue (`queue`) and method tooling (`brief`, `review-tier`, `pr-size`, `text-check`, `poll`, `gate`, `now`, `costlog`, `models`).
+- Multi-lane pre-PR review panel (`review/` and six `review-*` roles) with verifier checks, regression corpus scoring (`corpus`), run-log calibration (`calibration`) and Claude Code transcript metrics (`metrics`).
+- Portable workflows (`start`, `grill`, `draft-pr`, `peer-review`, `create`, `fix-ci`) and routine procedures (`board`, `brief`, `wrap-up`, `sprint`, `repo-standards`), generated as Claude Code skills/commands and Antigravity skills from `core/procedures.mjs`, plus `orc-permissions`.
+- Project coding standards (`standards` CLI and cited archive across eleven stacks) that detect stacks and compose a project's `STANDARDS.md` with edit and drop protection.
+- Timeboxed sprint mode (`orchestration/sprint.md`), its themed story-page report (`make-story.mjs`) and the temporary-machine sprint kit (`install --tool claude-code --sprint-kit`).
+- PreToolUse git guard (`tools/guard.mjs`, `tools/guard.ps1`) and Claude Code board-reminder hook, wired and removed through `hooks` for Claude Code and Antigravity CLI.
+
+[Unreleased]: https://github.com/Co0pDawg/Orc-istration/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Co0pDawg/Orc-istration/releases/tag/v0.1.0
