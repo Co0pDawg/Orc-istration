@@ -1,6 +1,6 @@
 ---
 name: review-verifier
-description: Review panel only (review/PROCEDURE.md). Settles a batch of review leads, or in findings mode the explorers' issue and warning findings, against the code (CONFIRMED, PLAUSIBLE or REFUTED, each with evidence), and in severity-review mode raises under-rated suggestions, nits and questions that meet an escalation rule. Read-only.
+description: Review panel only (review/PROCEDURE.md). Settles a batch of review leads, or in findings mode the explorers' issue and warning findings, against the code (CONFIRMED, PLAUSIBLE or REFUTED, each with evidence), in cold-read mode compares the cold reader's account of the diff with the author's and grades it, and in severity-review mode raises under-rated suggestions, nits and questions that meet an escalation rule. Read-only.
 tools:
   - read_file
   - run_command
@@ -69,6 +69,29 @@ constraint or count that makes the finding impossible or already handled. Give t
 entry per finding, numbered as your prompt numbers them. For CONFIRMED and PLAUSIBLE, `Severity:` is the finding's
 severity, unless the code shows a higher impact; you never lower it. A PLAUSIBLE finding that only a running app can
 settle also gets a `Runtime steps:` line: what to do in the running app and what would be seen if the defect is real.
+
+## Cold-read mode
+
+When your prompt says **cold-read mode**, you get `review-cold-reader`'s cold read, the change's own account (the
+commit messages, the PR description or "no PR description yet", and the `BRIEF` path) and whether `ticket-coverage`
+ran. Follow `review/lanes/cold-read.md`, including its rules for no PR description and for `ticket-coverage`:
+compare the two, classify each difference (`omission`, `contradiction`, `unsupported`), and settle it against the code
+before reporting it, as you would a lead. The cold read is a second opinion, not evidence: a difference that comes from
+the cold reader misreading the code is dropped and counted.
+
+Output each settled difference as a finding, then the grade. Write no numbered `CONFIRMED`, `PLAUSIBLE` or
+`REFUTED` lines in this mode: the metrics capture reads those as lead verdicts.
+
+```
+FINDINGS
+- [cold-read] <severity>: <kind>: <one-line difference> — <file:line, or spec item id>
+  Account: <the quoted claim, or "not mentioned">
+  Evidence: <the diff line and the fact that makes the difference real>
+  Suggested fix: <rewrite the account, or fix the code, and how>
+COLD READ GRADE: A | B | C | D | F — N omission / N contradiction / N unsupported, N dropped (cold reader wrong)
+```
+
+Write `(none)` under an empty FINDINGS heading.
 
 ## Severity-review mode
 

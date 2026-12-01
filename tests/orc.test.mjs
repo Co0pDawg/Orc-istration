@@ -61,6 +61,7 @@ test('roles parse and validate', () => {
     'researcher',
     'review-checklist-explorer',
     'review-code-explorer',
+    'review-cold-reader',
     'review-design-explorer',
     'review-docs-explorer',
     'review-failure-explorer',
@@ -448,7 +449,7 @@ test('antigravity build refuses a role whose capabilities map to no tool; every 
   const real = buildTool(agy, roles, models, 'x');
   assert.deepStrictEqual(real.errors, []);
   const agents = real.files.filter((f) => f.role);
-  assert.strictEqual(agents.length, 11);
+  assert.strictEqual(agents.length, roles.length);
   for (const f of agents) assert.ok(parse(f.content).data.tools.length > 0, f.path);
 });
 
@@ -555,6 +556,7 @@ test('claude-code agent frontmatter matches the roster', () => {
     'review-docs-explorer': { model: 'opus', effort: 'high', tools: 'Glob, Grep, Read, Bash' },
     'review-design-explorer': { model: 'opus', effort: 'high', tools: 'Glob, Grep, Read, Bash' },
     'review-checklist-explorer': { model: 'sonnet', effort: 'high', tools: 'Glob, Grep, Read, Bash' },
+    'review-cold-reader': { model: 'sonnet', effort: 'high', tools: 'Glob, Grep, Read, Bash' },
     'review-verifier': { model: 'opus', effort: 'high', tools: 'Glob, Grep, Read, Bash' },
   };
   for (const [name, fm] of Object.entries(want)) {
@@ -741,7 +743,7 @@ test('isOrcGenerated: the marker on the first lines, or on the first body line u
 
 test('review panel files present', () => {
   for (const f of ['PROCEDURE.md', 'contract.md', 'shared-rules.md', 'selection.md']) assert.ok(fs.existsSync(path.join(REPO, 'review', f)), f);
-  const lanes = ['architecture-reviewer', 'code-reviewer', 'code-simplifier', 'comment-analyzer', 'pr-test-analyzer', 'secondary-artifacts', 'silent-failure-hunter', 'ticket-coverage', 'type-design-analyzer', 'ui-test-reviewer'];
+  const lanes = ['architecture-reviewer', 'code-reviewer', 'code-simplifier', 'cold-read', 'comment-analyzer', 'pr-test-analyzer', 'secondary-artifacts', 'silent-failure-hunter', 'ticket-coverage', 'type-design-analyzer', 'ui-test-reviewer'];
   assert.deepEqual(fs.readdirSync(path.join(REPO, 'review', 'lanes')).sort(), lanes.map((l) => `${l}.md`));
   // Every lane the procedure groups into an explorer has a checklist.
   const procedure = read(path.join(REPO, 'review', 'PROCEDURE.md'));

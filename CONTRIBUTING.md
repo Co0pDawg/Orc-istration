@@ -13,7 +13,7 @@ Edit the sources. Never hand-edit a generated file; regenerate it.
 | Sources (edit these) | What they are |
 |---|---|
 | `core/AGENTS.md` | The tool-neutral product rulebook |
-| `core/roles/*.md` | The agent roles: the five core roles and the six review-panel roles (`review-*`) |
+| `core/roles/*.md` | The agent roles: the five core roles and the seven review-panel roles (`review-*`) |
 | `adapters/<tool>.mjs` + `adapters/<tool>.notes.md` | One adapter per tool, and its tool notes |
 | `models.json` | Tier to model, per tool |
 | `profiles/*.md` | Optional rulebook additions |

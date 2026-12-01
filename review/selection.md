@@ -21,6 +21,7 @@ Each lane is a checklist in `review/lanes/<lane>.md`, run inside one of the read
 | `architecture-reviewer` | End-to-end feature design: flow from entry point to side effects, layering, cross-file DRY and KISS, endpoint contracts and repeated submission, integration partial failure, retry safety, concurrency, workflow edge cases. Opens with a flow summary; at most five findings; no `nit:` |
 | `secondary-artifacts` | Walkthroughs, screenshots, manual test cases, changelogs and help content the diff makes stale. Each finding is tagged `(in-repo)` or `(out-of-repo)`; the output ends with a `Searched:` line |
 | `ticket-coverage` | The branch against the ticket brief, by reading the code: a static status for every spec item, PR description claims the diff doesn't support, scope beyond the tickets, How to Test steps that no longer match the code. No `nit:` |
+| `cold-read` | The change's own account (commit messages, PR description, brief) against a blind description of the diff: omissions, contradictions and unsupported claims, and an A–F grade for how far the account can be relied on. Run by `review-cold-reader` and `review-verifier`, not an explorer |
 
 **Out of scope for every lane:** product and business-rule decisions, whether a PR or change should exist, and design
 trade-offs the ticket records as deliberate. `architecture-reviewer` reports a design concern only when it can name a
@@ -43,6 +44,10 @@ line. Do not gate it behind a clean pass from the other lanes: a first pass rare
 way means the rerun never happens and the polish findings are never delivered.
 
 Run `ticket-coverage` whenever the run has a ticket brief, whatever the diff contains.
+
+Run `cold-read` on every PR. It needs no ticket brief: the commit messages are an account to check. With no commits,
+PR description or brief (uncommitted work), the comparison is skipped and the report says `Cold read: not run (no
+account)`.
 
 ## Step 2 — Run based on file patterns
 
