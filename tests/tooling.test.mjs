@@ -2016,11 +2016,17 @@ function goldenRepo(name) {
 
 test('golden: an unchanged copy reports every file unchanged', async () => {
   const copy = goldenRepo('golden-same');
+  // A file of the user's own in .claude-plugin/ is neither generated nor touched.
+  const custom = path.join(copy, '.claude-plugin', 'custom.txt');
+  fs.writeFileSync(custom, 'mine\n');
   const r = await run(['golden', '--repo', copy]);
   assert.equal(r.code, 0, r.err);
   const lines = r.out.split('\n');
   const countFiles = (rel) => fs.readdirSync(path.join(copy, ...rel.split('/')), { recursive: true, withFileTypes: true }).filter((d) => d.isFile()).length;
-  assert.equal(lines.length, countFiles('tests/golden') + countFiles('.claude-plugin') + countFiles('plugins/orc'));
+  // Generated: every golden, the marketplace manifest and everything under plugins/orc/.
+  assert.equal(lines.length, countFiles('tests/golden') + 1 + countFiles('plugins/orc'));
+  assert.ok(lines.includes('unchanged .claude-plugin/marketplace.json'), r.out);
+  assert.equal(fs.readFileSync(custom, 'utf8'), 'mine\n');
   assert.ok(lines.every((l) => /^unchanged (tests\/golden\/|\.claude-plugin\/|plugins\/orc\/)/.test(l)), r.out);
 });
 

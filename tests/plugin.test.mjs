@@ -185,7 +185,8 @@ test('plugin.json, marketplace.json and plugin README: exact schema, standard fo
     'orc:refuter',
     'orc:review-verifier',
     'CLAUDE.md',
-    'Opus',
+    'the High tier (`opus`)',
+    'the Mid tier (`sonnet`)',
     '`lite`',
     'review/',
     'generated copies',
@@ -504,4 +505,37 @@ test('the committed plugin equals the build', async () => {
     .map((p) => path.relative(REPO, p).replace(/\\/g, '/'))
     .sort();
   assert.deepStrictEqual(onDiskPlugin, [...builtPluginPaths].sort(), 'no stale files under plugins/orc/');
+});
+
+test('check reports a plugin file whose name differs only by case; golden fixes it', async () => {
+  const copy = copyBaseRepo('case-name');
+  assert.strictEqual((await run(['golden', '--repo', copy])).code, 0);
+  const dir = path.join(copy, 'plugins', 'orc', '.claude-plugin');
+  fs.renameSync(path.join(dir, 'plugin.json'), path.join(dir, 'PLUGIN.JSON'));
+  const chk = await run(['check', '--repo', copy]);
+  assert.strictEqual(chk.code, 1);
+  // A case-insensitive file system names the other spelling; a case-sensitive one reports it missing and stale.
+  assert.match(chk.err, /plugins\/orc\/\.claude-plugin\/plugin\.json: (on disk as plugins\/orc\/\.claude-plugin\/PLUGIN\.JSON, which differs only by case|missing)/);
+  assert.strictEqual((await run(['golden', '--repo', copy])).code, 0);
+  assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['icon.png', 'plugin.json']);
+  assert.strictEqual((await run(['check', '--repo', copy])).code, 0);
+});
+
+test('the tier models in the skills and README come from models.json; staging names only selected agents', async () => {
+  const copy = copyBaseRepo('tier-models');
+  const modelsFile = path.join(copy, 'models.json');
+  const models = JSON.parse(fs.readFileSync(modelsFile, 'utf8'));
+  models['claude-code'].mid = { model: 'haiku' };
+  models['claude-code'].high = { model: 'sonnet', effort: 'high' };
+  fs.writeFileSync(modelsFile, `${JSON.stringify(models, null, 2)}\n`);
+  const byPath = new Map((await buildPluginFiles(copy)).map((f) => [f.path, f.content]));
+  const loop = byPath.get('plugins/orc/skills/build-loop/SKILL.md');
+  const review = byPath.get('plugins/orc/skills/pre-pr-review/SKILL.md');
+  const readme = byPath.get('plugins/orc/README.md');
+  assert.ok(loop.includes('High is `sonnet`, Mid is `haiku` (pass `model: "haiku"`'), loop);
+  assert.ok(review.includes('High is `sonnet`, Mid is `haiku`'), review);
+  assert.ok(readme.includes('the High tier (`sonnet`)') && readme.includes('the Mid tier (`haiku`)'), readme);
+  for (const text of [loop, review, readme]) assert.ok(!/\bopus\b/.test(text), 'no hard-coded opus');
+  assert.match(byPath.get('plugins/orc/agents/review-checklist-explorer.md'), /^model: haiku$/m);
+  assert.ok(review.includes('launch only selected agents, `orc:review-code-explorer` first when it is selected'), review);
 });

@@ -14,7 +14,7 @@ allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**)
 1. `CHECKOUT` is `${CLAUDE_PLUGIN_ROOT}` — this replaces the checkout lookup written in the procedure.
 2. Read `${CLAUDE_PLUGIN_ROOT}/review/PROCEDURE.md` and follow it with `$ARGUMENTS`.
 3. Dispatch every roster name in the procedure as `orc:<name>` via `subagent_type` (never `general-purpose`), so the plugin's own agents run.
-4. Launch all selected explorers (and `orc:review-cold-reader` when selected) in one message, each with `run_in_background: true`. Keep at most 3 High-tier agents in flight: when more are selected, launch `orc:review-code-explorer` and two others first, and the rest as those finish.
+4. Launch all selected explorers (and `orc:review-cold-reader` when selected) in one message, each with `run_in_background: true`. Keep at most 3 High-tier agents in flight: when more are selected, launch only selected agents, `orc:review-code-explorer` first when it is selected, and the rest as those finish.
 5. Pass any tier override with `model:` (High is `opus`, Mid is `sonnet`).
 6. Resume an explorer or verifier with `SendMessage`, and ask the developer questions with `AskUserQuestion`.
 7. **Skip (not included in this plugin):** the "Routed agents" section (every agent runs in-session), Step 5 (run log and metrics) and Step 6 (verdict capture and calibration). The Step 4 report is the deliverable, and nothing is written into the reviewed repo's `.orc/` apart from the ticket brief the procedure puts in a scratch folder.

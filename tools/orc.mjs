@@ -671,7 +671,10 @@ export function pluginProblems(repo, pluginFiles) {
     const disk = (underPlugin ? onDiskPlugin : onDiskMeta).get(fileKey(target));
     const { src, those } = pluginSourceOf(f);
     if (!disk) problems.push(`${f.path}: missing (generated from ${src}; run node tools/orc.mjs golden)`);
-    else if (!samePluginContent(disk, f.content)) {
+    else if (disk !== target) {
+      // A case-insensitive file system found it under another spelling; a case-sensitive checkout (the install) would not.
+      problems.push(`${f.path}: on disk as ${path.relative(repo, disk).replace(/\\/g, '/')}, which differs only by case (run node tools/orc.mjs golden)`);
+    } else if (!samePluginContent(disk, f.content)) {
       const where = Buffer.isBuffer(f.content) ? '(binary)' : read(disk) === f.content ? '(byte-order mark or UTF-16 encoding)' : `at line ${firstDiffLine(read(disk), f.content)}`;
       problems.push(`${f.path}: differs from the build ${where} (generated from ${src}; edit ${those ? 'those' : 'that'}, then run node tools/orc.mjs golden)`);
     }

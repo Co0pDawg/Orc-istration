@@ -25,7 +25,7 @@ Installing this plugin makes no changes to your `~/.claude/CLAUDE.md`, rules or 
 
 ## Cost note
 
-`orc:builder`, `orc:refuter` and most review-panel agents run on Opus, so a run costs accordingly. Pass `lite` to `/orc:pre-pr-review` to run every reviewer on Sonnet.
+`orc:builder`, `orc:refuter` and most review-panel agents run on the High tier (`opus`), so a run costs accordingly. Pass `lite` to `/orc:pre-pr-review` to run every reviewer on the Mid tier (`sonnet`).
 
 ## Notes
 
