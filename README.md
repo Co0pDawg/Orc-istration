@@ -77,7 +77,7 @@ claude --plugin-dir <path to a clone>/plugins/orc
 
 - Two skills:
   - `/orc:build-loop` — run the spec-first builder/refuter loop on a task, e.g. `/orc:build-loop Fix the CSV parser so empty fields stay empty instead of shifting columns`
-  - `/orc:pre-pr-review` — run the multi-lane pre-PR review panel on the current branch diff, e.g. `/orc:pre-pr-review main code errors`
+  - `/orc:pre-pr-review` — run the multi-lane pre-PR review panel on the current branch diff, e.g. `/orc:pre-pr-review code errors` (the current branch against the default branch, code and error-handling lanes only)
 - Nine agents prefixed `orc:` (`orc:builder`, `orc:refuter`, and the seven `orc:review-*` roles).
 - No changes to your `~/.claude/CLAUDE.md`, rules or existing agents. Remove it any time with `/plugin uninstall orc@orc-istration`.
 
@@ -234,7 +234,7 @@ Every key and rule: [docs/cli.md](docs/cli.md#shared-state-orc).
 | `adapters/claude-code/` | Claude-only static assets: `plugin-icon.png` (the plugin icon `golden` copies into `plugins/orc/`), `skills/orc-permissions/` (installed by `install --tool claude-code` and `sync`), plus `settings.example.json` (hooks, status line, plugins and `permissions.deny`) and `hooks.node.example.json` (`hooks --node`) |
 | `.claude-plugin/marketplace.json`, `plugins/orc/` | Generated Claude Code plugin `orc` (`marketplace.json`, plus self-contained `plugins/orc/` with `.claude-plugin/plugin.json`, `README.md`, `LICENSE`, nine `agents/*.md`, `skills/{build-loop,pre-pr-review}/SKILL.md` and a generated copy of `review/`), written by `node tools/orc.mjs golden` and checked by `check` |
 | `tools/orc.mjs`, `tools/lib/` | Generator and installer: `build`, `check`, `sync`, `golden`, `install`, `uninstall`, `status`, `models`; method tooling: `brief`, `review-tier`, `pr-size`, `text-check`, `poll`, `gate`, `now`, `costlog`, `dispatch`, `doctor`, `version`, `release`, `bench`, `queue`, `hooks`, `standards`; review panel: `calibration`, `corpus`, `metrics`; `help` |
-| `tests/` | `npm test`: golden files per tool (`node tools/orc.mjs golden` regenerates them; `check` compares against them), install, check, tooling, standards and review-panel tool tests, the `bench` tests (`tests/bench.test.mjs`, over the replay cases in `tests/fixtures/bench/`) and the `queue` tests (`tests/queue.test.mjs`), and the sprint tests (theme tokens and contrast, the theme picker, `make-story.mjs` and the story page) |
+| `tests/` | `npm test`: golden files per tool (`node tools/orc.mjs golden` regenerates them; `check` compares against them), install, check, plugin (`tests/plugin.test.mjs`), tooling, standards and review-panel tool tests, the `bench` tests (`tests/bench.test.mjs`, over the replay cases in `tests/fixtures/bench/`) and the `queue` tests (`tests/queue.test.mjs`), and the sprint tests (theme tokens and contrast, the theme picker, `make-story.mjs` and the story page) |
 | `CONTRIBUTING.md` | How to change this repo: sources vs generated files, the edit loop, traps |
 | `LICENSE` | MIT |
 | `STANDARDS.md` | This repo's own coding standards (TypeScript/JavaScript and PowerShell), composed by `standards apply` |

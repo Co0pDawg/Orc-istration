@@ -180,7 +180,7 @@ test('plugin.json, marketplace.json and plugin README: exact schema, standard fo
     '/orc:build-loop',
     'Fix the CSV parser so empty fields stay empty instead of shifting columns',
     '/orc:pre-pr-review',
-    'main code errors',
+    '/orc:pre-pr-review code errors',
     'orc:builder',
     'orc:refuter',
     'orc:review-verifier',
@@ -285,6 +285,57 @@ test('extraction and source errors throw in temp repo copy; check and golden fai
   const noReview = copyBaseRepo('missing-review');
   fs.rmSync(path.join(noReview, 'review'), { recursive: true, force: true });
   await assert.rejects(() => buildPluginFiles(noReview), /review\/ has no files/);
+
+  // A second heading with the same prefix
+  const twoLoops = copyBaseRepo('two-loops');
+  fs.writeFileSync(agentsPath(twoLoops), `## Build loop notes\nnot the rules\n\n${orig}`);
+  await assert.rejects(() => buildPluginFiles(twoLoops), /more than one heading starting "## Build loop"/);
+
+  // Missing icon source: check and golden both fail, golden writes nothing
+  const noIcon = copyBaseRepo('missing-icon');
+  fs.rmSync(path.join(noIcon, 'adapters', 'claude-code', 'plugin-icon.png'));
+  const chkIcon = await run(['check', '--repo', noIcon]);
+  assert.strictEqual(chkIcon.code, 1);
+  assert.match(chkIcon.err, /plugin-icon\.png is missing/);
+  const gIcon = await run(['golden', '--repo', noIcon]);
+  assert.strictEqual(gIcon.code, 1);
+  assert.match(gIcon.err, /plugin-icon\.png is missing/);
+  assert.strictEqual(fs.existsSync(path.join(noIcon, 'plugins')), false);
+});
+
+test('check catches a changed or missing icon and a BOM or UTF-16 text file; golden repairs them', async () => {
+  const copy = copyBaseRepo('icon-bom');
+  assert.strictEqual((await run(['golden', '--repo', copy])).code, 0);
+  const icon = path.join(copy, 'plugins', 'orc', '.claude-plugin', 'icon.png');
+  const manifest = path.join(copy, 'plugins', 'orc', '.claude-plugin', 'plugin.json');
+  const skill = path.join(copy, 'plugins', 'orc', 'skills', 'build-loop', 'SKILL.md');
+  const iconBytes = fs.readFileSync(icon);
+  const manifestText = fs.readFileSync(manifest, 'utf8');
+  const skillText = fs.readFileSync(skill, 'utf8');
+
+  fs.writeFileSync(icon, Buffer.concat([iconBytes, Buffer.from('x')]));
+  fs.writeFileSync(manifest, `﻿${manifestText}`);
+  fs.writeFileSync(skill, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(skillText, 'utf16le')]));
+  const chk = await run(['check', '--repo', copy]);
+  assert.strictEqual(chk.code, 1);
+  assert.match(chk.err, /plugins\/orc\/\.claude-plugin\/icon\.png: differs from the build \(binary\)/);
+  assert.match(chk.err, /plugins\/orc\/\.claude-plugin\/plugin\.json: differs from the build \(byte-order mark or UTF-16 encoding\)/);
+  assert.match(chk.err, /plugins\/orc\/skills\/build-loop\/SKILL\.md: differs from the build \(byte-order mark or UTF-16 encoding\)/);
+
+  const g = await run(['golden', '--repo', copy]);
+  assert.strictEqual(g.code, 0);
+  for (const rel of ['plugins/orc/.claude-plugin/icon.png', 'plugins/orc/.claude-plugin/plugin.json', 'plugins/orc/skills/build-loop/SKILL.md']) {
+    assert.match(g.out, new RegExp(`^wrote ${rel.replace(/\./g, '\\.')}$`, 'm'));
+  }
+  assert.ok(fs.readFileSync(icon).equals(iconBytes));
+  assert.strictEqual(fs.readFileSync(manifest, 'utf8'), manifestText);
+
+  fs.rmSync(icon);
+  const chk2 = await run(['check', '--repo', copy]);
+  assert.strictEqual(chk2.code, 1);
+  assert.match(chk2.err, /plugins\/orc\/\.claude-plugin\/icon\.png: missing \(generated from adapters\/claude-code\/plugin-icon\.png/);
+  assert.strictEqual((await run(['golden', '--repo', copy])).code, 0);
+  assert.strictEqual((await run(['check', '--repo', copy])).code, 0);
 });
 
 test('check fails with a clear message when the built plugin README is under 40 words', async () => {

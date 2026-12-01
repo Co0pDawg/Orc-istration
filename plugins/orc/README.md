@@ -14,7 +14,7 @@ Installing this plugin makes no changes to your `~/.claude/CLAUDE.md`, rules or 
 ## Skills
 
 - `/orc:build-loop` — run the spec-first builder/refuter loop on a task, e.g. `/orc:build-loop Fix the CSV parser so empty fields stay empty instead of shifting columns`
-- `/orc:pre-pr-review` — run the multi-lane pre-PR review panel on the current branch diff, e.g. `/orc:pre-pr-review main code errors`
+- `/orc:pre-pr-review` — run the multi-lane pre-PR review panel on the current branch diff, e.g. `/orc:pre-pr-review code errors` (the current branch against the default branch, code and error-handling lanes only)
 
 ## Agents
 

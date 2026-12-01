@@ -9,10 +9,10 @@ A project skill: it loads only in a session opened in this repo. `CONTRIBUTING.m
 
 Show this as a visible checklist.
 
-1. **Generated files.** Never hand-edit `tests/golden/**` or a generated skill or command. A new or renamed routine, workflow or review procedure is an entry in `core/procedures.mjs` (plus each rendering adapter's `procedureNotes`); its steps live in its tool-neutral file (`orchestration/`, `workflows/` or `review/`). Run:
+1. **Generated files.** Never hand-edit `tests/golden/**`, `plugins/orc/**`, `.claude-plugin/marketplace.json` or a generated skill or command. A new or renamed routine, workflow or review procedure is an entry in `core/procedures.mjs` (plus each rendering adapter's `procedureNotes`); its steps live in its tool-neutral file (`orchestration/`, `workflows/` or `review/`). Run:
    ```
    node tools/orc.mjs golden
-   git diff tests/golden
+   git diff tests/golden plugins/orc .claude-plugin
    ```
    Read the golden diff: every change must be one you meant.
 2. **Tests and caps.** Run `npm test`, then `node tools/orc.mjs check`. Report the antigravity headroom line; the rulebook built from `core/AGENTS.md` must stay under its byte cap.

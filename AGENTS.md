@@ -11,8 +11,8 @@ This repo builds and installs an orchestration setup (a rulebook, a roster of ag
 
 ## Rules
 
-- Never hand-edit `tests/golden/**`; `node tools/orc.mjs golden` writes it.
-- After editing a source, run `node tools/orc.mjs golden`, review `git diff tests/golden`, then `npm test` and `node tools/orc.mjs check`.
+- Never hand-edit `tests/golden/**`, `plugins/orc/**` or `.claude-plugin/marketplace.json`; `node tools/orc.mjs golden` writes them.
+- After editing a source, run `node tools/orc.mjs golden`, review `git diff tests/golden plugins/orc .claude-plugin`, then `npm test` and `node tools/orc.mjs check`.
 - Every user-facing change updates `README.md` and `docs/cli.md` in the same change.
 - Every user-facing change adds a line under `## [Unreleased]` in `CHANGELOG.md`.
 - Draft pull requests only; never commit to `main`.

@@ -580,9 +580,13 @@ export async function buildPluginFiles(repo) {
   return [...files, { path: PLUGIN_ICON_PATH, content: fs.readFileSync(iconPath) }];
 }
 
-// Whether a file on disk holds a plugin file's content: bytes for a Buffer, the text reader otherwise.
+// Whether a file on disk holds a plugin file's content: bytes for a Buffer, the text reader otherwise. The text reader
+// strips a BOM and decodes UTF-16, which Claude Code may not parse, so a text file with either never counts as the same.
 function samePluginContent(disk, content) {
-  return Buffer.isBuffer(content) ? fs.readFileSync(disk).equals(content) : read(disk) === content;
+  const bytes = fs.readFileSync(disk);
+  if (Buffer.isBuffer(content)) return bytes.equals(content);
+  const bom = (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) || (bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff);
+  return !bom && read(disk) === content;
 }
 
 // Every file below dir, absolute paths.
@@ -668,7 +672,7 @@ export function pluginProblems(repo, pluginFiles) {
     const { src, those } = pluginSourceOf(f);
     if (!disk) problems.push(`${f.path}: missing (generated from ${src}; run node tools/orc.mjs golden)`);
     else if (!samePluginContent(disk, f.content)) {
-      const where = Buffer.isBuffer(f.content) ? '(binary)' : `at line ${firstDiffLine(read(disk), f.content)}`;
+      const where = Buffer.isBuffer(f.content) ? '(binary)' : read(disk) === f.content ? '(byte-order mark or UTF-16 encoding)' : `at line ${firstDiffLine(read(disk), f.content)}`;
       problems.push(`${f.path}: differs from the build ${where} (generated from ${src}; edit ${those ? 'those' : 'that'}, then run node tools/orc.mjs golden)`);
     }
   }

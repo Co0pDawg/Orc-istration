@@ -40,8 +40,8 @@ Edit the sources. Never hand-edit a generated file; regenerate it.
 
 ```
 # 1. edit a source (a new or renamed skill or command: core/procedures.mjs plus the adapters' procedureNotes)
-node tools/orc.mjs golden    # regenerates tests/golden/<tool>/
-git diff tests/golden        # review: is every change one you meant?
+node tools/orc.mjs golden    # regenerates tests/golden/<tool>/ and the plugin (plugins/orc/, .claude-plugin/)
+git diff tests/golden plugins/orc .claude-plugin   # review: is every change one you meant?
 npm test
 node tools/orc.mjs check     # watch the antigravity headroom line
 ```
