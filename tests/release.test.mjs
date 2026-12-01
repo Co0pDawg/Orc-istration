@@ -772,7 +772,7 @@ test('a section holding only an indented or deeper category heading is empty', (
 
 test('CLI: check includes releaseProblems only when package.json has a version key and fails on unparseable package.json', async () => {
   const copy = tempDir('check-rel');
-  for (const p of ['core', 'models.json', 'adapters', 'tools/lib', 'tests/golden']) {
+  for (const p of ['core', 'models.json', 'adapters', 'tools/lib', 'tests/golden', 'review', 'LICENSE', '.claude-plugin', 'plugins']) {
     fs.cpSync(path.join(REPO, p), path.join(copy, p), { recursive: true });
   }
   // No package.json: check passes as before.

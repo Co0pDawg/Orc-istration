@@ -14,7 +14,7 @@ export const HELP = {
   },
   check: {
     repo: true,
-    summary: 'Build every tool, check the caps, models.json, the standards archive, golden parity with tests/golden/<tool>/, and (when package.json has a version) the release and changelog checks',
+    summary: 'Build every tool and the Claude Code plugin, check the caps, models.json, the standards archive, golden parity with tests/golden/<tool>/, plugin parity with .claude-plugin/marketplace.json and plugins/orc/, and (when package.json has a version) the release and changelog checks',
     synopsis: 'check',
     options: {},
   },
@@ -35,7 +35,7 @@ export const HELP = {
   },
   golden: {
     repo: true,
-    summary: 'Regenerate tests/golden/<tool>/ from the build the golden test compares against',
+    summary: 'Regenerate tests/golden/<tool>/ from the build the golden test compares against, and (for all or claude-code) the Claude Code plugin (.claude-plugin/marketplace.json and plugins/orc/)',
     synopsis: 'golden [--tool <id>|all]',
     options: { '--tool <id>|all': 'one adapter, or all (default all)' },
   },

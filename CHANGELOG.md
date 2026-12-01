@@ -5,6 +5,10 @@ Versions follow [Semantic Versioning](https://semver.org/): while the version is
 
 ## [Unreleased]
 
+### Added
+
+- Claude Code plugin (`orc` in `plugins/orc/`, via `/plugin marketplace add Co0pDawg/Orc-istration` and `/plugin install orc@orc-istration`): self-contained plugin shipping `/orc:build-loop`, `/orc:pre-pr-review`, nine `orc:`-prefixed agents (`builder`, `refuter`, and the seven `review-*` roles) and the `review/` files without changing `~/.claude/CLAUDE.md` or existing agents, kept in sync by `golden` and `check`.
+
 ## [0.1.0] - 2026-11-30
 
 ### Added

@@ -11,13 +11,13 @@ export const LIGHT_PATTERNS = [
 ];
 
 // Prompts are product in this repo and others: rulebooks, roles, agent and command files, tool folders, profiles,
-// adapter notes and per-tool assets (commands, skills), review panel files, workflows, the standards archive, its
-// setup procedure, the sprint procedure and its assets, and the routine procedures (board, brief, wrap-up) decide
-// behaviour, so they force Full even though most are Markdown.
+// the Claude Code plugin (plugins/ and .claude-plugin/), adapter notes and per-tool assets (commands, skills), review
+// panel files, workflows, the standards archive, its setup procedure, the sprint procedure and its assets, and the
+// routine procedures (board, brief, wrap-up) decide behaviour, so they force Full even though most are Markdown.
 export const PRODUCT_PATTERNS = [
   /(^|\/)(AGENTS|CLAUDE|GEMINI|SKILL)\.md$/i,
   /(^|\/)[^/]+\.agent\.md$/i,
-  /^(core|roles|agents|commands|profiles|\.claude|\.agents|\.codex|\.cursor|\.gemini)\//,
+  /^(core|roles|agents|commands|profiles|plugins|\.claude-plugin|\.claude|\.agents|\.codex|\.cursor|\.gemini)\//,
   /^adapters\/[^/]+\.notes\.md$/,
   /^adapters\/[^/]+\//,
   /^standards\//,

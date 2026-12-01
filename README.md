@@ -58,6 +58,33 @@ From building this repo's own installer (2026-11-15, the cost log behind [`37993
 
 That refuter pass cost about 91k tokens and 12 minutes. Without it, a test install typed with `=` would have gone into the user's live `~/.claude` instead of the test folder. [Evidence](#evidence) has the counts across every task since.
 
+## Try it as a Claude Code plugin
+
+If you want to try the build loop and pre-PR review panel in Claude Code without installing a global rulebook or changing your setup, install the `orc` plugin from this repository:
+
+```
+/plugin marketplace add Co0pDawg/Orc-istration
+/plugin install orc@orc-istration
+```
+
+To try it locally from a clone before installing:
+
+```
+claude --plugin-dir <path to a clone>/plugins/orc
+```
+
+**What it gives you:**
+
+- Two skills:
+  - `/orc:build-loop` — run the spec-first builder/refuter loop on a task, e.g. `/orc:build-loop Fix the CSV parser so empty fields stay empty instead of shifting columns`
+  - `/orc:pre-pr-review` — run the multi-lane pre-PR review panel on the current branch diff, e.g. `/orc:pre-pr-review main code errors`
+- Nine agents prefixed `orc:` (`orc:builder`, `orc:refuter`, and the seven `orc:review-*` roles).
+- No changes to your `~/.claude/CLAUDE.md`, rules or existing agents. Remove it any time with `/plugin uninstall orc@orc-istration`.
+
+**What it leaves out (compared with the full install):** the global rulebook (`CLAUDE.md` and `AGENTS.md`), the other core roles (`scout`, `researcher`, `debugger`), the workflows (`/start`, `/grill`, `/draft-pr`, `/peer-review`, `/create`, `/fix-ci`), the routine skills (`board`, `brief`, `wrap-up`, `sprint`, `repo-standards`, `orc-permissions`), the live board, cost logs, review run logs/metrics/calibration, cross-tool routing, hooks (including the git guard), and the `orc` CLI.
+
+**Cost note:** `orc:builder`, `orc:refuter` and most review-panel agents run on Opus, so a run costs accordingly (pass `lite` to `/orc:pre-pr-review` to run every reviewer on Sonnet).
+
 ## What is in the box
 
 **The roster** (`core/roles/*.md`):
@@ -204,7 +231,8 @@ Every key and rule: [docs/cli.md](docs/cli.md#shared-state-orc).
 | `models.json` | Tier to model, per tool; `~/.orc/models.json` overrides it for install, sync, status, dispatch, doctor and queue, then `models.local.json` (untracked) for those and build |
 | `adapters/<tool>.mjs`, `.notes.md` | One adapter per tool: format, install paths, gaps, notes |
 | `core/procedures.mjs` | The procedure catalogue: the five routines, six workflows and three review procedures the adapters generate as Claude Code skills and commands and Antigravity skills; add a procedure here |
-| `adapters/claude-code/` | Claude-only static assets: `skills/orc-permissions/` (installed by `install --tool claude-code` and `sync`), plus `settings.example.json` (hooks, status line, plugins and `permissions.deny`) and `hooks.node.example.json` (`hooks --node`) |
+| `adapters/claude-code/` | Claude-only static assets: `plugin-icon.png` (the plugin icon `golden` copies into `plugins/orc/`), `skills/orc-permissions/` (installed by `install --tool claude-code` and `sync`), plus `settings.example.json` (hooks, status line, plugins and `permissions.deny`) and `hooks.node.example.json` (`hooks --node`) |
+| `.claude-plugin/marketplace.json`, `plugins/orc/` | Generated Claude Code plugin `orc` (`marketplace.json`, plus self-contained `plugins/orc/` with `.claude-plugin/plugin.json`, `README.md`, `LICENSE`, nine `agents/*.md`, `skills/{build-loop,pre-pr-review}/SKILL.md` and a generated copy of `review/`), written by `node tools/orc.mjs golden` and checked by `check` |
 | `tools/orc.mjs`, `tools/lib/` | Generator and installer: `build`, `check`, `sync`, `golden`, `install`, `uninstall`, `status`, `models`; method tooling: `brief`, `review-tier`, `pr-size`, `text-check`, `poll`, `gate`, `now`, `costlog`, `dispatch`, `doctor`, `version`, `release`, `bench`, `queue`, `hooks`, `standards`; review panel: `calibration`, `corpus`, `metrics`; `help` |
 | `tests/` | `npm test`: golden files per tool (`node tools/orc.mjs golden` regenerates them; `check` compares against them), install, check, tooling, standards and review-panel tool tests, the `bench` tests (`tests/bench.test.mjs`, over the replay cases in `tests/fixtures/bench/`) and the `queue` tests (`tests/queue.test.mjs`), and the sprint tests (theme tokens and contrast, the theme picker, `make-story.mjs` and the story page) |
 | `CONTRIBUTING.md` | How to change this repo: sources vs generated files, the edit loop, traps |
@@ -247,15 +275,15 @@ Every command is `node tools/orc.mjs <command>`. Options: `node tools/orc.mjs he
 | Command | Purpose |
 |---|---|
 | `build` | Write every tool's generated files to `dist/<tool>/` (untracked), with sizes and gaps |
-| `check` | Check caps, `models.json`, the standards archive, golden parity with `tests/golden/<tool>/`, and (when `package.json` has a version) the release and changelog checks |
+| `check` | Check caps, `models.json`, the standards archive, golden parity with `tests/golden/<tool>/`, plugin parity with `.claude-plugin/marketplace.json` and `plugins/orc/`, and (when `package.json` has a version) the release and changelog checks |
 | `sync` | Rebuild and install every tool in `~/.orc/config.json` `activeTools` (same as `install --all`; dry run without `--apply`) |
-| `golden` | Regenerate `tests/golden/<tool>/` |
+| `golden` | Regenerate `tests/golden/<tool>/`, and (for `all` or `claude-code`) the Claude Code plugin (`.claude-plugin/marketplace.json` and `plugins/orc/`) |
 | `install` | Install one tool's files (or, with `--all`, every active tool's) into a home folder (dry run without `--apply`); `--sprint-kit` adds the sprint skill, the git guard hook and a stack permission preset for Claude Code |
 | `uninstall` | Delete the files an install recorded (dry run without `--apply`); for a sprint kit, also remove its `settings.json` entries and restore what it replaced |
 | `status` | Compare an installed copy (or, with `--all`, every active tool's) with the current build (a sprint kit's `settings.json` entries included) |
 | `models` | Turn `agy models` output into a `models.local.json` fragment (Flash slugs without `--family`, or `--family <name>`) |
 | `brief` | Print or lint a marching-orders brief |
-| `review-tier` | Say whether a branch diff is Light-eligible or Full (prompt files, including `core/`, `adapters/<tool>/`, `.agents/`, `review/` and `workflows/`, count as product) |
+| `review-tier` | Say whether a branch diff is Light-eligible or Full (prompt files, including `core/`, `adapters/<tool>/`, `.agents/`, `plugins/`, `.claude-plugin/`, `review/` and `workflows/`, count as product) |
 | `pr-size` | Size a PR diff for `workflows/peer-review.md`: product, test and doc lines, the score, the size tier and one `risk:` line per sensitive path |
 | `text-check` | Count a file's words and bytes and list its non-ASCII lines, exiting 1 over a limit (`workflows/draft-pr.md`) |
 | `poll` | Run a command without a shell every interval until its output matches, as `workflows/fix-ci.md` waits on a CI run |
@@ -402,9 +430,9 @@ Do not copy `adapters/claude-code/settings.example.json` over `~/.claude/setting
 Agents and people changing this repo: start with [CONTRIBUTING.md](CONTRIBUTING.md). After editing `core/AGENTS.md`, `core/roles/` or `adapters/`:
 
 ```
-node tools/orc.mjs golden    # regenerates tests/golden/<tool>/
-npm test                     # golden files, install tests, and tooling tests
-node tools/orc.mjs check     # caps, models, archive, golden parity and changelog checks
+node tools/orc.mjs golden    # regenerates tests/golden/<tool>/ and the Claude Code plugin
+npm test                     # golden files, plugin, install and tooling tests
+node tools/orc.mjs check     # caps, models, archive, golden and plugin parity, and changelog checks
 ```
 
 Push a branch and open a pull request against `main`. Report bugs and ideas in [Issues](https://github.com/Co0pDawg/Orc-istration/issues).

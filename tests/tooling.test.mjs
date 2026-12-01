@@ -1587,7 +1587,7 @@ test('board-reminder.ps1 keys on CLAUDE.md Board line and stays silent without i
 
 test('models validation rejects bad ids, tiers, efforts and values in both files; check reports it', async () => {
   const copy = tempDir('models');
-  for (const p of ['core', 'models.json', 'adapters', 'tools/lib', 'tests/golden']) {
+  for (const p of ['core', 'models.json', 'adapters', 'tools/lib', 'tests/golden', 'review', 'LICENSE', '.claude-plugin', 'plugins']) {
     fs.cpSync(path.join(REPO, p), path.join(copy, p), { recursive: true });
   }
   const base = JSON.parse(fs.readFileSync(path.join(REPO, 'models.json'), 'utf8'));
@@ -1673,14 +1673,15 @@ test('a tool whose tiers share a model in models.json has a gap naming those tie
 test('review-tier: prompts count as product; uncommitted changes warn', async () => {
   for (const p of ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'core/AGENTS.md', 'core/roles/scout.md', '.claude/x.md', '.agents/x.md', '.agents/skills/ship-prompts/SKILL.md', '.codex/AGENTS.md',
     '.cursor/agents/a.md', '.gemini/GEMINI.md', 'profiles/p.md', 'adapters/codex.notes.md', 'adapters/claude-code/commands/start.md', 'adapters/claude-code/skills/orc-permissions/SKILL.md',
-    'skills/x/SKILL.md', 'a/b.agent.md', 'review/PROCEDURE.md', 'review/lanes/code-reviewer.md', 'workflows/start.md']) {
+    'skills/x/SKILL.md', 'a/b.agent.md', 'review/PROCEDURE.md', 'review/lanes/code-reviewer.md', 'workflows/start.md',
+    'plugins/orc/agents/builder.md', 'plugins/orc/skills/build-loop/SKILL.md', 'plugins/orc/.claude-plugin/plugin.json', 'plugins/orc/README.md', '.claude-plugin/marketplace.json', '.claude-plugin/README.md']) {
     assert.equal(classify([p]).tier, 'Full', p);
   }
   assert.equal(classify(['README.md', 'docs/rulebook-notes.md', 'tests/a.test.mjs']).tier, 'Light-eligible');
   // Root roles/, agents/ and commands/ Markdown count as product (other repos keep prompts there), alongside core/.
   for (const p of ['roles/scout.md', 'agents/scout.md', 'commands/start.md']) assert.equal(classify([p]).tier, 'Full', p);
   // Only the top-level prompt folders: a docs page about them stays Light-eligible.
-  assert.equal(classify(['docs/review/notes.md', 'docs/workflows.md', 'docs/adapters/x.md', 'docs/roles/scout.md', 'docs/agents/scout.md', 'docs/commands/start.md']).tier, 'Light-eligible');
+  assert.equal(classify(['docs/review/notes.md', 'docs/workflows.md', 'docs/adapters/x.md', 'docs/roles/scout.md', 'docs/agents/scout.md', 'docs/commands/start.md', 'docs/plugins/notes.md']).tier, 'Light-eligible');
   for (const p of ['review/PROCEDURE.md', 'workflows/start.md', 'adapters/claude-code/commands/start.md']) {
     const d = repoWith({ [p]: 'a\n', 'README.md': 'r\n' });
     commit(d, (dir) => fs.writeFileSync(path.join(dir, p), 'b\n'));
@@ -2007,7 +2008,7 @@ test('R6: install options are remembered; plain status and install reuse them; -
 // A temp copy of the repo with its goldens, for the golden command.
 function goldenRepo(name) {
   const copy = tempDir(name);
-  for (const p of ['core', 'models.json', 'adapters', 'tools/lib', 'tests/golden']) {
+  for (const p of ['core', 'models.json', 'adapters', 'tools/lib', 'tests/golden', 'review', 'LICENSE', '.claude-plugin', 'plugins']) {
     fs.cpSync(path.join(REPO, p), path.join(copy, p), { recursive: true });
   }
   return copy;
@@ -2018,9 +2019,9 @@ test('golden: an unchanged copy reports every file unchanged', async () => {
   const r = await run(['golden', '--repo', copy]);
   assert.equal(r.code, 0, r.err);
   const lines = r.out.split('\n');
-  const goldenFiles = fs.readdirSync(path.join(copy, 'tests', 'golden'), { recursive: true, withFileTypes: true }).filter((d) => d.isFile());
-  assert.equal(lines.length, goldenFiles.length);
-  assert.ok(lines.every((l) => l.startsWith('unchanged tests/golden/')), r.out);
+  const countFiles = (rel) => fs.readdirSync(path.join(copy, ...rel.split('/')), { recursive: true, withFileTypes: true }).filter((d) => d.isFile()).length;
+  assert.equal(lines.length, countFiles('tests/golden') + countFiles('.claude-plugin') + countFiles('plugins/orc'));
+  assert.ok(lines.every((l) => /^unchanged (tests\/golden\/|\.claude-plugin\/|plugins\/orc\/)/.test(l)), r.out);
 });
 
 test('golden: a role edit rewrites that role in every adapter; a stale golden is deleted', async () => {
