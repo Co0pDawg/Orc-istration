@@ -14,7 +14,7 @@ export const HELP = {
   },
   check: {
     repo: true,
-    summary: 'Build every tool, check the caps, models.json and the standards archive, and compare every tool\'s build with tests/golden/<tool>/ (a missing, differing or stale golden file or unowned folder fails, naming the source to edit)',
+    summary: 'Build every tool, check the caps, models.json, the standards archive, golden parity with tests/golden/<tool>/, and (when package.json has a version) the release and changelog checks',
     synopsis: 'check',
     options: {},
   },
@@ -270,6 +270,22 @@ export const HELP = {
     options: {
       '--home <dir>': 'the home folder the tools install into (default your home)',
       '--json': 'print one JSON object {ok, checks: [{level, check, detail, tool?}]}',
+    },
+  },
+  version: {
+    repo: true,
+    summary: 'Print the version from package.json as bare X.Y.Z (also --version as the first argument)',
+    synopsis: 'version   (also --version)',
+    options: {},
+  },
+  release: {
+    repo: true,
+    summary: 'Check package.json and CHANGELOG.md, print release notes, or cut a release (dry run without --apply; never runs git)',
+    synopsis: 'release check [--base-changelog <file>] | release notes [<version>] | release <patch|minor|major|X.Y.Z> [--date YYYY-MM-DD] [--apply]',
+    options: {
+      '--base-changelog <file>': 'check: also fail when any released section in <file> is missing or differs in CHANGELOG.md',
+      '--date <YYYY-MM-DD>': 'release date for the new changelog heading (default: today, local time)',
+      '--apply': 'write CHANGELOG.md and package.json (without it, print what would be released and write nothing)',
     },
   },
   hooks: {

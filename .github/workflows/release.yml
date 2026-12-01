@@ -1,0 +1,62 @@
+name: release
+
+on:
+  push:
+    branches: [main]
+    paths: [package.json, CHANGELOG.md]
+
+permissions:
+  contents: write
+
+# No concurrency group: a group keeps one waiting run and drops the rest, so two releases merged close together would
+# lose the first. Each run publishes the version its own checkout holds; two runs for one version end with one release
+# and one failed create.
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node tools/orc.mjs release check
+      - name: Publish the release when this version has none yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(node tools/orc.mjs version)"
+          tag="v$version"
+          # A draft counts as unpublished, and nothing here can tell what it was meant to hold: stop and say so.
+          state="$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || echo missing)"
+          if [ "$state" = "false" ]; then
+            echo "$tag is already released"
+            exit 0
+          fi
+          if [ "$state" = "true" ]; then
+            echo "::error::a draft release exists for $tag; publish or delete it, then re-run this job"
+            exit 1
+          fi
+          # The commit on main that set this version, not the push that started this run: a later changelog-only
+          # push that retries a failed release must not tag itself.
+          # Walk back along main while package.json still parses to this version; the oldest such commit set it (a
+          # commit that only re-indents the file does not count).
+          target=""
+          for commit in $(git rev-list --first-parent HEAD -- package.json); do
+            at="$(git show "$commit:package.json" | node --input-type=commonjs -p 'JSON.parse(require("fs").readFileSync(0, "utf8").replace(/^\uFEFF/, "")).version' 2>/dev/null || true)"
+            [ "$at" = "$version" ] || break
+            target="$commit"
+          done
+          if [ -z "$target" ]; then
+            echo "::error::cannot find the commit that set version $version in package.json"
+            exit 1
+          fi
+          existing="$(git rev-parse -q --verify "refs/tags/$tag^{commit}" || true)"
+          if [ -n "$existing" ] && [ "$existing" != "$target" ]; then
+            echo "::error::tag $tag exists at $existing, not at $target where package.json set $version; move or delete the tag, then re-run this job"
+            exit 1
+          fi
+          node tools/orc.mjs release notes > "$RUNNER_TEMP/notes.md"
+          gh release create "$tag" --target "$target" --title "$tag" --notes-file "$RUNNER_TEMP/notes.md"

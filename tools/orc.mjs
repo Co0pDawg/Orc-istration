@@ -31,6 +31,7 @@ import { USAGE, globalHelp, commandHelp } from './lib/help.mjs';
 import { validateArchive, runStandards, backupPath } from './lib/standards.mjs';
 import { orcHome, configFile, loadConfig, routeChain, jsonProblem, boardDefault } from './lib/config.mjs';
 import { runDoctor } from './lib/doctor.mjs';
+import { parseVersion, isValidDate, releaseProblems, baseChangelogProblems, releaseNotes, cutRelease } from './lib/release.mjs';
 
 const DEFAULT_REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -636,7 +637,7 @@ function stamp(d = new Date()) {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
-const VALUE_OPTIONS = ['home', 'tool', 'out', 'board', 'board-repo', 'repo', 'profile', 'role', 'base', 'repo-dir', 'session', 'board-export', 'brief', 'timeout', 'logs', 'min-precision', 'workflow', 'transcript', 'log', 'mode', 'version', 'dir', 'prices', 'stack', 'from', 'case', 'report', 'variant', 'models', 'budget-usd', 'runs', 'label', 'author', 'max', 'until', 'model', 'allow', 'state', 'issue', 'family', 'prefer', 'head', 'sensitive', 'max-words', 'max-bytes', 'every', 'shell', 'via', 'new-worktree'];
+const VALUE_OPTIONS = ['home', 'tool', 'out', 'board', 'board-repo', 'repo', 'profile', 'role', 'base', 'repo-dir', 'session', 'board-export', 'brief', 'timeout', 'logs', 'min-precision', 'workflow', 'transcript', 'log', 'mode', 'version', 'dir', 'prices', 'stack', 'from', 'case', 'report', 'variant', 'models', 'budget-usd', 'runs', 'label', 'author', 'max', 'until', 'model', 'allow', 'state', 'issue', 'family', 'prefer', 'head', 'sensitive', 'max-words', 'max-bytes', 'every', 'shell', 'via', 'new-worktree', 'date', 'base-changelog'];
 
 // Value options that may repeat; each value may also be comma-separated.
 const LIST_OPTIONS = ['profile', 'stack'];
@@ -844,6 +845,8 @@ const dispatchNext = (code, role, { timedOut = false, signalled = null, startFai
   if (signalled) return `the run was stopped by ${signalled}: it may still hold the tree, so prove it stopped and check the tree before dispatching again${secondReview}`;
   return `the run failed: retry only once its cause changed; the same failure twice goes to the user${secondReview}`;
 };
+const releaseNext = (version) =>
+  `commit package.json and CHANGELOG.md on a branch and open a draft pull request titled "Release v${version}"; merging it to main makes the release workflow create the tag and the GitHub Release`;
 
 // `ctx` is internal to --all: {configBoard} (the board default from config.json) and {preflight} (a dry run that
 // counts files in the way as a refusal).
@@ -852,13 +855,15 @@ export async function main(argv, io = { out: console.log, err: console.error, st
     io.err(msg);
     return 1;
   };
+  // `--version` is the version command only when it is the first argument (`metrics capture ... --version <v>` keeps its option).
+  const normalized = argv[0] === '--version' ? ['version', ...argv.slice(1)] : argv;
   // `poll ... -- <command> [args...]` and `gate ... -- <command> [args...]`: everything after the first `--` is the
   // command's argv, never parsed as orc options (its own `--help` or `-h` included).
-  const dashes = argv.indexOf('--');
-  const polled = dashes < 0 ? null : argv.slice(dashes + 1);
+  const dashes = normalized.indexOf('--');
+  const polled = dashes < 0 ? null : normalized.slice(dashes + 1);
   let opt;
   try {
-    opt = args(dashes < 0 ? argv : argv.slice(0, dashes));
+    opt = args(dashes < 0 ? normalized : normalized.slice(0, dashes));
   } catch (e) {
     return fail(e.message);
   }
@@ -923,6 +928,8 @@ export async function main(argv, io = { out: console.log, err: console.error, st
   if (queueOnly.length && cmd !== 'queue') return fail(`${queueOnly.map((k) => `--${k}`).join(', ')} apply to queue only`);
   if (opt.until !== undefined && !['queue', 'poll'].includes(cmd)) return fail('--until applies to queue and poll only');
   if (opt.every !== undefined && cmd !== 'poll') return fail('--every applies to poll only');
+  if (opt.date !== undefined && cmd !== 'release') return fail('--date applies to release only');
+  if (opt['base-changelog'] !== undefined && (cmd !== 'release' || opt._[1] !== 'check')) return fail('--base-changelog applies to release check only');
   if (opt.shell !== undefined && cmd !== 'gate') return fail('--shell applies to gate only');
   if ((opt.head !== undefined || opt.sensitive !== undefined) && cmd !== 'pr-size') return fail('--head and --sensitive apply to pr-size only');
   if ((opt['max-words'] !== undefined || opt['max-bytes'] !== undefined || opt.ascii) && cmd !== 'text-check') return fail('--max-words, --max-bytes and --ascii apply to text-check only');
@@ -1073,6 +1080,25 @@ export async function main(argv, io = { out: console.log, err: console.error, st
     }
     problems.push(...goldenProblems(repo, results));
     problems.push(...validateArchive(path.join(repo, 'standards')));
+    const pkgFile = path.join(repo, 'package.json');
+    if (fs.existsSync(pkgFile)) {
+      let pkgText = null;
+      let pkg = null;
+      let pkgErr = null;
+      try {
+        pkgText = fs.readFileSync(pkgFile, 'utf8');
+        pkg = JSON.parse(pkgText.replace(/^\uFEFF/, ''));
+      } catch (e) {
+        pkgErr = e instanceof Error ? e.message : String(e);
+      }
+      if (pkgErr !== null) {
+        problems.push(`${pkgFile} could not be read or parsed (${pkgErr})`);
+      } else if (pkg && typeof pkg === 'object' && !Array.isArray(pkg) && Object.hasOwn(pkg, 'version')) {
+        const changelogFile = path.join(repo, 'CHANGELOG.md');
+        const changelogText = fs.existsSync(changelogFile) ? fs.readFileSync(changelogFile, 'utf8') : null;
+        problems.push(...releaseProblems({ pkgText, changelogText }));
+      }
+    }
     if (problems.length) {
       problems.forEach((p) => io.err(`FAIL ${p}`));
       return 1;
@@ -2188,6 +2214,149 @@ export async function main(argv, io = { out: console.log, err: console.error, st
 
   if (cmd === 'standards') {
     return runStandards(opt, io, { archiveDir: path.join(DEFAULT_REPO, 'standards'), when: stamp(io.now ? io.now() : new Date()), cap: io.standardsCap, readdir: io.standardsReaddir });
+  }
+
+  if (cmd === 'version') {
+    if (opt._.length !== 1) return fail('usage: version');
+    const pkgFile = path.join(repo, 'package.json');
+    if (!fs.existsSync(pkgFile)) return fail(`version: ${pkgFile} does not exist`);
+    let pkg;
+    try {
+      pkg = JSON.parse(fs.readFileSync(pkgFile, 'utf8').replace(/^\uFEFF/, ''));
+    } catch (e) {
+      return fail(`version: ${pkgFile} is not valid JSON (${e instanceof Error ? e.message : String(e)})`);
+    }
+    if (!pkg || typeof pkg !== 'object' || Array.isArray(pkg) || typeof pkg.version !== 'string' || !parseVersion(pkg.version)) {
+      return fail(`version: ${pkgFile} has missing or invalid version (expected strict X.Y.Z)`);
+    }
+    io.out(pkg.version);
+    return 0;
+  }
+
+  if (cmd === 'release') {
+    const RELEASE_USAGE = 'usage: release check [--base-changelog <file>] | release notes [<version>] | release <patch|minor|major|X.Y.Z> [--date YYYY-MM-DD] [--apply]';
+    const sub = opt._[1];
+    const pkgFile = path.join(repo, 'package.json');
+    const changelogFile = path.join(repo, 'CHANGELOG.md');
+    const readRawOptional = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null);
+    const localDate = (d) => {
+      const p = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+    };
+    try {
+      if (sub === 'check') {
+        if (opt._.length !== 2 || opt.date !== undefined || opt.apply) return fail(RELEASE_USAGE);
+        let baseChangelogText = null;
+        if (opt['base-changelog'] !== undefined) {
+          const baseFile = opt['base-changelog'] ? path.resolve(opt['base-changelog']) : '';
+          if (!baseFile || !fs.existsSync(baseFile) || !fs.statSync(baseFile).isFile()) {
+            return fail(`release check: --base-changelog file does not exist: ${opt['base-changelog']}`);
+          }
+          baseChangelogText = fs.readFileSync(baseFile, 'utf8');
+        }
+        const pkgText = readRawOptional(pkgFile);
+        const changelogText = readRawOptional(changelogFile);
+        const problems = releaseProblems({ pkgText, changelogText });
+        if (baseChangelogText !== null && changelogText !== null) {
+          problems.push(...baseChangelogProblems(changelogText, baseChangelogText));
+        }
+        if (problems.length) {
+          problems.forEach((p) => io.err(`FAIL ${p}`));
+          return 1;
+        }
+        const version = JSON.parse(pkgText.replace(/^\uFEFF/, '')).version;
+        io.out(`release ok: ${version}`);
+        return 0;
+      }
+      if (sub === 'notes') {
+        if (opt._.length > 3 || opt.date !== undefined || opt.apply) return fail(RELEASE_USAGE);
+        let target = opt._[2];
+        if (target === undefined) {
+          if (!fs.existsSync(pkgFile)) return fail(`release notes: ${pkgFile} does not exist`);
+          let pkg;
+          try {
+            pkg = JSON.parse(fs.readFileSync(pkgFile, 'utf8').replace(/^\uFEFF/, ''));
+          } catch (e) {
+            return fail(`release notes: ${pkgFile} is not valid JSON (${e instanceof Error ? e.message : String(e)})`);
+          }
+          if (!pkg || typeof pkg !== 'object' || Array.isArray(pkg) || typeof pkg.version !== 'string' || !parseVersion(pkg.version)) {
+            return fail(`release notes: ${pkgFile} has missing or invalid version (expected strict X.Y.Z)`);
+          }
+          target = pkg.version;
+        }
+        if (!fs.existsSync(changelogFile)) return fail(`release notes: ${changelogFile} does not exist`);
+        const notes = releaseNotes(fs.readFileSync(changelogFile, 'utf8'), target);
+        if (notes === null) return fail(`release notes: no section for ${target} in ${changelogFile}`);
+        io.out(notes);
+        return 0;
+      }
+      if ((sub === 'patch' || sub === 'minor' || sub === 'major' || parseVersion(sub)) && opt._.length === 2) {
+        const date = opt.date ?? localDate(io.now ? io.now() : new Date());
+        if (!isValidDate(date)) return fail(`release: invalid --date "${date}"; expected YYYY-MM-DD`);
+        const pkgText = readRawOptional(pkgFile);
+        const changelogText = readRawOptional(changelogFile);
+        const cut = cutRelease({ pkgText, changelogText, bump: sub, date });
+        if (cut.error) return fail(cut.error);
+        const notes = releaseNotes(cut.changelogText, cut.version);
+        if (!opt.apply) {
+          io.out(`would release ${cut.version} (was ${cut.previous})`);
+          if (notes) {
+            io.out('');
+            io.out(notes);
+            io.out('');
+          }
+          io.out('dry run; add --apply to write package.json and CHANGELOG.md');
+          return 0;
+        }
+        // Both new files are staged beside the originals first, so a write that fails part-way (a full disk) never
+        // truncates package.json or CHANGELOG.md; the renames then swap them in.
+        const writeFile = io.writeFile ?? fs.writeFileSync;
+        const rename = io.rename ?? fs.renameSync;
+        const staged = (file) => `${file}.orc-tmp`;
+        const remove = io.remove ?? ((file) => fs.rmSync(file, { force: true }));
+        // Best-effort: a staged file that cannot be removed (a lock) must not hide the real error or stop the restore.
+        const dropStaged = () => {
+          for (const file of [changelogFile, pkgFile]) {
+            try {
+              remove(staged(file));
+            } catch {
+              io.err(`WARN could not remove ${staged(file)}; delete it by hand`);
+            }
+          }
+        };
+        const message = (e) => (e instanceof Error ? e.message : String(e));
+        const untouched = 'release was not applied and package.json and CHANGELOG.md are as before';
+        try {
+          writeFile(staged(changelogFile), cut.changelogText, 'utf8');
+          writeFile(staged(pkgFile), cut.pkgText, 'utf8');
+          rename(staged(changelogFile), changelogFile);
+        } catch (e) {
+          dropStaged();
+          return fail(`release: failed writing the release (${message(e)}); ${untouched}`);
+        }
+        try {
+          rename(staged(pkgFile), pkgFile);
+        } catch (e) {
+          // Restore first: the changelog is the one original already replaced.
+          try {
+            writeFile(changelogFile, changelogText, 'utf8');
+          } catch (re) {
+            dropStaged();
+            return fail(
+              `release: failed writing ${pkgFile} (${message(e)}) and could not restore ${changelogFile} (${message(re)}); CHANGELOG.md was changed while package.json was not — run \`git checkout -- CHANGELOG.md\` to restore it`,
+            );
+          }
+          dropStaged();
+          return fail(`release: failed writing ${pkgFile} (${message(e)}); ${untouched}`);
+        }
+        io.out(`released ${cut.version} in package.json and CHANGELOG.md`);
+        io.err(`next: ${releaseNext(cut.version)}`);
+        return 0;
+      }
+    } catch (e) {
+      return fail(`release: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    return fail(RELEASE_USAGE);
   }
 
   return fail(USAGE);

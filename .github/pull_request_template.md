@@ -9,5 +9,6 @@
 - [ ] README.md updated (sections: ) or no user-facing change
 - [ ] Wiki pages updated (pages: ), to push after merge, or no user-facing change
 - [ ] `docs/cli.md` and `node tools/orc.mjs help` updated for any command or flag change
+- [ ] CHANGELOG.md has a line under Unreleased, or no user-facing change
 
 Built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) 🧌

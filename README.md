@@ -205,7 +205,7 @@ Every key and rule: [docs/cli.md](docs/cli.md#shared-state-orc).
 | `adapters/<tool>.mjs`, `.notes.md` | One adapter per tool: format, install paths, gaps, notes |
 | `core/procedures.mjs` | The procedure catalogue: the five routines, six workflows and three review procedures the adapters generate as Claude Code skills and commands and Antigravity skills; add a procedure here |
 | `adapters/claude-code/` | Claude-only static assets: `skills/orc-permissions/` (installed by `install --tool claude-code` and `sync`), plus `settings.example.json` (hooks, status line, plugins and `permissions.deny`) and `hooks.node.example.json` (`hooks --node`) |
-| `tools/orc.mjs`, `tools/lib/` | Generator and installer: `build`, `check`, `sync`, `golden`, `install`, `uninstall`, `status`, `models`; method tooling: `brief`, `review-tier`, `pr-size`, `text-check`, `poll`, `gate`, `now`, `costlog`, `dispatch`, `doctor`, `bench`, `queue`, `hooks`, `standards`; review panel: `calibration`, `corpus`, `metrics`; `help` |
+| `tools/orc.mjs`, `tools/lib/` | Generator and installer: `build`, `check`, `sync`, `golden`, `install`, `uninstall`, `status`, `models`; method tooling: `brief`, `review-tier`, `pr-size`, `text-check`, `poll`, `gate`, `now`, `costlog`, `dispatch`, `doctor`, `version`, `release`, `bench`, `queue`, `hooks`, `standards`; review panel: `calibration`, `corpus`, `metrics`; `help` |
 | `tests/` | `npm test`: golden files per tool (`node tools/orc.mjs golden` regenerates them; `check` compares against them), install, check, tooling, standards and review-panel tool tests, the `bench` tests (`tests/bench.test.mjs`, over the replay cases in `tests/fixtures/bench/`) and the `queue` tests (`tests/queue.test.mjs`), and the sprint tests (theme tokens and contrast, the theme picker, `make-story.mjs` and the story page) |
 | `CONTRIBUTING.md` | How to change this repo: sources vs generated files, the edit loop, traps |
 | `LICENSE` | MIT |
@@ -223,7 +223,7 @@ Every key and rule: [docs/cli.md](docs/cli.md#shared-state-orc).
 | `tools/guard.ps1`, `tools/guard.mjs` | Git guard hook: Claude Code (PowerShell or Node, installed to `~/.claude/tools/`) and Antigravity CLI (Node `guard.mjs`, installed to `~/.gemini/tools/`; see "The git guard") |
 | `extras/peon/` | Optional Windows-only Claude Code hook: sound alert while input is pending and when a turn finishes (runs from this checkout) |
 | `extras/worklog/` | A Windows-only example of time tracking on the hooks (one ticket format, Azure DevOps; runs from this checkout); not part of the method |
-| `.github/workflows/`, `.github/pull_request_template.md` | CI: tests and `check` on Ubuntu and Windows; the PR template with its Docs checklist |
+| `.github/workflows/`, `.github/pull_request_template.md` | CI: `test.yml` (tests, `check` and released-changelog check on Ubuntu and Windows) and `release.yml` (tags and publishes each new version from `main`); the PR template with its Docs checklist |
 
 ## Limits
 
@@ -247,7 +247,7 @@ Every command is `node tools/orc.mjs <command>`. Options: `node tools/orc.mjs he
 | Command | Purpose |
 |---|---|
 | `build` | Write every tool's generated files to `dist/<tool>/` (untracked), with sizes and gaps |
-| `check` | Check caps, `models.json`, the standards archive, and that every tool's build matches `tests/golden/<tool>/` |
+| `check` | Check caps, `models.json`, the standards archive, golden parity with `tests/golden/<tool>/`, and (when `package.json` has a version) the release and changelog checks |
 | `sync` | Rebuild and install every tool in `~/.orc/config.json` `activeTools` (same as `install --all`; dry run without `--apply`) |
 | `golden` | Regenerate `tests/golden/<tool>/` |
 | `install` | Install one tool's files (or, with `--all`, every active tool's) into a home folder (dry run without `--apply`); `--sprint-kit` adds the sprint skill, the git guard hook and a stack permission preset for Claude Code |
@@ -267,15 +267,32 @@ Every command is `node tools/orc.mjs <command>`. Options: `node tools/orc.mjs he
 | `metrics` | Capture or report per-run review metrics from Claude Code transcripts (outside Claude Code, `capture` prints `skipped` and exits 0) |
 | `dispatch` | Run one role headlessly at its tier (Antigravity, Claude Code and Codex), on `--tool` or routed by `~/.orc/config.json` with fallback (`--prefer` puts a tool first); `--model` overrides the model. With `--via orca` (builder role only, from an agent session inside Orca; `--new-worktree <name>`, `--keep-open`; `--timeout` refused), start a supervised Orca worker and return once started so Orca wakes the calling agent with `worker_done` (Orca executable from `ORC_TOOL_BIN_ORCA`, `ORCA_CLI_COMMAND` or PATH — `orca-ide` on Linux, `orca` elsewhere; `binaries` is not read for Orca; routing and `--prefer` skip tools whose agent CLI does not resolve, while explicit `--tool` warns and lets Orca decide; the worker shares the calling agent's worktree unless `--new-worktree` is passed) |
 | `doctor` | Check `~/.orc`, each active tool (install state; for a tool with a headless recipe also its binary, `--version`, sign-in and headless models), the routing table and the board, without writing (`--json`) |
+| `version` | Print the checkout's version from `package.json` as bare `X.Y.Z` (also `--version` as the first argument) |
+| `release` | Check `package.json` and `CHANGELOG.md` (`check`), print release notes (`notes`), or cut a release (`<patch\|minor\|major\|X.Y.Z>`, dry run without `--apply`; never runs git) |
 | `bench` | Replay benchmark: run the builder and refuter on fixed cases (Claude Code), score them with tokens and cost, and compare variants |
 | `queue` | Unattended issue queue: run labelled GitHub issues by an allowed author headlessly (Claude Code) in one dedicated worktree, cleaned for each issue; the script pushes and opens a draft PR (dry run without `--apply`) |
 | `hooks` | Wire hooks into Claude Code's `settings.json` (default) or Antigravity's `hooks.json` (`--tool antigravity`, `--remove`; dry run without `--apply`) |
 | `standards` | List, show or detect archive coding standards, or compose a project's `STANDARDS.md` (dry run without `--apply`) |
 | `help` | List the commands, or one command's options |
 
-`brief lint`, `review-tier`, `gate` and `dispatch` end with a `next:` line on stderr naming the step that outcome calls for ([docs/cli.md](docs/cli.md#method-tooling)).
+`brief lint`, `review-tier`, `gate`, `dispatch` and `release --apply` end with a `next:` line on stderr naming the step that outcome calls for ([docs/cli.md](docs/cli.md#method-tooling)).
 
 CI (`.github/workflows/test.yml`) runs `npm test` and `check` on Ubuntu and Windows, and the worklog self-test on Windows.
+
+## Versions and releases
+
+Check the version of your checkout with `node tools/orc.mjs --version` (or `node tools/orc.mjs version`). Release notes live in [`CHANGELOG.md`](CHANGELOG.md) and on [GitHub Releases](https://github.com/Co0pDawg/Orc-istration/releases).
+
+To update an existing install, pull this checkout and re-apply:
+
+```
+git pull
+node tools/orc.mjs sync --apply                # every active tool in ~/.orc/config.json
+# or one tool:
+node tools/orc.mjs install --tool <id> --apply
+```
+
+Versions follow Semantic Versioning: while the version is 0.x, a minor release may break a command, a `~/.orc/config.json` key or the installed layout, and a patch release never does.
 
 ## Review panel
 
@@ -387,7 +404,7 @@ Agents and people changing this repo: start with [CONTRIBUTING.md](CONTRIBUTING.
 ```
 node tools/orc.mjs golden    # regenerates tests/golden/<tool>/
 npm test                     # golden files, install tests, and tooling tests
-node tools/orc.mjs check     # caps, models, archive and golden parity
+node tools/orc.mjs check     # caps, models, archive, golden parity and changelog checks
 ```
 
 Push a branch and open a pull request against `main`. Report bugs and ideas in [Issues](https://github.com/Co0pDawg/Orc-istration/issues).
