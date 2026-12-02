@@ -300,7 +300,10 @@ test('poll CLI: a helper that fails every run prints its stderr once while waiti
   assert.strictEqual(r.code, 124);
   assert.strictEqual(r.err.split('\n')[0], 'poll: a run exited 1; its stderr: missing setting');
   assert.strictEqual(r.err.split('\n').filter((l) => l.startsWith('poll: a run exited')).length, 1, 'once per distinct text');
-  assert.match(r.err, /\nlast stderr: missing setting$/);
+  // The last run may still be going at the 2-second deadline on a slow runner and is then killed, with no stderr to
+  // show; the line itself is covered without a clock above ("poll timed out after 90s").
+  assert.match(r.err, /\n(last stderr: missing setting|\(no stdout\))$/);
+  if (r.err.endsWith('(no stdout)')) assert.match(r.err, /the last run was killed at the deadline/);
 });
 
 test('poll matches stdout only: the same text on stderr never ends the poll', async () => {
