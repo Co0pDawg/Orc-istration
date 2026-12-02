@@ -28,7 +28,7 @@ async function run(argv, stdin = '', extra = {}) {
 
 function copyRepo(name) {
   const copy = tempDir(name);
-  for (const p of ['core', 'models.json', 'adapters', 'tools/lib', 'tests/golden']) {
+  for (const p of ['core', 'models.json', 'adapters', 'tools/lib', 'tests/golden', 'review', 'LICENSE', '.claude-plugin', 'plugins']) {
     fs.cpSync(path.join(REPO, p), path.join(copy, p), { recursive: true });
   }
   return copy;

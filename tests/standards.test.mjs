@@ -248,7 +248,7 @@ test('check validates the archive: a bad citation index and a missing checklist 
   const problems = validateArchive(dir);
   assert.deepEqual(problems, ['standards/go.md: citation(s) [99] out of range (12 source(s))', 'standards/rust.md: no "## Review checklist" section']);
   const copy = tempDir('checkrepo');
-  for (const p of ['core', 'models.json', 'adapters', 'tools/lib', 'tests/golden']) fs.cpSync(path.join(REPO, p), path.join(copy, p), { recursive: true });
+  for (const p of ['core', 'models.json', 'adapters', 'tools/lib', 'tests/golden', 'review', 'LICENSE', '.claude-plugin', 'plugins']) fs.cpSync(path.join(REPO, p), path.join(copy, p), { recursive: true });
   fs.cpSync(dir, path.join(copy, 'standards'), { recursive: true });
   const c = await run(['check', '--repo', copy]);
   assert.equal(c.code, 1);

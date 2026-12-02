@@ -1,0 +1,16 @@
+{
+  "name": "orc",
+  "description": "Spec-first build loop (builder and refuter) and multi-lane pre-PR review panel for Claude Code.",
+  "author": {
+    "name": "Co0pDawg"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/Co0pDawg/Orc-istration",
+  "repository": "https://github.com/Co0pDawg/Orc-istration",
+  "keywords": [
+    "orchestration",
+    "code-review",
+    "multi-agent",
+    "subagents"
+  ]
+}

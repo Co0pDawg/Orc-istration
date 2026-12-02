@@ -32,6 +32,7 @@ import { validateArchive, runStandards, backupPath } from './lib/standards.mjs';
 import { orcHome, configFile, loadConfig, routeChain, jsonProblem, boardDefault } from './lib/config.mjs';
 import { runDoctor } from './lib/doctor.mjs';
 import { parseVersion, isValidDate, releaseProblems, baseChangelogProblems, releaseNotes, cutRelease } from './lib/release.mjs';
+import { buildPlugin, PLUGIN_ICON_PATH, PLUGIN_ICON_SOURCE, pluginSourceOf, PLUGIN_DIR, MIN_README_WORDS } from './lib/plugin.mjs';
 
 const DEFAULT_REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -554,6 +555,40 @@ export function buildGolden(repo, toolId = 'all') {
   return buildAll(repo, toolId, { local: false });
 }
 
+// The Claude Code plugin files built from this checkout's own sources: models.json only, never models.local.json or ~/.orc.
+export async function buildPluginFiles(repo) {
+  const roles = loadRoles(repo);
+  const models = loadModels(repo, { local: false });
+  const agentsMd = read(path.join(repo, 'core', 'AGENTS.md'));
+  const adapters = await loadAdapters(repo);
+  const adapter = adapters.find((a) => a.id === 'claude-code');
+  const procedures = await loadProcedures(repo);
+  const reviewDir = path.join(repo, 'review');
+  const reviewFiles = walkFiles(reviewDir)
+    .map((abs) => ({
+      path: path.relative(reviewDir, abs).replace(/\\/g, '/'),
+      content: read(abs),
+    }))
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const licensePath = path.join(repo, 'LICENSE');
+  if (!fs.existsSync(licensePath)) throw new Error('plugin: LICENSE is missing');
+  const license = read(licensePath);
+  const files = buildPlugin({ adapter, roles, models, agentsMd, procedures, reviewFiles, license });
+  // The directory listing icon: a binary file copied byte for byte (content is a Buffer).
+  const iconPath = path.join(repo, ...PLUGIN_ICON_SOURCE.split('/'));
+  if (!fs.existsSync(iconPath)) throw new Error(`plugin: ${PLUGIN_ICON_SOURCE} is missing`);
+  return [...files, { path: PLUGIN_ICON_PATH, content: fs.readFileSync(iconPath) }];
+}
+
+// Whether a file on disk holds a plugin file's content: bytes for a Buffer, the text reader otherwise. The text reader
+// strips a BOM and decodes UTF-16, which Claude Code may not parse, so a text file with either never counts as the same.
+function samePluginContent(disk, content) {
+  const bytes = fs.readFileSync(disk);
+  if (Buffer.isBuffer(content)) return bytes.equals(content);
+  const bom = (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) || (bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff);
+  return !bom && read(disk) === content;
+}
+
 // Every file below dir, absolute paths.
 function walkFiles(dir) {
   if (!fs.existsSync(dir)) return [];
@@ -603,6 +638,50 @@ function goldenProblems(repo, results) {
     }
     for (const [k, file] of onDisk) {
       if (!wanted.has(k)) problems.push(`tests/golden/${adapter.id}/${path.relative(dir, file).replace(/\\/g, '/')}: stale (no source generates it; run node tools/orc.mjs golden)`);
+    }
+  }
+  return problems;
+}
+
+// The Claude Code plugin compared with .claude-plugin/marketplace.json and plugins/orc/ on disk (the same reader and
+// folded names as goldenProblems): one problem per missing, differing or stale file under plugins/orc/, plus a guard
+// that the built plugin README has at least MIN_README_WORDS words. Extra files under plugins/ or .claude-plugin/ are
+// not stale.
+export function pluginProblems(repo, pluginFiles) {
+  const problems = [];
+  const pluginDir = path.join(repo, ...PLUGIN_DIR.split('/'));
+  const pluginPrefix = `${PLUGIN_DIR}/`;
+  const metaDir = path.join(repo, '.claude-plugin');
+  const readme = pluginFiles.find((f) => f.path === `${PLUGIN_DIR}/README.md`);
+  if (!readme) {
+    problems.push(`${PLUGIN_DIR}/README.md: missing from plugin build (generated from tools/lib/plugin.mjs)`);
+  } else {
+    const words = readme.content.split(/\s+/).filter(Boolean).length;
+    if (words < MIN_README_WORDS) {
+      problems.push(`${PLUGIN_DIR}/README.md: has only ${words} words; must be at least ${MIN_README_WORDS} words (edit tools/lib/plugin.mjs)`);
+    }
+  }
+  const onDiskPlugin = new Map(walkFiles(pluginDir).map((p) => [fileKey(p), p]));
+  const onDiskMeta = new Map(walkFiles(metaDir).map((p) => [fileKey(p), p]));
+  const wantedPlugin = new Set();
+  for (const f of pluginFiles) {
+    const target = path.join(repo, ...f.path.split('/'));
+    const underPlugin = f.path.startsWith(pluginPrefix);
+    if (underPlugin) wantedPlugin.add(fileKey(target));
+    const disk = (underPlugin ? onDiskPlugin : onDiskMeta).get(fileKey(target));
+    const { src, those } = pluginSourceOf(f);
+    if (!disk) problems.push(`${f.path}: missing (generated from ${src}; run node tools/orc.mjs golden)`);
+    else if (disk !== target) {
+      // A case-insensitive file system found it under another spelling; a case-sensitive checkout (the install) would not.
+      problems.push(`${f.path}: on disk as ${path.relative(repo, disk).replace(/\\/g, '/')}, which differs only by case (run node tools/orc.mjs golden)`);
+    } else if (!samePluginContent(disk, f.content)) {
+      const where = Buffer.isBuffer(f.content) ? '(binary)' : read(disk) === f.content ? '(byte-order mark or UTF-16 encoding)' : `at line ${firstDiffLine(read(disk), f.content)}`;
+      problems.push(`${f.path}: differs from the build ${where} (generated from ${src}; edit ${those ? 'those' : 'that'}, then run node tools/orc.mjs golden)`);
+    }
+  }
+  for (const [k, file] of [...onDiskPlugin.entries()].sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))) {
+    if (!wantedPlugin.has(k)) {
+      problems.push(`${PLUGIN_DIR}/${path.relative(pluginDir, file).replace(/\\/g, '/')}: stale (no source generates it; run node tools/orc.mjs golden)`);
     }
   }
   return problems;
@@ -1079,6 +1158,13 @@ export async function main(argv, io = { out: console.log, err: console.error, st
       if (r.rulebook) io.out(`${r.adapter.id}: ${r.rulebook.path} ${r.rulebook.size} bytes, headroom ${r.rulebook.headroom}`);
     }
     problems.push(...goldenProblems(repo, results));
+    let pluginFiles = [];
+    try {
+      pluginFiles = await buildPluginFiles(repo);
+      problems.push(...pluginProblems(repo, pluginFiles));
+    } catch (e) {
+      problems.push(e instanceof Error ? e.message : String(e));
+    }
     problems.push(...validateArchive(path.join(repo, 'standards')));
     const pkgFile = path.join(repo, 'package.json');
     if (fs.existsSync(pkgFile)) {
@@ -1103,37 +1189,80 @@ export async function main(argv, io = { out: console.log, err: console.error, st
       problems.forEach((p) => io.err(`FAIL ${p}`));
       return 1;
     }
-    io.out(`check ok: ${results.length} adapters, ${results.reduce((n, r) => n + r.files.length, 0)} files`);
+    io.out(`check ok: ${results.length} adapters, ${results.reduce((n, r) => n + r.files.length, 0)} files, ${pluginFiles.length} plugin files`);
     return 0;
   }
 
   if (cmd === 'golden') {
+    const toolOpt = opt.tool ?? 'all';
+    const withPlugin = toolOpt === 'all' || toolOpt === 'claude-code';
     let results;
     try {
-      results = await buildGolden(repo, opt.tool ?? 'all');
+      results = await buildGolden(repo, toolOpt);
     } catch (e) {
-      return fail(e.message);
+      return fail(e instanceof Error ? e.message : String(e));
     }
     const errors = results.flatMap((r) => r.errors);
     if (errors.length) return fail(errors.join('\n'));
+    let pluginFiles = [];
+    if (withPlugin) {
+      try {
+        pluginFiles = await buildPluginFiles(repo);
+      } catch (e) {
+        return fail(e instanceof Error ? e.message : String(e));
+      }
+    }
     const root = path.join(repo, 'tests', 'golden');
-    // The install containment check: tests, tests/golden and every folder below must be real folders inside the repo.
-    const outside = results.flatMap(({ adapter, files }) =>
+    const pluginDir = path.join(repo, ...PLUGIN_DIR.split('/'));
+    const pluginPrefix = `${PLUGIN_DIR}/`;
+    const metaDir = path.join(repo, '.claude-plugin');
+    // The install containment check: tests, tests/golden, .claude-plugin, plugins, plugins/orc and every folder below must be real folders inside the repo.
+    const outsideGolden = results.flatMap(({ adapter, files }) =>
       [path.join(root, adapter.id), ...files.map((f) => path.join(root, adapter.id, ...f.path.split('/')))].map((t) => escapes(repo, 'tests/golden', t)).filter(Boolean),
     );
+    const outsidePlugin = [];
+    if (withPlugin) {
+      for (const top of ['.claude-plugin', 'plugins', PLUGIN_DIR]) {
+        const why = escapes(repo, top, path.join(repo, ...top.split('/')));
+        if (why) outsidePlugin.push(why);
+      }
+      for (const f of pluginFiles) {
+        const top = f.path.startsWith(pluginPrefix) ? PLUGIN_DIR : '.claude-plugin';
+        const why = escapes(repo, top, path.join(repo, ...f.path.split('/')));
+        if (why) outsidePlugin.push(why);
+      }
+      if (!escapes(repo, PLUGIN_DIR, pluginDir) && fs.existsSync(pluginDir)) {
+        for (const existing of walkFiles(pluginDir)) {
+          const why = escapes(repo, PLUGIN_DIR, existing);
+          if (why) outsidePlugin.push(why);
+        }
+      }
+    }
+    const outside = [...outsideGolden, ...outsidePlugin];
     if (outside.length) {
       [...new Set(outside)].forEach((u) => io.err(`refused: ${u}`));
-      return fail('nothing written: unsafe tests/golden path(s)');
+      return fail(`nothing written: unsafe ${outsideGolden.length ? 'tests/golden' : 'plugin'} path(s)`);
     }
     // On a case-insensitive file system (win32, darwin) a golden that differs from the built name only by case is
     // the same file: it is renamed, never deleted. A folder that differs only by case is refused before any write.
     const onDiskOf = new Map(results.map(({ adapter }) => [adapter.id, new Map(walkFiles(path.join(root, adapter.id)).map((p) => [fileKey(p), p]))]));
+    const onDiskPlugin = withPlugin ? new Map(walkFiles(pluginDir).map((p) => [fileKey(p), p])) : new Map();
+    const onDiskMeta = withPlugin ? new Map(walkFiles(metaDir).map((p) => [fileKey(p), p])) : new Map();
     const badDirs = new Map();
     for (const { adapter, files } of results) {
       const dir = path.join(root, adapter.id);
       for (const f of files) {
         const target = path.join(dir, ...f.path.split('/'));
         const disk = onDiskOf.get(adapter.id).get(fileKey(target));
+        if (!disk || path.dirname(disk) === path.dirname(target)) continue;
+        const [have, want] = [disk, target].map((p) => path.relative(repo, path.dirname(p)).replace(/\\/g, '/'));
+        badDirs.set(have, want);
+      }
+    }
+    if (withPlugin) {
+      for (const f of pluginFiles) {
+        const target = path.join(repo, ...f.path.split('/'));
+        const disk = (f.path.startsWith(pluginPrefix) ? onDiskPlugin : onDiskMeta).get(fileKey(target));
         if (!disk || path.dirname(disk) === path.dirname(target)) continue;
         const [have, want] = [disk, target].map((p) => path.relative(repo, path.dirname(p)).replace(/\\/g, '/'));
         badDirs.set(have, want);
@@ -1170,6 +1299,33 @@ export async function main(argv, io = { out: console.log, err: console.error, st
         if (wanted.has(fileKey(file))) continue;
         fs.rmSync(file);
         io.out(`deleted tests/golden/${adapter.id}/${path.relative(dir, file).replace(/\\/g, '/')}`);
+      }
+    }
+    if (withPlugin) {
+      const wantedPlugin = new Set();
+      for (const f of pluginFiles) {
+        const target = path.join(repo, ...f.path.split('/'));
+        const underPlugin = f.path.startsWith(pluginPrefix);
+        if (underPlugin) wantedPlugin.add(fileKey(target));
+        const disk = (underPlugin ? onDiskPlugin : onDiskMeta).get(fileKey(target));
+        if (disk && disk !== target) {
+          const tmp = `${disk}.orc-rename-${process.pid}`;
+          fs.renameSync(disk, tmp);
+          fs.renameSync(tmp, target);
+          io.out(`renamed ${path.relative(repo, disk).replace(/\\/g, '/')} -> ${f.path}`);
+        }
+        if (fs.existsSync(target) && samePluginContent(target, f.content)) {
+          io.out(`unchanged ${f.path}`);
+          continue;
+        }
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, f.content);
+        io.out(`wrote ${f.path}`);
+      }
+      for (const file of walkFiles(pluginDir).sort()) {
+        if (wantedPlugin.has(fileKey(file))) continue;
+        fs.rmSync(file);
+        io.out(`deleted ${PLUGIN_DIR}/${path.relative(pluginDir, file).replace(/\\/g, '/')}`);
       }
     }
     return 0;
