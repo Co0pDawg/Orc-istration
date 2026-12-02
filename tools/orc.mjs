@@ -573,7 +573,14 @@ export async function buildPluginFiles(repo) {
   const licensePath = path.join(repo, 'LICENSE');
   if (!fs.existsSync(licensePath)) throw new Error('plugin: LICENSE is missing');
   const license = read(licensePath);
-  const files = buildPlugin({ adapter, roles, models, agentsMd, procedures, reviewFiles, license });
+  // The plugin's version is the checkout's release version, so `release --apply` is followed by `golden`.
+  let version;
+  try {
+    version = JSON.parse(read(path.join(repo, 'package.json'))).version;
+  } catch (e) {
+    throw new Error(`plugin: package.json could not be read for the plugin version (${e instanceof Error ? e.message : String(e)})`);
+  }
+  const files = buildPlugin({ adapter, roles, models, agentsMd, procedures, reviewFiles, license, version });
   // The directory listing icon: a binary file copied byte for byte (content is a Buffer).
   const iconPath = path.join(repo, ...PLUGIN_ICON_SOURCE.split('/'));
   if (!fs.existsSync(iconPath)) throw new Error(`plugin: ${PLUGIN_ICON_SOURCE} is missing`);

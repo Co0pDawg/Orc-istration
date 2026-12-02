@@ -1,5 +1,6 @@
 {
   "name": "orc",
+  "version": "0.1.0",
   "description": "Spec-first build loop (builder and refuter) and multi-lane pre-PR review panel for Claude Code.",
   "author": {
     "name": "Co0pDawg"

@@ -775,12 +775,16 @@ test('CLI: check includes releaseProblems only when package.json has a version k
   for (const p of ['core', 'models.json', 'adapters', 'tools/lib', 'tests/golden', 'review', 'LICENSE', '.claude-plugin', 'plugins']) {
     fs.cpSync(path.join(REPO, p), path.join(copy, p), { recursive: true });
   }
-  // No package.json: check passes as before.
-  assert.strictEqual((await run(['check', '--repo', copy])).code, 0);
+  // No package.json: no release problem, but the plugin needs its version, so check fails on that alone.
+  const noPkg = await run(['check', '--repo', copy]);
+  assert.strictEqual(noPkg.code, 1);
+  assert.deepStrictEqual(noPkg.err.split('\n').filter(Boolean).map((l) => /package\.json could not be read for the plugin version/.test(l)), [true]);
 
-  // Unversioned package.json: check still passes.
+  // Unversioned package.json: no release problem either; the plugin version is the one failure.
   fs.writeFileSync(path.join(copy, 'package.json'), '{"name":"fixture"}\n');
-  assert.strictEqual((await run(['check', '--repo', copy])).code, 0);
+  const noVersion = await run(['check', '--repo', copy]);
+  assert.strictEqual(noVersion.code, 1);
+  assert.deepStrictEqual(noVersion.err.split('\n').filter(Boolean).map((l) => /package\.json needs a version in X\.Y\.Z form/.test(l)), [true]);
 
   // F2: unparseable package.json is a FAIL problem naming the file and error, not a skip.
   fs.writeFileSync(path.join(copy, 'package.json'), '{not-valid-json');
