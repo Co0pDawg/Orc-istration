@@ -754,14 +754,18 @@ export async function runAutomerge({
         return refuse(`after marking ready: ${recheckFailure}; PR returned to draft`, draftNext);
       }
       const rm = removePendingRow(logFile, pendingRow);
-      const stateSuffix = secondState === 'OPEN' ? '; PR was already ready and stays ready' : '';
+      // This run did not mark the PR ready, so a draft here means someone else changed it during the wait.
+      const secondIsDraft = secondView.ok ? secondView.value.isDraft : undefined;
+      const becameDraft = secondState === 'OPEN' && secondIsDraft === true;
+      const recheckText = becameDraft ? `PR #${pr} was ready and is now a draft (changed outside this run)` : recheckFailure;
+      const stateSuffix = secondState === 'OPEN' && secondIsDraft === false ? '; PR was already ready and stays ready' : '';
       if (!rm.ok) {
         return refuse(
-          `on re-check: ${recheckFailure}${stateSuffix}, but could not remove pending row from ${logFile}: ${rm.error}`,
+          `on re-check: ${recheckText}${stateSuffix}, but could not remove pending row from ${logFile}: ${rm.error}`,
           pendingNext,
         );
       }
-      return refuse(`on re-check: ${recheckFailure}${stateSuffix}`, defaultNext);
+      return refuse(`on re-check: ${recheckText}${stateSuffix}`, defaultNext);
     }
 
     // Apply step 6: run gh pr merge.

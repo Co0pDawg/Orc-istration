@@ -82,6 +82,11 @@ function runHook(hook) {
     };
     fs.appendFileSync(hook.snapshot, JSON.stringify(snap) + '\\n');
   }
+  if (hook.appendRow) {
+    const logFile = path.join(process.env.ORC_DATA_DIR, 'log', 'automerge.md');
+    fs.mkdirSync(path.dirname(logFile), { recursive: true });
+    fs.appendFileSync(logFile, hook.appendRow);
+  }
   if (hook.corruptGitConfig) {
     fs.writeFileSync(path.join(process.cwd(), '.git', 'config'), '[remote "origin"\\n');
   }
@@ -1248,6 +1253,106 @@ test('gh pr ready failure: checks state,isDraft, runs --undo only when open and 
   assert.match(r5.out, /^REFUSED: gh pr ready failed: lost response; could not confirm draft state \(network down\); pending row kept in /);
   assert.strictEqual(fReadyViewFail.ghCalls().some((c) => c.includes('--undo')), false);
   assert.strictEqual(countMerges(fs.readFileSync(fReadyViewFail.logFile, 'utf8')), 1);
+});
+
+test('the count is taken again under the lock: a row added after the first read refuses before any GitHub write', () => {
+  const f = createFixture({ config: { version: 1, autoMerge: { tier: 'light', limit: 3 } } });
+  fs.mkdirSync(path.dirname(f.logFile), { recursive: true });
+  fs.writeFileSync(
+    f.logFile,
+    [
+      LOG_HEADER,
+      '2026-12-01T10:00:00-05:00 | o/r | #1 | 1111111 | 1 paths | merge | merged | ok1',
+      '2026-12-02T10:00:00-05:00 | o/r | #2 | 2222222 | 1 paths | merge | merged | ok2',
+    ].join('\n') + '\n',
+  );
+  // Another run takes the last slot between this run's first read (2 of 3) and its lock.
+  f.setScenario({
+    view: passingPr(f.headSha, { isDraft: true }),
+    onFirstView: { appendRow: '2026-12-03T10:00:00-05:00 | o/r | #9 | 9999999 | 1 paths | merge | pending | other run\n' },
+  });
+  const r = f.runCli(['--pr', '3', '--refuter', 'ACCEPT', '--apply']);
+  assert.strictEqual(r.code, 1);
+  assert.match(r.out, /^REFUSED: trial limit reached: 3 of 3 merges logged in .*automerge\.md/);
+  assert.deepStrictEqual(f.ghCalls(), [['pr', 'view', '3', '--json', PR_VIEW_FIELDS]], 'no pr ready or pr merge');
+  assert.strictEqual(countMerges(fs.readFileSync(f.logFile, 'utf8')), 3, 'no row added by this run');
+  assert.strictEqual(fs.existsSync(f.lockFile), false, 'lock released');
+});
+
+test('second view fails and the undo fails too: the pending row is kept and the output says so', () => {
+  const f = createFixture();
+  f.setScenario({
+    view: passingPr(f.headSha, { isDraft: true }),
+    secondViewExit: 1,
+    secondViewStderr: 'network down\n',
+    undoExit: 1,
+    undoStderr: 'undo refused\n',
+  });
+  const r = f.runCli(['--pr', '72', '--refuter', 'ACCEPT', '--apply']);
+  assert.strictEqual(r.code, 1);
+  assert.match(
+    r.out,
+    /^REFUSED: after marking ready: gh pr view failed: network down; returning PR to draft also failed: undo refused; pending row kept in .*automerge\.md/,
+  );
+  assert.match(r.err, /^next: returning PR #72 to draft failed; check PR #72 on GitHub/m);
+  assert.doesNotMatch(r.out + r.err, /stays a draft/);
+  assert.strictEqual(countMerges(fs.readFileSync(f.logFile, 'utf8')), 1, 'pending row kept');
+  assert.strictEqual(fs.existsSync(f.lockFile), false, 'lock released');
+});
+
+test('a PR that was ready and is a draft at the second view is reported as changed outside this run', () => {
+  const f = createFixture();
+  f.setScenario({
+    view: passingPr(f.headSha, { isDraft: false }),
+    secondView: passingPr(f.headSha, { isDraft: true }),
+  });
+  const r = f.runCli(['--pr', '74', '--refuter', 'ACCEPT', '--apply']);
+  assert.strictEqual(r.code, 1);
+  assert.strictEqual(r.out.trim(), 'REFUSED: on re-check: PR #74 was ready and is now a draft (changed outside this run)');
+  assert.doesNotMatch(r.out, /stays ready|still a draft/);
+  assert.match(r.err, /^next: PR #74 was not changed by this run/m);
+  assert.strictEqual(f.ghCalls().some((c) => c[1] === 'ready' || c[1] === 'merge'), false, 'no GitHub write');
+  assert.strictEqual(countMerges(fs.readFileSync(f.logFile, 'utf8')), 0, 'pending row removed');
+});
+
+test('a merge call that exited 0 is never described as a failed merge', () => {
+  // Exit 0, then CLOSED: the row is removed.
+  const fClosed = createFixture();
+  fClosed.setScenario({
+    view: passingPr(fClosed.headSha, { isDraft: true }),
+    finalView: { state: 'CLOSED', headRefOid: fClosed.headSha },
+  });
+  const rClosed = fClosed.runCli(['--pr', '75', '--refuter', 'ACCEPT', '--apply']);
+  assert.strictEqual(rClosed.code, 1);
+  assert.strictEqual(rClosed.out.trim(), 'REFUSED: gh pr merge exited 0; PR #75 is CLOSED');
+  assert.strictEqual(countMerges(fs.readFileSync(fClosed.logFile, 'utf8')), 0);
+
+  // Exit 0, then the state read fails: the row is kept.
+  const fErr = createFixture();
+  fErr.setScenario({
+    view: passingPr(fErr.headSha, { isDraft: true }),
+    finalViewExit: 1,
+    finalViewStderr: 'network down\n',
+  });
+  const rErr = fErr.runCli(['--pr', '76', '--refuter', 'ACCEPT', '--apply']);
+  assert.strictEqual(rErr.code, 1);
+  assert.strictEqual(rErr.out.trim(), 'REFUSED: gh pr merge exited 0; could not confirm the state of PR #76: network down');
+  assert.strictEqual(countMerges(fs.readFileSync(fErr.logFile, 'utf8')), 1);
+
+  // Exit 0, then invalid JSON: the row is kept.
+  const fJson = createFixture();
+  fJson.setScenario({
+    view: passingPr(fJson.headSha, { isDraft: true }),
+    finalViewRaw: 'not json\n',
+  });
+  const rJson = fJson.runCli(['--pr', '77', '--refuter', 'ACCEPT', '--apply']);
+  assert.strictEqual(rJson.code, 1);
+  assert.strictEqual(
+    rJson.out.trim(),
+    'REFUSED: gh pr merge exited 0; could not confirm the state of PR #77: gh pr view returned invalid JSON',
+  );
+  assert.strictEqual(countMerges(fs.readFileSync(fJson.logFile, 'utf8')), 1);
+  for (const r of [rClosed, rErr, rJson]) assert.doesNotMatch(r.out, /merge failed/);
 });
 
 test('second full view after pr ready: differing CI, base, files, or isDraft still true undoes and refuses; MERGED skips undo', () => {
