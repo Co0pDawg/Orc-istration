@@ -11,7 +11,7 @@ Versions follow [Semantic Versioning](https://semver.org/): while the version is
 
 ### Added
 
-- Opt-in `automerge` CLI command (`autoMerge` in `~/.orc/config.json`, off by default) that marks a draft pull request ready and merges it only for Light-tier (tests and docs only) diffs with green CI on HEAD inside the owner's trial limit, logging every merge to `~/.orc/log/automerge.md`.
+- Opt-in `automerge` CLI command (`autoMerge` in `~/.orc/config.json`, off by default) that marks a draft pull request ready and merges it only for Light-tier (tests and docs only) diffs that are mergeable with green CI (at least one succeeded check) on HEAD inside the owner's trial limit, reserving a `pending` row under an exclusive lock before any GitHub write, re-checking after marking ready, and updating `~/.orc/log/automerge.md` to `merged` only when GitHub confirms the merge at that head.
 - Claude Code plugin (`orc` in `plugins/orc/`, via `/plugin marketplace add Co0pDawg/Orc-istration` and `/plugin install orc@orc-istration`): self-contained plugin shipping `/orc:build-loop`, `/orc:pre-pr-review`, nine `orc:`-prefixed agents (`builder`, `refuter`, and the seven `review-*` roles) and the `review/` files without changing `~/.claude/CLAUDE.md` or existing agents, kept in sync by `golden` and `check`. Its `plugin.json` version follows `package.json`, and its agents leave out the live-board instructions (the plugin has no board).
 
 ## [0.1.0] - 2026-11-30

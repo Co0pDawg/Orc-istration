@@ -154,6 +154,7 @@ For a timeboxed build, such as a live AI-assisted interview exercise, ask for "a
 - **[Routine skills](docs/method.md#routine-skills):** `board`, `brief` and `wrap-up` wrap the steps every orchestrated task repeats.
 - **[Fewer permission prompts](docs/method.md#fewer-permission-prompts-claude-code) (Claude Code):** the `orc-permissions` skill adds the allow rules a task needs, and never loosens a `deny` or `ask` rule.
 - **[Unattended issue queue](docs/method.md#unattended-issue-queue-claude-code) (Claude Code):** `orc queue run` works through labelled GitHub issues overnight, one headless session per issue and a draft PR for each one that commits a change. It is not a sandbox; the backstops are an author allow-list, branch protection and your review.
+- **[Opt-in Light-tier auto-merge](docs/cli.md#method-tooling):** `orc automerge` is opt-in and off by default (`autoMerge` in `~/.orc/config.json`), merges tests-and-docs changes only once CI is green and the PR is mergeable, and caps itself to a trial of 10 merges logged in `~/.orc/log/automerge.md`.
 - **[The cost log](docs/method.md#the-cost-log) and [the anomaly log](docs/method.md#the-anomaly-log):** one record per task with a row per dispatch, and one line per oddity that becomes a rule only when it repeats.
 - **[The CLI](docs/cli.md):** every command is `node tools/orc.mjs <command>` (written `orc` above), and `help` lists them.
 

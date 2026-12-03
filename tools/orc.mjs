@@ -12,7 +12,7 @@ import { sha256, diskHash, loadManifest, writeManifest, safeRel, escapes } from 
 import { knownTools, validateModels } from './lib/models.mjs';
 import { briefTemplate, lintBrief, parseMarchingOrders } from './lib/brief.mjs';
 import { reviewTier } from './lib/reviewtier.mjs';
-import { runAutomerge, AUTOMERGE_USAGE, METHODS as AUTOMERGE_METHODS } from './lib/automerge.mjs';
+import { runAutomerge, AUTOMERGE_USAGE, METHODS as AUTOMERGE_METHODS, MAX_SETTLE_MS, sanitizeRefuter, parseSettleMs } from './lib/automerge.mjs';
 import { prSize } from './lib/prsize.mjs';
 import { textCheck } from './lib/textcheck.mjs';
 import { pollUntil } from './lib/poll.mjs';
@@ -1913,8 +1913,13 @@ export async function main(argv, io = { out: console.log, err: console.error, st
     if (!AUTOMERGE_METHODS.includes(method)) {
       return fail(`automerge: --method must be ${AUTOMERGE_METHODS.join(', ')}, got ${method}`);
     }
-    if (typeof opt.refuter !== 'string' || !opt.refuter.trim()) {
+    const refuter = typeof opt.refuter === 'string' ? sanitizeRefuter(opt.refuter) : '';
+    if (!refuter) {
       return fail('automerge: --refuter must not be empty');
+    }
+    const settleMs = parseSettleMs(process.env);
+    if (Number.isNaN(settleMs)) {
+      return fail(`automerge: ORC_AUTOMERGE_SETTLE_MS must be a whole number from 0 to ${MAX_SETTLE_MS}, got ${process.env.ORC_AUTOMERGE_SETTLE_MS}`);
     }
     let cfg;
     try {
@@ -1923,14 +1928,15 @@ export async function main(argv, io = { out: console.log, err: console.error, st
       return fail(e instanceof Error ? e.message : String(e));
     }
     (cfg.warnings ?? []).forEach((w) => io.err(`WARN ${w}`));
-    const r = runAutomerge({
+    const r = await runAutomerge({
       pr: Number(opt.pr),
-      refuter: opt.refuter,
+      refuter,
       base: opt.base ?? 'origin/main',
       repoDir: path.resolve(opt['repo-dir'] ?? process.cwd()),
       method,
       apply: Boolean(opt.apply),
       cfg,
+      settleMs,
       now: () => isoNow(io.now ? io.now() : new Date()),
     });
     io.out(r.line);
