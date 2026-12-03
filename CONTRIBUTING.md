@@ -109,7 +109,7 @@ Every user-facing pull request adds a line under `## [Unreleased]` in `CHANGELOG
 To cut a release:
 
 1. Preview: `node tools/orc.mjs release <patch|minor|major>` (or an explicit `X.Y.Z`) and review the notes.
-2. Apply: `node tools/orc.mjs release <patch|minor|major> --apply` (updates `CHANGELOG.md` then `package.json`; never runs git).
+2. Apply: `node tools/orc.mjs release <patch|minor|major> --apply` (updates `CHANGELOG.md` then `package.json`; never runs git). Then run `node tools/orc.mjs golden`: the plugin's `plugins/orc/.claude-plugin/plugin.json` takes its `version` from `package.json`, and `check` fails until it is regenerated.
 3. Commit both files on a branch off `main` and open a draft pull request titled `Release vX.Y.Z`.
 4. Merge the pull request into `main`: `.github/workflows/release.yml` validates the files, finds the commit on `main` that set `version` in `package.json`, creates the `vX.Y.Z` tag there and publishes the GitHub Release from that changelog section. If a published release already exists it exits 0; if a draft release exists for `vX.Y.Z` it fails asking you to publish or delete the draft and re-run; if the `vX.Y.Z` tag already exists on another commit it fails naming both commits so you can move or delete the tag and re-run; a retry (such as a later changelog-only push after a failed release) still tags the commit that set `version`, not the retry push: the workflow walks back along `main` while `package.json` still parses to that version, so a commit that only re-indents the file does not move the target. The workflow has no concurrency group, so each run publishes the version its own checkout holds and two releases merged close together both publish.
 

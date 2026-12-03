@@ -1587,7 +1587,7 @@ test('board-reminder.ps1 keys on CLAUDE.md Board line and stays silent without i
 
 test('models validation rejects bad ids, tiers, efforts and values in both files; check reports it', async () => {
   const copy = tempDir('models');
-  for (const p of ['core', 'models.json', 'adapters', 'tools/lib', 'tests/golden', 'review', 'LICENSE', '.claude-plugin', 'plugins']) {
+  for (const p of ['core', 'models.json', 'adapters', 'tools/lib', 'tests/golden', 'review', 'LICENSE', 'package.json', 'CHANGELOG.md', '.claude-plugin', 'plugins']) {
     fs.cpSync(path.join(REPO, p), path.join(copy, p), { recursive: true });
   }
   const base = JSON.parse(fs.readFileSync(path.join(REPO, 'models.json'), 'utf8'));
@@ -2008,7 +2008,7 @@ test('R6: install options are remembered; plain status and install reuse them; -
 // A temp copy of the repo with its goldens, for the golden command.
 function goldenRepo(name) {
   const copy = tempDir(name);
-  for (const p of ['core', 'models.json', 'adapters', 'tools/lib', 'tests/golden', 'review', 'LICENSE', '.claude-plugin', 'plugins']) {
+  for (const p of ['core', 'models.json', 'adapters', 'tools/lib', 'tests/golden', 'review', 'LICENSE', 'package.json', 'CHANGELOG.md', '.claude-plugin', 'plugins']) {
     fs.cpSync(path.join(REPO, p), path.join(copy, p), { recursive: true });
   }
   return copy;

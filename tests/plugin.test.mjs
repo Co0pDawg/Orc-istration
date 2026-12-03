@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parse, normalizeEol, isGenerated } from '../tools/lib/frontmatter.mjs';
 import { parseMarchingOrders } from '../tools/lib/brief.mjs';
-import { pluginSourceOf, MIN_README_WORDS } from '../tools/lib/plugin.mjs';
+import { pluginSourceOf, MIN_README_WORDS, withoutBoard } from '../tools/lib/plugin.mjs';
 import { PROCEDURES } from '../core/procedures.mjs';
 import { main, buildPluginFiles, pluginProblems, isOrcGenerated } from '../tools/orc.mjs';
 
@@ -38,7 +38,7 @@ async function run(argv) {
 
 function copyBaseRepo(name) {
   const copy = tempDir(name);
-  for (const p of ['core', 'models.json', 'adapters', 'tools/lib', 'tests/golden', 'review', 'LICENSE']) {
+  for (const p of ['core', 'models.json', 'adapters', 'tools/lib', 'tests/golden', 'review', 'LICENSE', 'package.json', 'CHANGELOG.md']) {
     fs.cpSync(path.join(REPO, p), path.join(copy, p), { recursive: true });
   }
   return copy;
@@ -108,11 +108,12 @@ test('plugin build: exact file list from real roles, review/ and LICENSE, determ
     }
   }
 
-  // Every plugin agent matches the Claude Code golden agent verbatim and carries no generated marker.
+  // Every plugin agent is the Claude Code golden agent without its board instructions, and carries no generated marker.
   for (const name of realRoleNames) {
     const content = byPath.get(`plugins/orc/agents/${name}.md`);
     const golden = read(path.join(REPO, 'tests', 'golden', 'claude-code', '.claude', 'agents', `${name}.md`));
-    assert.strictEqual(content, golden, `plugins/orc/agents/${name}.md matches claude-code golden`);
+    assert.strictEqual(content, withoutBoard(golden, name), `plugins/orc/agents/${name}.md matches claude-code golden without the board`);
+    assert.doesNotMatch(content, /localhost|board.js|ORC_BOARD_PORT|Board progress|^BOARD: /im, `plugins/orc/agents/${name}.md has no board instructions`);
     assert.strictEqual(isOrcGenerated(content), false, `plugins/orc/agents/${name}.md carries no marker`);
   }
 
@@ -144,13 +145,13 @@ test('plugin build: exact file list from real roles, review/ and LICENSE, determ
   assert.deepStrictEqual(builtCopy.map((f) => [f.path, f.content]), files.map((f) => [f.path, f.content]));
 });
 
-test('plugin.json, marketplace.json and plugin README: exact schema, standard folders, no version/agents/skills', async () => {
+test('plugin.json, marketplace.json and plugin README: exact schema, version from package.json, standard folders, no agents/skills', async () => {
   const files = await buildPluginFiles(REPO);
   const byPath = new Map(files.map((f) => [f.path, f.content]));
   const pj = JSON.parse(byPath.get('plugins/orc/.claude-plugin/plugin.json'));
   const mj = JSON.parse(byPath.get('.claude-plugin/marketplace.json'));
 
-  assert.deepStrictEqual(Object.keys(pj).sort(), ['author', 'description', 'homepage', 'keywords', 'license', 'name', 'repository']);
+  assert.deepStrictEqual(Object.keys(pj).sort(), ['author', 'description', 'homepage', 'keywords', 'license', 'name', 'repository', 'version']);
   assert.strictEqual(pj.name, 'orc');
   assert.ok(typeof pj.description === 'string' && pj.description.trim().length > 0);
   assert.deepStrictEqual(pj.author, { name: 'Co0pDawg' });
@@ -159,7 +160,7 @@ test('plugin.json, marketplace.json and plugin README: exact schema, standard fo
   assert.strictEqual(pj.homepage, 'https://github.com/Co0pDawg/Orc-istration');
   assert.strictEqual(pj.repository, 'https://github.com/Co0pDawg/Orc-istration');
   assert.deepStrictEqual(pj.keywords, ['orchestration', 'code-review', 'multi-agent', 'subagents']);
-  assert.strictEqual(Object.hasOwn(pj, 'version'), false, 'no version field so every commit updates');
+  assert.strictEqual(pj.version, JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')).version, 'version comes from package.json');
   assert.strictEqual(Object.hasOwn(pj, 'agents'), false, 'no agents field: standard agents/ folder loads by default');
   assert.strictEqual(Object.hasOwn(pj, 'skills'), false, 'no skills field: standard skills/ folder loads by default');
 
@@ -538,4 +539,32 @@ test('the tier models in the skills and README come from models.json; staging na
   for (const text of [loop, review, readme]) assert.ok(!/\bopus\b/.test(text), 'no hard-coded opus');
   assert.match(byPath.get('plugins/orc/agents/review-checklist-explorer.md'), /^model: haiku$/m);
   assert.ok(review.includes('launch only selected agents, `orc:review-code-explorer` first when it is selected'), review);
+});
+
+test('plugin agents drop the board instructions, and a board line left behind fails the build', async () => {
+  const files = await buildPluginFiles(REPO);
+  for (const f of files) {
+    if (Buffer.isBuffer(f.content)) continue;
+    assert.doesNotMatch(f.content, /localhost/, `${f.path}: no localhost address ships in the plugin`);
+  }
+  const refuter = files.find((f) => f.path === 'plugins/orc/agents/refuter.md').content;
+  assert.ok(refuter.includes('The only writes are the throwaway mutation worktree (removed before you report) and the scratch file.'), refuter);
+  const builder = files.find((f) => f.path === 'plugins/orc/agents/builder.md').content;
+  assert.ok(!builder.includes('loses the board tool'), builder);
+  // The guard: board text the stripping does not know about stops the build.
+  assert.throws(() => withoutBoard('Rules:\n- Post progress to http://localhost:8377.\n', 'x'), /agent x still holds board instructions/);
+  assert.strictEqual(withoutBoard('a\n\nBoard progress (when):\n- one\n- two\n\nOutput:\nBOARD: n lines\nend\n', 'y'), 'a\n\nOutput:\nend\n');
+});
+
+test('the plugin version comes from package.json; a missing or malformed one fails check and golden', async () => {
+  const copy = copyBaseRepo('plugin-version');
+  fs.writeFileSync(path.join(copy, 'package.json'), JSON.stringify({ name: 'x', version: '2.3.4' }));
+  const byPath = new Map((await buildPluginFiles(copy)).map((f) => [f.path, f.content]));
+  assert.strictEqual(JSON.parse(byPath.get('plugins/orc/.claude-plugin/plugin.json')).version, '2.3.4');
+  fs.writeFileSync(path.join(copy, 'package.json'), JSON.stringify({ name: 'x', version: 'next' }));
+  await assert.rejects(() => buildPluginFiles(copy), /package.json needs a version in X.Y.Z form/);
+  fs.rmSync(path.join(copy, 'package.json'));
+  const chk = await run(['check', '--repo', copy]);
+  assert.strictEqual(chk.code, 1);
+  assert.match(chk.err, /package.json could not be read for the plugin version/);
 });

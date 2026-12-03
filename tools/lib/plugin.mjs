@@ -68,6 +68,7 @@ export const PLUGIN_ICON_PATH = `${PLUGIN_DIR}/.claude-plugin/icon.png`;
 
 export function pluginSourceOf(file) {
   if (file.path === PLUGIN_ICON_PATH) return { src: PLUGIN_ICON_SOURCE, those: false };
+  if (file.path === `${PLUGIN_DIR}/.claude-plugin/plugin.json`) return { src: 'package.json (version) / tools/lib/plugin.mjs', those: true };
   if (file.role) return { src: `core/roles/${file.role}.md`, those: false };
   if (file.path.startsWith(`${PLUGIN_DIR}/review/`)) {
     return { src: `review/${file.path.slice(`${PLUGIN_DIR}/review/`.length)}`, those: false };
@@ -196,8 +197,41 @@ function renderPluginReadme(roleNames, { high, mid }) {
   ].join('\n');
 }
 
+// The plugin has no board: its build-loop skill always writes `BOARD: none`. A role's board instructions (a local
+// `http://localhost:<port>` backend and the board CLI) are dead text there, and the plugin directory's scan reads them,
+// beside the skill's `$ARGUMENTS`, as a credential leaving the machine. Drop the "Board progress" paragraph, the
+// report's BOARD line and the sentences that point at them.
+export function withoutBoard(content, name) {
+  const lines = content.split('\n');
+  const out = [];
+  let skipping = false;
+  for (const line of lines) {
+    if (line.startsWith('Board progress (')) {
+      skipping = true;
+      continue;
+    }
+    if (skipping) {
+      if (line.trim() === '') skipping = false;
+      continue;
+    }
+    if (/^BOARD: /.test(line)) continue;
+    out.push(line);
+  }
+  const text = out
+    .join('\n')
+    .replace(', the scratch file and board progress, below.', ' and the scratch file.')
+    .replace(' The role keeps them because in Claude Code a role without every capability gets a tool allowlist and loses the board tool.', '');
+  if (/localhost|board\.js|ORC_BOARD_PORT|Board progress/i.test(text)) {
+    throw new Error(`plugin: agent ${name} still holds board instructions after stripping; update withoutBoard in tools/lib/plugin.mjs`);
+  }
+  return text;
+}
+
 // Returns the deterministic list of `{path, content}` (repo-relative, forward slashes, LF) for the Claude Code plugin.
-export function buildPlugin({ adapter, roles, models, agentsMd, procedures, reviewFiles, license }) {
+export function buildPlugin({ adapter, roles, models, agentsMd, procedures, reviewFiles, license, version }) {
+  if (typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)) {
+    throw new Error(`plugin: package.json needs a version in X.Y.Z form (got ${JSON.stringify(version)})`);
+  }
   if (!adapter || adapter.id !== 'claude-code') throw new Error('plugin: claude-code adapter is required');
   const tiers = models?.['claude-code'];
   if (!tiers) throw new Error('plugin: claude-code: no entry in models.json');
@@ -223,7 +257,7 @@ export function buildPlugin({ adapter, roles, models, agentsMd, procedures, revi
     const tierModel = tiers[role.tier];
     if (!tierModel) throw new Error(`plugin: claude-code: no model for tier ${role.tier} (${role.name})`);
     const rendered = adapter.renderAgent(role, tierModel);
-    return { path: `${PLUGIN_DIR}/agents/${role.name}.md`, content: normalizeEol(rendered.content), role: role.name };
+    return { path: `${PLUGIN_DIR}/agents/${role.name}.md`, content: withoutBoard(normalizeEol(rendered.content), role.name), role: role.name };
   });
   const tierNames = tierModels(tiers);
   const buildLoopSkill = renderBuildLoopSkill(agentsMd, tierNames);
@@ -233,6 +267,7 @@ export function buildPlugin({ adapter, roles, models, agentsMd, procedures, revi
     .map((f) => ({ path: `${PLUGIN_DIR}/review/${f.path}`, content: normalizeEol(f.content) }));
   const pluginJson = {
     name: PLUGIN_NAME,
+    version,
     description: PLUGIN_DESCRIPTION,
     author: { name: 'Co0pDawg' },
     license: 'MIT',

@@ -176,7 +176,7 @@ test('antigravity rejects a 30 KB rulebook', async () => {
 test('check passes on the repo and fails on a differing, a missing and a stale golden file', async () => {
   assert.equal((await run(['check'])).code, 0);
   const copy = tempDir('check');
-  for (const p of ['core', 'models.json', 'adapters', 'tools/lib', 'tests/golden', 'review', 'LICENSE', '.claude-plugin', 'plugins']) {
+  for (const p of ['core', 'models.json', 'adapters', 'tools/lib', 'tests/golden', 'review', 'LICENSE', 'package.json', 'CHANGELOG.md', '.claude-plugin', 'plugins']) {
     fs.cpSync(path.join(REPO, p), path.join(copy, p), { recursive: true });
   }
   assert.equal((await run(['check', '--repo', copy])).code, 0);
