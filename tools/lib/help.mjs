@@ -114,7 +114,7 @@ export const HELP = {
   },
   automerge: {
     repo: true,
-    summary: 'Mark a PR ready and merge it only when autoMerge is set in ~/.orc/config.json, the diff is Light-eligible, CI is green on HEAD and the trial limit is not used up (off by default; dry run without --apply)',
+    summary: 'Mark a PR ready and merge it only when autoMerge is set in ~/.orc/config.json, both the local diff and GitHub\'s PR file list are Light-eligible, CI is green on HEAD and the trial limit is not used up (off by default; dry run without --apply)',
     synopsis: 'automerge --pr <n> --refuter "<text>" [--base <ref>] [--repo-dir <dir>] [--method merge|squash|rebase] [--apply]',
     options: {
       '--pr <n>': 'the pull request number (positive integer; required)',

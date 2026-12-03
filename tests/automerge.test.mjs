@@ -13,6 +13,7 @@ import {
   LOG_HEADER,
   countMerges,
   baseBranchName,
+  evaluateFiles,
   evaluateChecks,
   sanitizeRefuter,
   repoLabel,
@@ -53,6 +54,17 @@ const argv = process.argv.slice(2);
 fs.appendFileSync(process.env.AUTOMERGE_GH_LOG, JSON.stringify(argv) + '\\n');
 const sc = JSON.parse(fs.readFileSync(process.env.AUTOMERGE_GH_SCENARIO, 'utf8'));
 if (argv[0] === 'pr' && argv[1] === 'view') {
+  if (
+    argv[3] === '--json' &&
+    argv[4] === 'state' &&
+    (sc.afterView !== undefined || sc.afterViewExit !== undefined || sc.afterViewRaw !== undefined)
+  ) {
+    if (sc.afterViewStderr) process.stderr.write(sc.afterViewStderr);
+    if (sc.afterViewExit !== undefined && sc.afterViewExit !== 0) process.exit(sc.afterViewExit);
+    if (sc.afterViewRaw !== undefined) { process.stdout.write(sc.afterViewRaw); process.exit(0); }
+    process.stdout.write(JSON.stringify(sc.afterView) + '\\n');
+    process.exit(0);
+  }
   if (sc.viewStderr) process.stderr.write(sc.viewStderr);
   if (sc.viewExit !== undefined && sc.viewExit !== 0) process.exit(sc.viewExit);
   if (sc.viewRaw !== undefined) { process.stdout.write(sc.viewRaw); process.exit(0); }
@@ -101,10 +113,19 @@ function passingRollup() {
   ];
 }
 
+const VIEW_JSON_FIELDS = 'state,isDraft,headRefOid,baseRefName,statusCheckRollup,files,changedFiles';
+
+// Real file entry shape captured from `gh pr view 81 --json files,changedFiles`.
+function ghFile(filePath, { additions = 1, deletions = 0, changeType = 'MODIFIED' } = {}) {
+  return { path: filePath, additions, deletions, changeType };
+}
+
 // Real draft PR with CI still running (data precondition fixture).
 function runningDraftPr(headRefOid) {
   return {
     baseRefName: 'main',
+    changedFiles: 1,
+    files: [ghFile('docs/notes.md', { additions: 1, deletions: 1 })],
     headRefOid,
     isDraft: true,
     state: 'OPEN',
@@ -119,6 +140,8 @@ function runningDraftPr(headRefOid) {
 function passingPr(headRefOid, overrides = {}) {
   return {
     baseRefName: 'main',
+    changedFiles: 1,
+    files: [ghFile('docs/notes.md')],
     headRefOid,
     isDraft: true,
     state: 'OPEN',
@@ -173,8 +196,13 @@ function createFixture({
   const ghLog = path.join(root, 'gh-calls.jsonl');
   const ghScenario = path.join(root, 'gh-scenario.json');
   fs.writeFileSync(ghScript, GH_STUB);
+  const defaultFiles = Object.keys(branchFiles ?? {}).map((p) => ghFile(p));
   const setScenario = (sc) => fs.writeFileSync(ghScenario, JSON.stringify(sc));
-  setScenario(scenario ?? { view: passingPr(headSha) });
+  setScenario(
+    scenario ?? {
+      view: passingPr(headSha, defaultFiles.length ? { files: defaultFiles, changedFiles: defaultFiles.length } : {}),
+    },
+  );
 
   const ghCalls = () =>
     fs.existsSync(ghLog)
@@ -249,6 +277,7 @@ test('pure helpers: countMerges, baseBranchName, evaluateChecks, sanitizeRefuter
   assert.match(fourBad.reason, /c1 \(FAILURE\), c2 \(QUEUED\), c3 \(ERROR\) and 1 more/);
 
   assert.strictEqual(sanitizeRefuter('ACCEPT\nmutation | ok\r\ndone'), 'ACCEPT mutation   ok done');
+  assert.strictEqual(sanitizeRefuter('ACCEPT\twith\u001b[31mcolor'), 'ACCEPT with [31mcolor');
   assert.strictEqual(repoLabel('https://github.com/Co0pDawg/Orc-istration.git', '/tmp/foo'), 'Co0pDawg/Orc-istration');
   assert.strictEqual(repoLabel('git@github.com:Co0pDawg/Orc-istration.git', '/tmp/foo'), 'Co0pDawg/Orc-istration');
   assert.strictEqual(repoLabel('', '/tmp/sample-folder'), 'sample-folder');
@@ -268,6 +297,108 @@ test('pure helpers: countMerges, baseBranchName, evaluateChecks, sanitizeRefuter
   );
   assert.strictEqual(line.includes('\n'), false);
   assert.strictEqual(line.split(' | ').length, 7);
+});
+
+test('evaluateFiles: real Light/non-Light paths, PR #81 shape, truncation, renames, missing/malformed fields', () => {
+  // Real Light paths (data precondition).
+  assert.deepStrictEqual(
+    evaluateFiles({
+      changedFiles: 4,
+      files: [
+        ghFile('README.md', { changeType: 'MODIFIED' }),
+        ghFile('docs/cli.md', { changeType: 'ADDED' }),
+        ghFile('tests/orc.test.mjs', { changeType: 'DELETED' }),
+        ghFile('CHANGELOG.md', { changeType: 'MODIFIED' }),
+      ],
+    }),
+    { ok: true, count: 4 },
+  );
+
+  // Real PR #81 shape (data precondition): must read as not Light because of core/AGENTS.md.
+  const pr81 = {
+    changedFiles: 9,
+    files: [
+      ghFile('CHANGELOG.md', { additions: 1, deletions: 0, changeType: 'MODIFIED' }),
+      ghFile('core/AGENTS.md', { additions: 1, deletions: 1, changeType: 'MODIFIED' }),
+      ghFile('tests/golden/antigravity/.gemini/AGENTS.md', { additions: 1, deletions: 1, changeType: 'MODIFIED' }),
+      ghFile('tests/golden/claude-code/.claude/CLAUDE.md', { additions: 1, deletions: 1, changeType: 'MODIFIED' }),
+      ghFile('tests/golden/claude-code/.claude/AGENTS.md', { additions: 1, deletions: 1, changeType: 'MODIFIED' }),
+      ghFile('tests/golden/codex/.codex/AGENTS.md', { additions: 1, deletions: 1, changeType: 'MODIFIED' }),
+      ghFile('tests/golden/cursor/.cursor/rules/orc.mdc', { additions: 1, deletions: 1, changeType: 'MODIFIED' }),
+      ghFile('tests/golden/gemini-cli/.gemini/GEMINI.md', { additions: 1, deletions: 1, changeType: 'MODIFIED' }),
+      ghFile('tests/golden/github-copilot/.github/copilot-instructions.md', { additions: 1, deletions: 1, changeType: 'MODIFIED' }),
+    ],
+  };
+  const r81 = evaluateFiles(pr81);
+  assert.strictEqual(r81.ok, false);
+  assert.match(r81.reason, /^not tests or docs on GitHub: core\/AGENTS\.md/);
+
+  // Real non-Light paths (data precondition).
+  for (const nonLight of [
+    '.github/workflows/test.yml',
+    'package.json',
+    'tools/guard.mjs',
+    'core/AGENTS.md',
+    'orchestration/wrap-up.md',
+    'models.json',
+  ]) {
+    const r = evaluateFiles({ changedFiles: 1, files: [ghFile(nonLight)] });
+    assert.strictEqual(r.ok, false, nonLight);
+    assert.strictEqual(r.reason, `not tests or docs on GitHub: ${nonLight}`);
+  }
+
+  // More than 3 non-Light paths truncate with "and N more".
+  const fiveNonLight = evaluateFiles({
+    changedFiles: 5,
+    files: [
+      ghFile('.github/workflows/test.yml'),
+      ghFile('package.json'),
+      ghFile('tools/guard.mjs'),
+      ghFile('core/AGENTS.md'),
+      ghFile('models.json'),
+    ],
+  });
+  assert.strictEqual(fiveNonLight.ok, false);
+  assert.strictEqual(
+    fiveNonLight.reason,
+    'not tests or docs on GitHub: .github/workflows/test.yml, package.json, tools/guard.mjs and 2 more',
+  );
+
+  // RENAMED and COPIED hide the old path and are refused.
+  assert.deepStrictEqual(
+    evaluateFiles({ changedFiles: 1, files: [ghFile('docs/notes.md', { changeType: 'RENAMED' })] }),
+    { ok: false, reason: 'renamed or copied on GitHub: docs/notes.md; cannot check its old path' },
+  );
+  assert.deepStrictEqual(
+    evaluateFiles({ changedFiles: 1, files: [ghFile('docs/notes.md', { changeType: 'COPIED' })] }),
+    { ok: false, reason: 'renamed or copied on GitHub: docs/notes.md; cannot check its old path' },
+  );
+
+  // Missing or unknown changeType refuses.
+  assert.strictEqual(
+    evaluateFiles({ changedFiles: 1, files: [{ path: 'README.md', additions: 1, deletions: 0 }] }).ok,
+    false,
+  );
+  assert.strictEqual(
+    evaluateFiles({ changedFiles: 1, files: [ghFile('README.md', { changeType: 'CHANGED' })] }).ok,
+    false,
+  );
+
+  // Truncated or mismatched counts, missing/invalid fields.
+  assert.deepStrictEqual(
+    evaluateFiles({ changedFiles: 120, files: [ghFile('README.md')] }),
+    { ok: false, reason: 'GitHub lists 1 of 120 changed files; too large to check' },
+  );
+  assert.strictEqual(evaluateFiles({ changedFiles: 1, files: [ghFile('README.md'), ghFile('docs/cli.md')] }).ok, false);
+  assert.strictEqual(evaluateFiles({ changedFiles: 0, files: [] }).ok, false);
+  assert.strictEqual(evaluateFiles({ changedFiles: 1.5, files: [ghFile('README.md')] }).ok, false);
+  assert.strictEqual(evaluateFiles({ changedFiles: '1', files: [ghFile('README.md')] }).ok, false);
+  assert.strictEqual(evaluateFiles({ files: [ghFile('README.md')] }).ok, false);
+  assert.strictEqual(evaluateFiles({ changedFiles: 1 }).ok, false);
+  assert.strictEqual(evaluateFiles({ changedFiles: 1, files: 'README.md' }).ok, false);
+  assert.strictEqual(evaluateFiles({ changedFiles: 1, files: [null] }).ok, false);
+  assert.strictEqual(evaluateFiles({ changedFiles: 1, files: [{ changeType: 'MODIFIED' }] }).ok, false);
+  assert.strictEqual(evaluateFiles({ changedFiles: 1, files: [ghFile('   ')] }).ok, false);
 });
 
 // ---------- checks 1..4 (before gh) ----------
@@ -474,9 +605,108 @@ test('dry run on a passing PR runs only gh pr view, writes no log, and prints EL
   );
   assert.match(r.err, /^next: rerun with --apply/m);
   assert.deepStrictEqual(f.ghCalls(), [
-    ['pr', 'view', '42', '--json', 'state,isDraft,headRefOid,baseRefName,statusCheckRollup'],
+    ['pr', 'view', '42', '--json', VIEW_JSON_FIELDS],
   ]);
   assert.strictEqual(fs.existsSync(path.join(f.data, 'log', 'automerge.md')), false, 'dry run writes no log');
+});
+
+test('GitHub file list check refuses non-Light, prompt, renamed, missing/malformed files and preserves local count on ELIGIBLE', () => {
+  // Refuter reproduction: local main has an unpushed tools/guard.mjs commit; branch off main edits only README.md,
+  // so `--base main` is Light locally while GitHub's PR file list includes tools/guard.mjs.
+  const repro = createFixture({ branchFiles: {} });
+  git(repro.repo, 'switch', '-q', 'main');
+  fs.mkdirSync(path.join(repro.repo, 'tools'), { recursive: true });
+  fs.writeFileSync(path.join(repro.repo, 'tools', 'guard.mjs'), '// unpushed product change\n');
+  git(repro.repo, 'add', '-A');
+  git(repro.repo, 'commit', '-q', '-m', 'unpushed product on local main');
+  git(repro.repo, 'switch', '-q', '-c', 'feat/readme-only');
+  fs.writeFileSync(path.join(repro.repo, 'README.md'), 'docs change only\n');
+  git(repro.repo, 'add', '-A');
+  git(repro.repo, 'commit', '-q', '-m', 'docs only');
+  const reproHead = git(repro.repo, 'rev-parse', 'HEAD').trim();
+  repro.setScenario({
+    view: passingPr(reproHead, {
+      baseRefName: 'main',
+      changedFiles: 2,
+      files: [ghFile('tools/guard.mjs', { changeType: 'ADDED' }), ghFile('README.md')],
+    }),
+  });
+  const rRepro = repro.runCli(['--pr', '82', '--base', 'main', '--refuter', 'ACCEPT']);
+  assert.strictEqual(rRepro.code, 1);
+  assert.strictEqual(rRepro.out.trim(), 'REFUSED: not tests or docs on GitHub: tools/guard.mjs');
+
+  const f = createFixture();
+
+  // Prompt path in GitHub files (core/AGENTS.md).
+  f.setScenario({
+    view: passingPr(f.headSha, {
+      changedFiles: 2,
+      files: [ghFile('CHANGELOG.md'), ghFile('core/AGENTS.md')],
+    }),
+  });
+  let r = f.runCli(['--pr', '81', '--refuter', 'ACCEPT']);
+  assert.strictEqual(r.code, 1);
+  assert.strictEqual(r.out.trim(), 'REFUSED: not tests or docs on GitHub: core/AGENTS.md');
+
+  // files missing.
+  const noFiles = passingPr(f.headSha);
+  delete noFiles.files;
+  f.setScenario({ view: noFiles });
+  r = f.runCli(['--pr', '83', '--refuter', 'ACCEPT']);
+  assert.strictEqual(r.code, 1);
+  assert.strictEqual(r.out.trim(), 'REFUSED: gh pr view returned invalid files');
+
+  // files not an array.
+  f.setScenario({ view: passingPr(f.headSha, { files: { path: 'docs/notes.md' } }) });
+  r = f.runCli(['--pr', '84', '--refuter', 'ACCEPT']);
+  assert.strictEqual(r.code, 1);
+  assert.strictEqual(r.out.trim(), 'REFUSED: gh pr view returned invalid files');
+
+  // Entry with no path.
+  f.setScenario({ view: passingPr(f.headSha, { files: [{ additions: 1, deletions: 0, changeType: 'MODIFIED' }] }) });
+  r = f.runCli(['--pr', '85', '--refuter', 'ACCEPT']);
+  assert.strictEqual(r.code, 1);
+  assert.strictEqual(r.out.trim(), 'REFUSED: gh pr view returned a file entry without a path');
+
+  // changedFiles larger than files.length (gh truncates at 100 files).
+  f.setScenario({ view: passingPr(f.headSha, { changedFiles: 105, files: [ghFile('docs/notes.md')] }) });
+  r = f.runCli(['--pr', '86', '--refuter', 'ACCEPT']);
+  assert.strictEqual(r.code, 1);
+  assert.strictEqual(r.out.trim(), 'REFUSED: GitHub lists 1 of 105 changed files; too large to check');
+
+  // changedFiles missing.
+  const noCount = passingPr(f.headSha);
+  delete noCount.changedFiles;
+  f.setScenario({ view: noCount });
+  r = f.runCli(['--pr', '87', '--refuter', 'ACCEPT']);
+  assert.strictEqual(r.code, 1);
+  assert.strictEqual(r.out.trim(), 'REFUSED: gh pr view returned invalid changedFiles');
+
+  // RENAMED entry refused.
+  f.setScenario({ view: passingPr(f.headSha, { files: [ghFile('docs/notes.md', { changeType: 'RENAMED' })] }) });
+  r = f.runCli(['--pr', '88', '--refuter', 'ACCEPT']);
+  assert.strictEqual(r.code, 1);
+  assert.strictEqual(r.out.trim(), 'REFUSED: renamed or copied on GitHub: docs/notes.md; cannot check its old path');
+
+  // Missing changeType refused.
+  f.setScenario({ view: passingPr(f.headSha, { files: [{ path: 'docs/notes.md', additions: 1, deletions: 0 }] }) });
+  r = f.runCli(['--pr', '89', '--refuter', 'ACCEPT']);
+  assert.strictEqual(r.code, 1);
+  assert.match(r.out, /^REFUSED: unknown changeType on GitHub for docs\/notes\.md \(missing\); cannot check its old path/);
+
+  // ELIGIBLE path count stays the local count (1 local changed path vs 3 Light paths on GitHub).
+  f.setScenario({
+    view: passingPr(f.headSha, {
+      changedFiles: 3,
+      files: [ghFile('docs/notes.md'), ghFile('README.md'), ghFile('CHANGELOG.md')],
+    }),
+  });
+  r = f.runCli(['--pr', '90', '--refuter', 'ACCEPT']);
+  assert.strictEqual(r.code, 0, r.err);
+  assert.strictEqual(
+    r.out.trim(),
+    'ELIGIBLE: PR #90 (1 changed paths, all tests or docs; 6 checks passed); rerun with --apply to mark it ready and merge',
+  );
 });
 
 test('--apply on a draft runs pr ready then pr merge with --match-head-commit, logs one line, and a second merge reports 2 of limit', () => {
@@ -489,7 +719,7 @@ test('--apply on a draft runs pr ready then pr merge with --match-head-commit, l
   assert.strictEqual(r1.out.trim(), 'MERGED: PR #42 (1 of 3 trial merges)');
   assert.match(r1.err, /^next: /m);
   assert.deepStrictEqual(f.ghCalls(), [
-    ['pr', 'view', '42', '--json', 'state,isDraft,headRefOid,baseRefName,statusCheckRollup'],
+    ['pr', 'view', '42', '--json', VIEW_JSON_FIELDS],
     ['pr', 'ready', '42'],
     ['pr', 'merge', '42', '--merge', '--match-head-commit', f.headSha],
   ]);
@@ -514,8 +744,9 @@ test('--apply on a draft runs pr ready then pr merge with --match-head-commit, l
   assert.strictEqual(parts1[5], 'merge');
   assert.strictEqual(parts1[6], 'ACCEPT mutated   killed');
 
-  // Second merge with --method squash reports 2 of 3 and appends one more line without repeating header.
-  const r2 = f.runCli(['--pr', '43', '--refuter', 'ACCEPT second', '--method', 'squash', '--apply']);
+  // Second merge with --method squash reports 2 of 3 and appends one more line without repeating header,
+  // and replaces tab and ESC control characters in --refuter with spaces.
+  const r2 = f.runCli(['--pr', '43', '--refuter', 'ACCEPT\tsecond\u001b[32mok', '--method', 'squash', '--apply']);
   assert.strictEqual(r2.code, 0, r2.err);
   assert.strictEqual(r2.out.trim(), 'MERGED: PR #43 (2 of 3 trial merges)');
   const allCalls = f.ghCalls();
@@ -529,7 +760,11 @@ test('--apply on a draft runs pr ready then pr merge with --match-head-commit, l
   ]);
   const lines2 = fs.readFileSync(logFile, 'utf8').trim().split('\n');
   assert.strictEqual(lines2.length, 3);
-  assert.strictEqual(lines2[2].split(' | ')[5], 'squash');
+  const parts2 = lines2[2].split(' | ');
+  assert.strictEqual(parts2[5], 'squash');
+  assert.strictEqual(parts2[6], 'ACCEPT second [32mok');
+  assert.strictEqual(lines2[2].includes('\t'), false);
+  assert.strictEqual(lines2[2].includes('\u001b'), false);
 });
 
 test('--apply on a non-draft PR skips pr ready and falls back to folder name when there is no GitHub origin', () => {
@@ -539,7 +774,7 @@ test('--apply on a non-draft PR skips pr ready and falls back to folder name whe
   assert.strictEqual(r.code, 0, r.err);
   assert.strictEqual(r.out.trim(), 'MERGED: PR #50 (1 of 3 trial merges)');
   assert.deepStrictEqual(f.ghCalls(), [
-    ['pr', 'view', '50', '--json', 'state,isDraft,headRefOid,baseRefName,statusCheckRollup'],
+    ['pr', 'view', '50', '--json', VIEW_JSON_FIELDS],
     ['pr', 'merge', '50', '--rebase', '--match-head-commit', f.headSha],
   ]);
   const logLines = fs.readFileSync(path.join(f.data, 'log', 'automerge.md'), 'utf8').trim().split('\n');
@@ -554,9 +789,10 @@ test('failed merge undoes pr ready only when this run marked it ready, and write
   assert.strictEqual(r1.code, 1);
   assert.strictEqual(r1.out.trim(), 'REFUSED: merge failed: Pull request is not mergeable; PR returned to draft');
   assert.deepStrictEqual(f1.ghCalls(), [
-    ['pr', 'view', '60', '--json', 'state,isDraft,headRefOid,baseRefName,statusCheckRollup'],
+    ['pr', 'view', '60', '--json', VIEW_JSON_FIELDS],
     ['pr', 'ready', '60'],
     ['pr', 'merge', '60', '--merge', '--match-head-commit', f1.headSha],
+    ['pr', 'view', '60', '--json', 'state'],
     ['pr', 'ready', '60', '--undo'],
   ]);
   assert.strictEqual(fs.existsSync(path.join(f1.data, 'log', 'automerge.md')), false);
@@ -567,6 +803,7 @@ test('failed merge undoes pr ready only when this run marked it ready, and write
     view: passingPr(f2.headSha, { isDraft: true }),
     mergeExit: 1,
     mergeStderr: 'head mismatch\n',
+    afterView: { state: 'OPEN' },
     undoExit: 1,
     undoStderr: 'rate limited\n',
   });
@@ -574,15 +811,21 @@ test('failed merge undoes pr ready only when this run marked it ready, and write
   assert.strictEqual(r2.code, 1);
   assert.strictEqual(r2.out.trim(), 'REFUSED: merge failed: head mismatch; returning PR to draft also failed: rate limited');
 
-  // Non-draft PR: merge fails -> pr ready --undo must NOT run.
+  // Non-draft PR: merge fails and follow-up view says OPEN -> pr ready --undo must NOT run.
   const f3 = createFixture();
-  f3.setScenario({ view: passingPr(f3.headSha, { isDraft: false }), mergeExit: 1, mergeStderr: 'merge conflict\n' });
+  f3.setScenario({
+    view: passingPr(f3.headSha, { isDraft: false }),
+    mergeExit: 1,
+    mergeStderr: 'merge conflict\n',
+    afterView: { state: 'OPEN' },
+  });
   const r3 = f3.runCli(['--pr', '62', '--refuter', 'ACCEPT', '--apply']);
   assert.strictEqual(r3.code, 1);
   assert.strictEqual(r3.out.trim(), 'REFUSED: merge failed: merge conflict');
   assert.deepStrictEqual(f3.ghCalls(), [
-    ['pr', 'view', '62', '--json', 'state,isDraft,headRefOid,baseRefName,statusCheckRollup'],
+    ['pr', 'view', '62', '--json', VIEW_JSON_FIELDS],
     ['pr', 'merge', '62', '--merge', '--match-head-commit', f3.headSha],
+    ['pr', 'view', '62', '--json', 'state'],
   ]);
   assert.strictEqual(fs.existsSync(path.join(f3.data, 'log', 'automerge.md')), false);
 
@@ -593,9 +836,81 @@ test('failed merge undoes pr ready only when this run marked it ready, and write
   assert.strictEqual(r4.code, 1);
   assert.strictEqual(r4.out.trim(), 'REFUSED: gh pr ready failed: forbidden');
   assert.deepStrictEqual(f4.ghCalls(), [
-    ['pr', 'view', '63', '--json', 'state,isDraft,headRefOid,baseRefName,statusCheckRollup'],
+    ['pr', 'view', '63', '--json', VIEW_JSON_FIELDS],
     ['pr', 'ready', '63'],
   ]);
+});
+
+test('merge call exits non-zero: follow-up view MERGED logs and skips --undo; failed/invalid/other view refuses without --undo', () => {
+  // Follow-up view reports MERGED -> logs one line, prints MERGED, exits 0, never calls --undo.
+  const fMerged = createFixture();
+  fMerged.setScenario({
+    view: passingPr(fMerged.headSha, { isDraft: true }),
+    mergeExit: 1,
+    mergeStderr: 'unexpected EOF\n',
+    afterView: { state: 'MERGED' },
+  });
+  const rMerged = fMerged.runCli(['--pr', '64', '--refuter', 'ACCEPT', '--apply']);
+  assert.strictEqual(rMerged.code, 0, rMerged.err);
+  assert.strictEqual(rMerged.out.trim(), 'MERGED: PR #64 (1 of 3 trial merges)');
+  assert.deepStrictEqual(fMerged.ghCalls(), [
+    ['pr', 'view', '64', '--json', VIEW_JSON_FIELDS],
+    ['pr', 'ready', '64'],
+    ['pr', 'merge', '64', '--merge', '--match-head-commit', fMerged.headSha],
+    ['pr', 'view', '64', '--json', 'state'],
+  ]);
+  const logLines = fs.readFileSync(path.join(fMerged.data, 'log', 'automerge.md'), 'utf8').trim().split('\n');
+  assert.strictEqual(logLines.length, 2, 'header plus one merge line');
+  assert.strictEqual(logLines[1].split(' | ')[2], '#64');
+
+  // Follow-up view fails -> refuses with "could not confirm", writes no log, never calls --undo.
+  const fFail = createFixture();
+  fFail.setScenario({
+    view: passingPr(fFail.headSha, { isDraft: true }),
+    mergeExit: 1,
+    mergeStderr: 'connection reset\n',
+    afterViewExit: 1,
+    afterViewStderr: 'network down\n',
+  });
+  const rFail = fFail.runCli(['--pr', '65', '--refuter', 'ACCEPT', '--apply']);
+  assert.strictEqual(rFail.code, 1);
+  assert.strictEqual(rFail.out.trim(), 'REFUSED: merge failed: connection reset; could not confirm the state of PR #65');
+  assert.match(rFail.err, /^next: check PR #65 on GitHub.*record it by hand in .*automerge\.md/m);
+  assert.deepStrictEqual(fFail.ghCalls(), [
+    ['pr', 'view', '65', '--json', VIEW_JSON_FIELDS],
+    ['pr', 'ready', '65'],
+    ['pr', 'merge', '65', '--merge', '--match-head-commit', fFail.headSha],
+    ['pr', 'view', '65', '--json', 'state'],
+  ]);
+  assert.strictEqual(fs.existsSync(path.join(fFail.data, 'log', 'automerge.md')), false);
+
+  // Follow-up view returns non-JSON -> same "could not confirm" refusal, no log, never calls --undo.
+  const fBadJson = createFixture();
+  fBadJson.setScenario({
+    view: passingPr(fBadJson.headSha, { isDraft: true }),
+    mergeExit: 1,
+    mergeStderr: 'timeout\n',
+    afterViewRaw: 'not json\n',
+  });
+  const rBadJson = fBadJson.runCli(['--pr', '66', '--refuter', 'ACCEPT', '--apply']);
+  assert.strictEqual(rBadJson.code, 1);
+  assert.strictEqual(rBadJson.out.trim(), 'REFUSED: merge failed: timeout; could not confirm the state of PR #66');
+  assert.strictEqual(fBadJson.ghCalls().some((c) => c.includes('--undo')), false);
+  assert.strictEqual(fs.existsSync(path.join(fBadJson.data, 'log', 'automerge.md')), false);
+
+  // Follow-up view reports CLOSED (another state) -> same "could not confirm" refusal, no log, never calls --undo.
+  const fClosed = createFixture();
+  fClosed.setScenario({
+    view: passingPr(fClosed.headSha, { isDraft: true }),
+    mergeExit: 1,
+    mergeStderr: 'already closed\n',
+    afterView: { state: 'CLOSED' },
+  });
+  const rClosed = fClosed.runCli(['--pr', '67', '--refuter', 'ACCEPT', '--apply']);
+  assert.strictEqual(rClosed.code, 1);
+  assert.strictEqual(rClosed.out.trim(), 'REFUSED: merge failed: already closed; could not confirm the state of PR #67');
+  assert.strictEqual(fClosed.ghCalls().some((c) => c.includes('--undo')), false);
+  assert.strictEqual(fs.existsSync(path.join(fClosed.data, 'log', 'automerge.md')), false);
 });
 
 test('merge succeeded but log write failed prints MERGED ... but not logged and exits 1', () => {

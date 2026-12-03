@@ -101,6 +101,7 @@ This repo is a standalone checkout that installs into each tool's home folder; n
 - `tests/bench.test.mjs`: `bench list`, `run` and `report` through a stub `claude`, over the replay cases in `tests/fixtures/bench/` (format: `orchestration/bench.md`).
 - `tests/queue.test.mjs`: `queue list` and `run` through stub `gh` and `claude` executables and real git against a temp repo with a local bare origin: eligibility, outcomes, markers and retries, the lock, the push routes and the allow rules.
 - `tests/release.test.mjs`: `tools/lib/release.mjs` (`parseVersion`, `compareVersions`, `bumpVersion`, `parseChangelog`, `releaseProblems`, `baseChangelogProblems`, `releaseNotes`, `cutRelease`), the `version`, `--version`, `release` and `check` CLI flows, and validation of the real `package.json` and `CHANGELOG.md`.
+- `tests/automerge.test.mjs`: `automerge` through a fake `gh` (`ORC_TOOL_BIN_GH`), temp `ORC_DATA_DIR` and real temp git repos: config opt-in, trial limit, clean tree, local-diff and GitHub file-list tier checks, CI rollup evaluation, dry run vs `--apply`, merge-failure state confirmation and `--undo`, log sanitising, and usage errors.
 
 ## Changelog and releases
 

@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { orcHome } from './config.mjs';
 import { resolveExecutable } from './dispatch.mjs';
 import { parseGithubRemote } from './queue.mjs';
-import { reviewTier, uncommitted, changedPaths } from './reviewtier.mjs';
+import { reviewTier, uncommitted, changedPaths, isLightPath } from './reviewtier.mjs';
 
 export const AUTOMERGE_USAGE =
   'usage: automerge --pr <n> --refuter "<text>" [--base <ref>] [--repo-dir <dir>] [--method merge|squash|rebase] [--apply]';
@@ -15,6 +15,7 @@ export const METHODS = ['merge', 'squash', 'rebase'];
 export const LOG_HEADER = 'time | repo | pr | commit | paths | method | refuter';
 
 const PASSING_CONCLUSIONS = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
+const ALLOWED_CHANGE_TYPES = new Set(['ADDED', 'MODIFIED', 'DELETED']);
 const SHA_RE = /^[0-9a-f]{40,64}$/i;
 const COMMAND_TIMEOUT_MS = 60 * 1000;
 
@@ -58,6 +59,65 @@ export function baseBranchName(base, remotes = ['origin']) {
     if (raw.startsWith(`${r}/`)) return raw.slice(r.length + 1);
   }
   return raw;
+}
+
+// Evaluates GitHub's files and changedFiles fields. Fails closed on missing or malformed entries,
+// truncated or mismatched counts, renamed/copied/missing/unknown changeType, and any non-Light path.
+export function evaluateFiles(prData) {
+  if (!prData || typeof prData !== 'object' || Array.isArray(prData)) {
+    return { ok: false, reason: 'gh pr view returned invalid files' };
+  }
+  const files = Object.hasOwn(prData, 'files') ? prData.files : undefined;
+  if (!Array.isArray(files)) {
+    return { ok: false, reason: 'gh pr view returned invalid files' };
+  }
+  const changedFiles = Object.hasOwn(prData, 'changedFiles') ? prData.changedFiles : undefined;
+  if (typeof changedFiles !== 'number' || !Number.isSafeInteger(changedFiles) || changedFiles < 1) {
+    return { ok: false, reason: 'gh pr view returned invalid changedFiles' };
+  }
+  if (files.length !== changedFiles) {
+    return {
+      ok: false,
+      reason:
+        files.length < changedFiles
+          ? `GitHub lists ${files.length} of ${changedFiles} changed files; too large to check`
+          : `GitHub lists ${files.length} of ${changedFiles} changed files; count does not match`,
+    };
+  }
+  const deciding = [];
+  for (const entry of files) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      return { ok: false, reason: 'gh pr view returned invalid file entry' };
+    }
+    const filePath = Object.hasOwn(entry, 'path') ? entry.path : undefined;
+    if (typeof filePath !== 'string' || !filePath.trim()) {
+      return { ok: false, reason: 'gh pr view returned a file entry without a path' };
+    }
+    const changeType = Object.hasOwn(entry, 'changeType') ? entry.changeType : undefined;
+    if (changeType === 'RENAMED' || changeType === 'COPIED') {
+      return { ok: false, reason: `renamed or copied on GitHub: ${filePath}; cannot check its old path` };
+    }
+    if (typeof changeType !== 'string' || !ALLOWED_CHANGE_TYPES.has(changeType)) {
+      const kind = typeof changeType === 'string' && changeType ? changeType : 'missing';
+      return {
+        ok: false,
+        reason: `unknown changeType on GitHub for ${filePath} (${kind}); cannot check its old path`,
+      };
+    }
+    if (!isLightPath(filePath)) {
+      deciding.push(filePath);
+    }
+  }
+  if (deciding.length) {
+    const more = deciding.length > 3 ? ` and ${deciding.length - 3} more` : '';
+    return {
+      ok: false,
+      reason: `not tests or docs on GitHub: ${deciding.slice(0, 3).join(', ')}${more}`,
+      total: files.length,
+      failed: deciding.length,
+    };
+  }
+  return { ok: true, count: files.length };
 }
 
 // Evaluates GitHub's statusCheckRollup array. Fails closed on empty rollups, unknown check types, unknown statuses,
@@ -234,7 +294,7 @@ export function runAutomerge({ pr, refuter, base = 'origin/main', repoDir, metho
   }
   const viewRes = runGh(
     gh,
-    ['pr', 'view', String(pr), '--json', 'state,isDraft,headRefOid,baseRefName,statusCheckRollup'],
+    ['pr', 'view', String(pr), '--json', 'state,isDraft,headRefOid,baseRefName,statusCheckRollup,files,changedFiles'],
     { cwd: dir, env },
   );
   if (viewRes.error || viewRes.status !== 0) {
@@ -278,6 +338,10 @@ export function runAutomerge({ pr, refuter, base = 'origin/main', repoDir, metho
   if (prHead.toLowerCase() !== localHead.toLowerCase()) {
     return refuse(`PR #${pr} head ${prHead.slice(0, 7)} does not match local HEAD ${localHead.slice(0, 7)}; the branch must be pushed and checked out`);
   }
+  const ghFiles = evaluateFiles(prData);
+  if (!ghFiles.ok) {
+    return refuse(ghFiles.reason);
+  }
 
   // 6. CI.
   const ci = evaluateChecks(prData.statusCheckRollup);
@@ -307,17 +371,37 @@ export function runAutomerge({ pr, refuter, base = 'origin/main', repoDir, metho
   const mergeRes = runGh(gh, ['pr', 'merge', String(pr), `--${method}`, '--match-head-commit', prHead], { cwd: dir, env });
   if (mergeRes.error || mergeRes.status !== 0) {
     const why = errDetail(mergeRes);
-    if (markedReady) {
-      const undoRes = runGh(gh, ['pr', 'ready', String(pr), '--undo'], { cwd: dir, env });
-      if (undoRes.error || undoRes.status !== 0) {
-        return refuse(
-          `merge failed: ${why}; returning PR to draft also failed: ${errDetail(undoRes)}`,
-          `returning PR #${pr} to draft failed; check PR #${pr} on GitHub so it stays a draft for the owner`,
-        );
+    const stateRes = runGh(gh, ['pr', 'view', String(pr), '--json', 'state'], { cwd: dir, env });
+    let afterState = null;
+    if (!stateRes.error && stateRes.status === 0) {
+      try {
+        const parsed = JSON.parse(stateRes.stdout);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Object.hasOwn(parsed, 'state') && typeof parsed.state === 'string') {
+          afterState = parsed.state;
+        }
+      } catch {
+        // Unparseable JSON leaves afterState null so we refuse without running --undo.
       }
-      return refuse(`merge failed: ${why}; PR returned to draft`);
     }
-    return refuse(`merge failed: ${why}`);
+    if (afterState !== 'MERGED') {
+      if (afterState === 'OPEN') {
+        if (markedReady) {
+          const undoRes = runGh(gh, ['pr', 'ready', String(pr), '--undo'], { cwd: dir, env });
+          if (undoRes.error || undoRes.status !== 0) {
+            return refuse(
+              `merge failed: ${why}; returning PR to draft also failed: ${errDetail(undoRes)}`,
+              `returning PR #${pr} to draft failed; check PR #${pr} on GitHub so it stays a draft for the owner`,
+            );
+          }
+          return refuse(`merge failed: ${why}; PR returned to draft`);
+        }
+        return refuse(`merge failed: ${why}`);
+      }
+      return refuse(
+        `merge failed: ${why}; could not confirm the state of PR #${pr}`,
+        `check PR #${pr} on GitHub to see whether it merged and, if it did, record it by hand in ${logFile}`,
+      );
+    }
   }
 
   // Log the merge.
