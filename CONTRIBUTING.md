@@ -51,7 +51,7 @@ In Claude Code and Antigravity, the `ship-prompts` project skill walks this loop
 `node tools/orc.mjs help` lists every command; `help <command>` lists its options. The full reference is `docs/cli.md`.
 
 ## Traps
-- **A `~/.claude` checkout must not pull this layout.** The repo used to be checked out as `~/.claude`; `README.md` ("Moving off a `~/.claude` checkout") gives the exact seven-step migration order (clone elsewhere, configure `~/.orc/config.json`, delete the old tracked files `install` now owns, install from the clone, update hooks and timeline task, move logs and delete `~/.claude/.git` and `board.local.md`, run `doctor`).
+- **A `~/.claude` checkout must not pull this layout.** The repo used to be checked out as `~/.claude`; `docs/install.md` ("Moving off a `~/.claude` checkout") gives the exact seven-step migration order (clone elsewhere, configure `~/.orc/config.json`, delete the old tracked files `install` now owns, install from the clone, update hooks and timeline task, move logs and delete `~/.claude/.git` and `board.local.md`, run `doctor`).
 
 - **`.gitignore`.** Standard deny-list: `node_modules/`, `dist/`, `models.local.json`, `/board.local.md`, `CLAUDE.local.md`, `.env`, `.env.*`, `.orc/`, `orchestration/board/`, `orchestration/log/*` (except `TEMPLATE.md`), `.claude/*` (except `.claude/skills/ship-prompts/`), `.agents/*` (except `.agents/skills/ship-prompts/`) and editor/OS noise stay ignored so local state never gets staged.
 - **Review tier.** Editing `core/AGENTS.md`, `core/roles/`, root `roles/`, `agents/`, `commands/`, `AGENTS.md` / `CLAUDE.md`, `adapters/*.notes.md`, `adapters/<tool>/` (commands, skills), `profiles/`, `plugins/`, `.claude-plugin/`, `.claude/`, `.agents/`, any `SKILL.md`, `standards/`, `review/`, `workflows/`, `orchestration/{standards,sprint,board,brief,wrap-up}.md` or `orchestration/sprint/` makes `node tools/orc.mjs review-tier` say `Full`: prompts count as product, not docs.
@@ -119,11 +119,11 @@ Which bump: while the version is 0.x, use `minor` for a breaking change (a comma
 
 Every pull request that changes what a user sees or does updates the README and the wiki as part of the same change, not in a later docs pass. That covers a command, a flag, a role, a workflow, a skill, a mode, an install or restore step, a supported tool, or a limit that is added, changed or removed.
 
-- **README.md** is in this repo, so its edit goes in the same commit range as the change.
+- **README.md** is in this repo, so its edit goes in the same commit range as the change. The README is a summary: the full text of most sections lives in a `docs/` page it links to (`docs/install.md`, `docs/method.md`, `docs/tools-and-limits.md`, `docs/git-guard.md`, `docs/shared-state.md`, `docs/review-panel.md`, `docs/workflows.md`, `docs/repository-layout.md`, `docs/cli.md`), so update that page too.
 - **The wiki** is its own repo, `https://github.com/Co0pDawg/Orc-istration.wiki.git`. Clone it, edit the matching page (the Home page index says which page covers what), add any new page to `_Sidebar.md` and the Home page index, and keep the `Next: [[...]]` chain unbroken. Push the wiki once the pull request merges, so the wiki never describes unmerged work.
 - **The pull request description** carries a Docs line: the README sections and wiki pages updated, or `no user-facing change`. The pull request template asks for it.
-- **Reviewers and refuters** treat a stale README section or wiki page as a must-fix, the same as a stale `docs/cli.md` entry.
-- Evidence drawn from cost logs or other projects is anonymised before it goes in either place: the repo and the wiki are public.
+- **Reviewers and refuters** treat a stale README section, `docs/` page or wiki page as a must-fix.
+- Evidence drawn from cost logs or other projects is anonymised before it goes in either place: the repo and the wiki are public. The one exception is the author's name and the product it is used on, which the owner cleared for `README.md` only (the denylist test in `tests/orc.test.mjs` allows them there).
 
 ## Pull requests
 
