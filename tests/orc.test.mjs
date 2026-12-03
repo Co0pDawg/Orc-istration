@@ -531,6 +531,8 @@ test('no tracked text file holds a denylisted name or term', () => {
     /(^|[\s`'"(])\/Users\/[^/\s<]/,
     /(^|[\s`'"(])\/home\/[^/\s<]/,
   ];
+  // The owner cleared the first two terms (the author's name and the product it is used on) for the README only, 2026-12-02.
+  const cleared = new Map([['README.md', deny.slice(0, 2)]]);
   const files = spawnSync('git', ['ls-files', '-z'], { cwd: REPO, encoding: 'utf8' }).stdout.split('\0').filter(Boolean);
   assert.ok(files.length > 50, 'git ls-files listed the repo');
   const hits = [];
@@ -538,7 +540,7 @@ test('no tracked text file holds a denylisted name or term', () => {
     const buf = fs.readFileSync(path.join(REPO, f));
     if (buf.includes(0)) continue;
     buf.toString('utf8').split('\n').forEach((l, i) => {
-      for (const d of deny) if (d.test(l)) hits.push(`${f}:${i + 1}: ${d.source}`);
+      for (const d of deny) if (d.test(l) && !(cleared.get(f) || []).includes(d)) hits.push(`${f}:${i + 1}: ${d.source}`);
     });
   }
   assert.deepEqual(hits, []);
@@ -715,9 +717,9 @@ test('the checkout lookup is one sentence: wrappers, both adapters\' notes, the 
 
 test('no generated or tracked file still finds the checkout through the old environment variable or the Claude home', async () => {
   // Built from fragments so this file never holds them; the cost logs name neither. The one allowed line is the
-  // README migration note saying the variable is no longer read ([file, phrase the line must hold]).
+  // migration note in docs/install.md saying the variable is no longer read ([file, phrase the line must hold]).
   const needles = [['ORC', '_HOME'].join(''), ['else `~/', '.claude`'].join(''), ['`~/', '.claude` when'].join('')];
-  const allowed = [['README.md', `\`${needles[0]}\` is no longer read`]];
+  const allowed = [['docs/install.md', `\`${needles[0]}\` is no longer read`]];
   const hits = [];
   for (const f of trackedFiles()) {
     if (!fs.existsSync(path.join(REPO, f))) continue;

@@ -2,6 +2,45 @@
 
 The long reference for `node tools/orc.mjs`. `node tools/orc.mjs help` lists every command, and `node tools/orc.mjs help <command>` lists its options. The commands that read this checkout (`build`, `check`, `sync`, `golden`, `install`, `uninstall`, `status`, `brief`, `dispatch`, `doctor`, `version`, `release`, `hooks`, `corpus`, `bench` and `queue`) take `--repo <dir>` (default: the checkout running orc.mjs), and only their help lists it; for `standards` it names the project instead.
 
+## Command summary
+
+Every command is `node tools/orc.mjs <command>`. Options: `node tools/orc.mjs help <command>`.
+
+| Command | Purpose |
+|---|---|
+| `build` | Write every tool's generated files to `dist/<tool>/` (untracked), with sizes and gaps |
+| `check` | Check caps, `models.json`, the standards archive, golden parity with `tests/golden/<tool>/`, plugin parity with `.claude-plugin/marketplace.json` and `plugins/orc/`, and (when `package.json` has a version) the release and changelog checks |
+| `sync` | Rebuild and install every tool in `~/.orc/config.json` `activeTools` (same as `install --all`; dry run without `--apply`) |
+| `golden` | Regenerate `tests/golden/<tool>/`, and (for `all` or `claude-code`) the Claude Code plugin (`.claude-plugin/marketplace.json` and `plugins/orc/`) |
+| `install` | Install one tool's files (or, with `--all`, every active tool's) into a home folder (dry run without `--apply`); `--sprint-kit` adds the sprint skill, the git guard hook and a stack permission preset for Claude Code |
+| `uninstall` | Delete the files an install recorded (dry run without `--apply`); for a sprint kit, also remove its `settings.json` entries and restore what it replaced |
+| `status` | Compare an installed copy (or, with `--all`, every active tool's) with the current build (a sprint kit's `settings.json` entries included) |
+| `models` | Turn `agy models` output into a `models.local.json` fragment (Flash slugs without `--family`, or `--family <name>`) |
+| `brief` | Print or lint a marching-orders brief |
+| `review-tier` | Say whether a branch diff is Light-eligible or Full (prompt files, including `core/`, `adapters/<tool>/`, `.agents/`, `plugins/`, `.claude-plugin/`, `review/` and `workflows/`, count as product) |
+| `pr-size` | Size a PR diff for `workflows/peer-review.md`: product, test and doc lines, the score, the size tier and one `risk:` line per sensitive path |
+| `text-check` | Count a file's words and bytes and list its non-ASCII lines, exiting 1 over a limit (`workflows/draft-pr.md`) |
+| `poll` | Run a command without a shell every interval until its output matches, as `workflows/fix-ci.md` waits on a CI run |
+| `gate` | Rerun the brief's Must-verify test command fresh in a builder's worktree and print one PASS or FAIL line (PASS needs exit 0 and an unchanged tree), run before every refuter dispatch; `--shell` takes only the orchestrator's own command line, never a builder report |
+| `now` | Print the current local time as ISO 8601 with its offset, the board's timestamp |
+| `costlog` | Draft a cost log from the board |
+| `calibration` | Per-lane precision and recall of the review panel from its run logs |
+| `corpus` | List the review regression corpus, or score a panel report against one case |
+| `metrics` | Capture or report per-run review metrics from Claude Code transcripts (outside Claude Code, `capture` prints `skipped` and exits 0) |
+| `dispatch` | Run one role headlessly at its tier (Antigravity, Claude Code and Codex), on `--tool` or routed by `~/.orc/config.json` with fallback (`--prefer` puts a tool first); `--model` overrides the model. With `--via orca` (builder role only, from an agent session inside Orca; `--new-worktree <name>`, `--keep-open`; `--timeout` refused), start a supervised Orca worker and return once started so Orca wakes the calling agent with `worker_done` (Orca executable from `ORC_TOOL_BIN_ORCA`, `ORCA_CLI_COMMAND` or PATH — `orca-ide` on Linux, `orca` elsewhere; `binaries` is not read for Orca; routing and `--prefer` skip tools whose agent CLI does not resolve, while explicit `--tool` warns and lets Orca decide; the worker shares the calling agent's worktree unless `--new-worktree` is passed) |
+| `doctor` | Check `~/.orc`, each active tool (install state; for a tool with a headless recipe also its binary, `--version`, sign-in and headless models), the routing table and the board, without writing (`--json`) |
+| `version` | Print the checkout's version from `package.json` as bare `X.Y.Z` (also `--version` as the first argument) |
+| `release` | Check `package.json` and `CHANGELOG.md` (`check`), print release notes (`notes`), or cut a release (`<patch\|minor\|major\|X.Y.Z>`, dry run without `--apply`; never runs git) |
+| `bench` | Replay benchmark: run the builder and refuter on fixed cases (Claude Code), score them with tokens and cost, and compare variants |
+| `queue` | Unattended issue queue: run labelled GitHub issues by an allowed author headlessly (Claude Code) in one dedicated worktree, cleaned for each issue; the script pushes and opens a draft PR (dry run without `--apply`) |
+| `hooks` | Wire hooks into Claude Code's `settings.json` (default) or Antigravity's `hooks.json` (`--tool antigravity`, `--remove`; dry run without `--apply`) |
+| `standards` | List, show or detect archive coding standards, or compose a project's `STANDARDS.md` (dry run without `--apply`) |
+| `help` | List the commands, or one command's options |
+
+`brief lint`, `review-tier`, `gate`, `dispatch` and `release --apply` end with a `next:` line on stderr naming the step that outcome calls for ([Method tooling](#method-tooling)).
+
+CI (`.github/workflows/test.yml`) runs `npm test` and `check` on Ubuntu and Windows, and the worklog self-test on Windows.
+
 ## Regenerating the goldens
 
 `golden [--tool <id>|all]` (default `all`) regenerates `tests/golden/<tool>/` from the same build the golden test compares against: `models.json` only (no `models.local.json`), no profiles and no board line. With `--tool all` (the default) or `--tool claude-code`, it also regenerates the Claude Code plugin files (`.claude-plugin/marketplace.json`, plus self-contained `plugins/orc/` with `.claude-plugin/plugin.json`, `README.md`, `LICENSE`, `agents/*.md`, `skills/*/SKILL.md`, a copy of `review/` and `.claude-plugin/icon.png`; `plugin.json` takes its `version` from `package.json`, and the plugin's builder and refuter leave out their live-board instructions, a byte copy of `adapters/claude-code/plugin-icon.png`) from `models.json` only; `--tool <other>` does not touch the plugin. It prints `wrote`, `unchanged` or `deleted` per file, deletes any file under `tests/golden/<tool>/` or `plugins/orc/` the build no longer produces (leaving any other file under `plugins/` or `.claude-plugin/` untouched), and checks every target path for symlink or junction containment before writing or deleting anything (goldens included). When the build has errors it prints them, writes nothing and exits 1. Review the result with `git diff tests/golden plugins/orc .claude-plugin`.
