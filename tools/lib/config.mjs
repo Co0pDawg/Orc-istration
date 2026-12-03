@@ -9,8 +9,9 @@ import { readText } from './text.mjs';
 export const orcHome = (env = process.env) => (env.ORC_DATA_DIR?.trim() ? env.ORC_DATA_DIR : path.join(os.homedir(), '.orc'));
 export const configFile = (env = process.env) => path.join(orcHome(env), 'config.json');
 
-const KEYS = ['version', 'activeTools', 'setupCheckout', 'board', 'binaries', 'fallback', 'routing'];
+const KEYS = ['version', 'activeTools', 'setupCheckout', 'board', 'binaries', 'fallback', 'routing', 'autoMerge'];
 const BOARD_KEYS = ['url', 'repo'];
+const AUTOMERGE_KEYS = ['tier', 'limit'];
 const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const isText = (v) => typeof v === 'string' && v.trim() !== '';
 
@@ -125,6 +126,17 @@ export function validateConfig(config, { tools, roles, file }) {
         }
       }
       out.routing = kept;
+    }
+  }
+  if (Object.hasOwn(config, 'autoMerge')) {
+    const a = config.autoMerge;
+    if (!isObject(a)) problems.push('autoMerge: must be an object with tier and optional limit');
+    else {
+      for (const k of Object.keys(a)) if (!AUTOMERGE_KEYS.includes(k)) problems.push(`autoMerge: unknown key "${k}" (known: ${AUTOMERGE_KEYS.join(', ')})`);
+      if (!Object.hasOwn(a, 'tier') || a.tier !== 'light') problems.push('autoMerge.tier: must be "light"');
+      if (Object.hasOwn(a, 'limit') && (!Number.isInteger(a.limit) || a.limit < 1 || a.limit > 1000)) {
+        problems.push('autoMerge.limit: must be a whole number from 1 to 1000');
+      }
     }
   }
   if (problems.length) throw new Error(`${file}: ${problems.join('; ')}`);

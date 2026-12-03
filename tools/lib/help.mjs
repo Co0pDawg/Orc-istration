@@ -112,6 +112,19 @@ export const HELP = {
       '--repo-dir <dir>': 'the git repo to read (default the current folder)',
     },
   },
+  automerge: {
+    repo: true,
+    summary: 'Mark a PR ready and merge it only when autoMerge is set in ~/.orc/config.json, the diff is Light-eligible, CI is green on HEAD and the trial limit is not used up (off by default; dry run without --apply)',
+    synopsis: 'automerge --pr <n> --refuter "<text>" [--base <ref>] [--repo-dir <dir>] [--method merge|squash|rebase] [--apply]',
+    options: {
+      '--pr <n>': 'the pull request number (positive integer; required)',
+      '--refuter "<text>"': 'the orchestrator\'s refuter verdict and mutation evidence, recorded in ~/.orc/log/automerge.md (non-empty; required)',
+      '--base <ref>': 'the base to diff against and match against the PR base branch (default origin/main)',
+      '--repo-dir <dir>': 'the git repo to read (default the current folder)',
+      '--method <name>': 'merge method passed to gh pr merge: merge (default), squash or rebase',
+      '--apply': 'mark a draft PR ready, merge it with --match-head-commit and append one line to ~/.orc/log/automerge.md (without it, check only and write nothing)',
+    },
+  },
   'pr-size': {
     summary: 'Size a PR diff for workflows/peer-review.md: product, test and doc lines, the score and the size tier, then one risk: line per sensitive path',
     synopsis: 'pr-size --base <ref> --head <ref> [--sensitive <regex>] [--repo-dir <dir>]',
