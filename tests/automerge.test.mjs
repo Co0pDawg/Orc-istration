@@ -314,7 +314,8 @@ test('evaluateFiles: real Light/non-Light paths, PR #81 shape, truncation, renam
     { ok: true, count: 4 },
   );
 
-  // Real PR #81 shape (data precondition): must read as not Light because of core/AGENTS.md.
+  // Shaped like PR #81 (a rulebook line plus its regenerated golden files; the golden paths here are illustrative):
+  // must read as not Light because of core/AGENTS.md.
   const pr81 = {
     changedFiles: 9,
     files: [
@@ -516,6 +517,31 @@ test('PR state MERGED/CLOSED, wrong base, and mismatched head hash refuse', () =
     rHead.out,
     new RegExp(`^REFUSED: PR #9 head ${otherSha.slice(0, 7)} does not match local HEAD ${f.headSha.slice(0, 7)}; the branch must be pushed and checked out`),
   );
+});
+
+test('GitHub file-list check runs after the state and head checks and before the CI check', () => {
+  const f = createFixture();
+  const product = { files: [ghFile('docs/notes.md'), ghFile('tools/guard.mjs')], changedFiles: 2 };
+
+  // Failing CI plus a product file: the file list refuses first.
+  f.setScenario({
+    view: passingPr(f.headSha, { ...product, statusCheckRollup: [checkRun('node (ubuntu-latest)', { conclusion: 'FAILURE' })] }),
+  });
+  const rCi = f.runCli(['--pr', '9', '--refuter', 'ACCEPT']);
+  assert.strictEqual(rCi.code, 1);
+  assert.match(rCi.out, /^REFUSED: not tests or docs on GitHub: tools\/guard\.mjs/);
+
+  // Head mismatch plus a product file: the head check refuses first.
+  f.setScenario({ view: passingPr('f279e48169aca8806175232e57eabb10b2b9c89a', product) });
+  const rHead = f.runCli(['--pr', '9', '--refuter', 'ACCEPT']);
+  assert.strictEqual(rHead.code, 1);
+  assert.match(rHead.out, /^REFUSED: PR #9 head f279e48 does not match local HEAD /);
+
+  // Not OPEN plus a product file: the state check refuses first.
+  f.setScenario({ view: passingPr(f.headSha, { ...product, isDraft: false, state: 'CLOSED' }) });
+  const rState = f.runCli(['--pr', '9', '--refuter', 'ACCEPT']);
+  assert.strictEqual(rState.code, 1);
+  assert.match(rState.out, /^REFUSED: PR #9 is CLOSED, not OPEN/);
 });
 
 test('CI refusals: empty rollup, IN_PROGRESS with empty conclusion, FAILURE, duplicate check name failure, unknown __typename, StatusContext PENDING', () => {
