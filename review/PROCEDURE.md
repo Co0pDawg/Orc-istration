@@ -1,6 +1,6 @@
 # Pre-PR Review Procedure
 
-Version: 1.3.0 (bump on change: major = workflow reshape, minor = new behavior, patch = fix or wording; the metrics
+Version: 1.4.0 (bump on change: major = workflow reshape, minor = new behavior, patch = fix or wording; the metrics
 capture records it)
 
 The orchestrator's procedure for the review panel: a pre-submission review of every change a branch introduces
@@ -435,7 +435,8 @@ verdict cells, using the verdict values in `review/calibration.md`, at these mom
   path rarely proves the defect impossible).
 - **The review concludes** (the user asks to commit, open a PR, or moves on): sweep remaining `suggestion:`/`nit:`
   rows to not-actioned — logged but not engaged with, excluded from precision math. `issue:`/`warning:` rows the user
-  never addressed stay pending; list them when closing so nothing blocking is silently dropped. After the sweep, run
+  never addressed stay pending; list them when closing so nothing blocking is silently dropped, with the `(agent)` fixed
+  rows for the developer to confirm (`review/calibration.md`, "In-session capture"). After the sweep, run
   the Step 5 metrics capture again with the same arguments so the report carries the final verdicts (outside Claude
   Code it reports skipped again, and the review goes on).
 

@@ -161,6 +161,8 @@ Runs when the repo's settings have `Run the app` (not `none`) and either the cha
 
 Follow the rulebook's live-app rule: its own builder, worktree and database copy. Draft the How-to-test steps here (Step 16 reuses them), then run each runtime check's steps and the How-to-test steps, and write each result (pass, fail, not run, with what was seen) into the review run log's **Runtime checks** table (`review/calibration.md`), not this workflow's run log. A failed check confirms its finding, with `(agent)` as its source since this step's builder ran it (`review/calibration.md`, In-session capture), and goes back through Step 10, then reruns once after its fix, as in Step 11. With `Run the app: none`, run nothing and list every runtime check as not run in the summary.
 
+A How-to-test step that finds a defect no review finding named, in code the panel covered, is an escaped defect: append it to the review run log's `## Escaped defects` table (`review/calibration.md`, Found by `live run`), naming the lane that should have caught it; Step 16 lists these rows for the developer to correct.
+
 Whether this step ran or not, then edit the checklist a last time: every task checked (or why not), and what was verified (build, tests, live app when Step 14 ran, dark mode, phone width).
 
 ## Step 15 - Durable-rules check
@@ -176,7 +178,7 @@ Report:
 - The ticket (id, title, URL), `TARGET_ID` and whether it is the ticket or a child, and the branch with its start point and `BASE`. For a hotfix branch, repeat what the rulebook's hotfix flow says happens next (where it merges, what else must receive it).
 - What was built, task by task, with each commit's short sha.
 - The grill's decisions (or where they sit in the plan), the full test result, the review tier and verdict (with what was fixed and what was left to the developer), and for a Full change the second reviewer's tool and verdict (or that it did not run, and why).
-- The findings fixed with the `(agent)` verdict source, for the developer to confirm, and each runtime check's result from Step 14 (or "not run" and why).
+- The findings fixed with the `(agent)` verdict source, for the developer to confirm, any escaped defects Step 14 logged with their lanes, and each runtime check's result from Step 14 (or "not run" and why).
 - The durable rules written and declined.
 - For a stopped run: tasks committed, tasks not done with reasons, and uncommitted edits left in the tree.
 - **How to test:** concrete steps to exercise the change, matching the repo's PR guidelines when it has them, including UI checks (dark mode, phone width) when a page changed.
