@@ -279,6 +279,41 @@ test('config.json: wrong types and shapes are errors, each named', () => {
   assert.throws(() => loadConfig({ tools: TOOLS, roles: ROLES, env: { ORC_DATA_DIR: dir } }), (e) => e.message === `${path.join(dir, 'config.json')}: cannot read (EISDIR)`);
 });
 
+test('config.json: autoMerge accepts tier "light" with optional limit 1..1000 and rejects invalid shapes', () => {
+  const load = (config) => loadConfig({ tools: TOOLS, roles: ROLES, env: { ORC_DATA_DIR: dataDir(config) } });
+  for (const autoMerge of [{ tier: 'light' }, { tier: 'light', limit: 1 }, { tier: 'light', limit: 10 }, { tier: 'light', limit: 1000 }]) {
+    const r = load({ version: 1, autoMerge });
+    assert.deepStrictEqual(r.config.autoMerge, autoMerge);
+    assert.deepStrictEqual(r.warnings, []);
+  }
+  for (const [autoMerge, problem] of [
+    [true, 'autoMerge: must be an object with tier and optional limit'],
+    [null, 'autoMerge: must be an object with tier and optional limit'],
+    [['light'], 'autoMerge: must be an object with tier and optional limit'],
+    ['light', 'autoMerge: must be an object with tier and optional limit'],
+    [{}, 'autoMerge.tier: must be "light"'],
+    [{ tier: 'SECRET-FULL' }, 'autoMerge.tier: must be "light"'],
+    [{ tier: 1 }, 'autoMerge.tier: must be "light"'],
+    [{ tier: 'light', limit: 0 }, 'autoMerge.limit: must be a whole number from 1 to 1000'],
+    [{ tier: 'light', limit: -5 }, 'autoMerge.limit: must be a whole number from 1 to 1000'],
+    [{ tier: 'light', limit: 1001 }, 'autoMerge.limit: must be a whole number from 1 to 1000'],
+    [{ tier: 'light', limit: 1.5 }, 'autoMerge.limit: must be a whole number from 1 to 1000'],
+    [{ tier: 'light', limit: '10' }, 'autoMerge.limit: must be a whole number from 1 to 1000'],
+    [{ tier: 'light', limit: null }, 'autoMerge.limit: must be a whole number from 1 to 1000'],
+    [{ tier: 'light', extra: 'SECRET-VAL' }, 'autoMerge: unknown key "extra" (known: tier, limit)'],
+  ]) {
+    assert.throws(
+      () => load({ version: 1, autoMerge }),
+      (e) => {
+        assert.ok(e.message.includes(problem), `${problem} in ${e.message}`);
+        assert.doesNotMatch(e.message, /SECRET/, 'never leaks config values');
+        return true;
+      },
+      `${problem} for ${JSON.stringify(autoMerge)}`,
+    );
+  }
+});
+
 test('an unknown tool in ~/.orc/models.json is skipped with a warning; models.json and models.local.json stay strict', () => {
   const repo = tempDir('repo');
   for (const p of ['core', 'models.json', 'adapters', 'tools/lib']) fs.cpSync(path.join(REPO, p), path.join(repo, p), { recursive: true });

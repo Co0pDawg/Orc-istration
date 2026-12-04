@@ -12,6 +12,7 @@ import { sha256, diskHash, loadManifest, writeManifest, safeRel, escapes } from 
 import { knownTools, validateModels } from './lib/models.mjs';
 import { briefTemplate, lintBrief, parseMarchingOrders } from './lib/brief.mjs';
 import { reviewTier } from './lib/reviewtier.mjs';
+import { runAutomerge, AUTOMERGE_USAGE, METHODS as AUTOMERGE_METHODS, MAX_SETTLE_MS, sanitizeRefuter, parseSettleMs } from './lib/automerge.mjs';
 import { prSize } from './lib/prsize.mjs';
 import { textCheck } from './lib/textcheck.mjs';
 import { pollUntil } from './lib/poll.mjs';
@@ -723,7 +724,7 @@ function stamp(d = new Date()) {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
-const VALUE_OPTIONS = ['home', 'tool', 'out', 'board', 'board-repo', 'repo', 'profile', 'role', 'base', 'repo-dir', 'session', 'board-export', 'brief', 'timeout', 'logs', 'min-precision', 'workflow', 'transcript', 'log', 'mode', 'version', 'dir', 'prices', 'stack', 'from', 'case', 'report', 'variant', 'models', 'budget-usd', 'runs', 'label', 'author', 'max', 'until', 'model', 'allow', 'state', 'issue', 'family', 'prefer', 'head', 'sensitive', 'max-words', 'max-bytes', 'every', 'shell', 'via', 'new-worktree', 'date', 'base-changelog'];
+const VALUE_OPTIONS = ['home', 'tool', 'out', 'board', 'board-repo', 'repo', 'profile', 'role', 'base', 'repo-dir', 'session', 'board-export', 'brief', 'timeout', 'logs', 'min-precision', 'workflow', 'transcript', 'log', 'mode', 'version', 'dir', 'prices', 'stack', 'from', 'case', 'report', 'variant', 'models', 'budget-usd', 'runs', 'label', 'author', 'max', 'until', 'model', 'allow', 'state', 'issue', 'family', 'prefer', 'head', 'sensitive', 'max-words', 'max-bytes', 'every', 'shell', 'via', 'new-worktree', 'date', 'base-changelog', 'pr', 'refuter', 'method'];
 
 // Value options that may repeat; each value may also be comma-separated.
 const LIST_OPTIONS = ['profile', 'stack'];
@@ -1023,6 +1024,9 @@ export async function main(argv, io = { out: console.log, err: console.error, st
   if (benchOnly.length && cmd !== 'bench') return fail(`${benchOnly.map((k) => `--${k}`).join(', ')} apply to bench only`);
   if (opt['budget-usd'] !== undefined && !['bench', 'queue'].includes(cmd)) return fail('--budget-usd applies to bench and queue only');
   if (opt['dry-run'] && cmd === 'queue') return fail('queue takes no --dry-run: queue run without --apply is the dry run');
+  const automergeOnly = ['pr', 'refuter', 'method'].filter((k) => opt[k] !== undefined);
+  if (automergeOnly.length && cmd !== 'automerge') return fail(`${automergeOnly.map((k) => `--${k}`).join(', ')} apply to automerge only`);
+  if (opt['dry-run'] && cmd === 'automerge') return fail('automerge takes no --dry-run: automerge without --apply is the dry run');
   if (opt['no-profile'] && opt.profile) return fail('pass --profile or --no-profile, not both');
   if (opt['no-board'] && (opt.board || opt['board-repo'])) return fail('pass --board or --no-board, not both');
   try {
@@ -1898,6 +1902,46 @@ export async function main(argv, io = { out: console.log, err: console.error, st
     } catch (e) {
       return fail(e.message);
     }
+  }
+
+  if (cmd === 'automerge') {
+    if (opt._.length !== 1 || opt.pr === undefined || opt.refuter === undefined) return fail(AUTOMERGE_USAGE);
+    if (!/^[1-9]\d*$/.test(opt.pr) || !Number.isSafeInteger(Number(opt.pr))) {
+      return fail(`automerge: --pr must be a positive integer, got ${opt.pr}`);
+    }
+    const method = opt.method ?? 'merge';
+    if (!AUTOMERGE_METHODS.includes(method)) {
+      return fail(`automerge: --method must be ${AUTOMERGE_METHODS.join(', ')}, got ${method}`);
+    }
+    const refuter = typeof opt.refuter === 'string' ? sanitizeRefuter(opt.refuter) : '';
+    if (!refuter) {
+      return fail('automerge: --refuter must not be empty');
+    }
+    const settleMs = parseSettleMs(process.env);
+    if (Number.isNaN(settleMs)) {
+      return fail(`automerge: ORC_AUTOMERGE_SETTLE_MS must be a whole number from 0 to ${MAX_SETTLE_MS}, got ${process.env.ORC_AUTOMERGE_SETTLE_MS}`);
+    }
+    let cfg;
+    try {
+      cfg = loadConfig({ tools: knownTools(repo), roles: loadRoles(repo).map((r) => r.name) });
+    } catch (e) {
+      return fail(e instanceof Error ? e.message : String(e));
+    }
+    (cfg.warnings ?? []).forEach((w) => io.err(`WARN ${w}`));
+    const r = await runAutomerge({
+      pr: Number(opt.pr),
+      refuter,
+      base: opt.base ?? 'origin/main',
+      repoDir: path.resolve(opt['repo-dir'] ?? process.cwd()),
+      method,
+      apply: Boolean(opt.apply),
+      cfg,
+      settleMs,
+      now: () => isoNow(io.now ? io.now() : new Date()),
+    });
+    io.out(r.line);
+    io.err(`next: ${r.next}`);
+    return r.code;
   }
 
   if (cmd === 'pr-size') {
