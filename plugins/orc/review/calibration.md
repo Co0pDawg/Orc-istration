@@ -55,9 +55,9 @@ Searched: <secondary-artifacts' Searched: line, verbatim>   <!-- only when secon
 | 1 | silent-failure-hunter | <one-line summary> | file:line | teammate | <what the lane did not check> |
 ```
 
-- Record one when a defect in code the review covered is found after it: by a teammate's review, a live run or production.
+- Record one when a defect in code the review covered is found by a later reviewer or check after the panel ran on the same change: the second reviewer (wrap-up), CI after the PR opened, a live run, a teammate or production. A defect the review panel itself caught after the loop's refuter accepted is a loop escape (cost log only), not a panel escape.
 - **Lane** is the lane whose checklist should have caught it (exact lane names, comma-separated when two should have), not the lane that happened to run.
-- **Found by** is who or what found it: `teammate`, `live run`, `production`, or a short name for another source.
+- **Found by** is who or what found it: `teammate`, `live run`, `production`, `second reviewer (<tool>)`, `CI`, or a short name for another source.
 - **Why missed** is the rule or angle the lane lacked, written as a general rule; it is the recall payload, as a false-positive reason is the precision payload.
 - Number the rows from 1 within the table. The same pipe rule applies.
 - `calibration` reads a row only under this exact header, with a whole-number `#` and every cell. A row it cannot read is dropped and listed under **Parser warnings** in its report (how many and why), as is an `## Escaped defects` section with no rows.
@@ -82,16 +82,16 @@ Each finding resolves to exactly one of four values:
 - A `false-positive` or `wont-fix` needs a reason. Write it as the rule you wish the lane had known, not a paraphrase of the finding. If the developer gave none, ask before writing.
 - Anything else in the cell is non-canonical. `calibration` counts it as unverdicted and lists it under "Non-canonical verdicts" until someone normalizes it.
 
-**Verdict source.** A verdict may end with who gave it: `(developer)` or `(agent)`. Write it at the end; `calibration` reads `(agent)` anywhere in the cell as the agent's, so a note added after it does not turn it into the developer's. `(agent)` marks a verdict the orchestrator or a verifier reached without the developer saying so: a fix a workflow applied on its own (`confirmed — fixed in session (agent)`), or a verifier refutation (`false-positive — refuted by verifier: <evidence> (agent)`). A verdict with no suffix is the developer's, so older logs read unchanged. `calibration` counts a `confirmed`, `false-positive` or `wont-fix` verdict carrying `(agent)` only under Agent verdicts: it is left out of precision, recall and the triaged count the trigger uses. When the developer confirms or overrules an agent verdict, replace it with theirs.
+**Verdict source.** A verdict may end with who gave it: `(developer)` or `(agent)`. Write it at the end; `calibration` reads `(agent)` anywhere in the cell as the agent's, so a note added after it does not turn it into the developer's. `(agent)` marks a verdict the orchestrator or a verifier reached without the developer saying so: a fix a workflow applied on its own or under a blanket instruction (`confirmed — fixed in session (agent)`; see In-session capture), or a verifier refutation (`false-positive — refuted by verifier: <evidence> (agent)`). A verdict with no suffix is the developer's, so older logs read unchanged. `calibration` counts a `confirmed`, `false-positive` or `wont-fix` verdict carrying `(agent)` only under Agent verdicts: it is left out of precision, recall and the triaged count the trigger uses. When the developer confirms or overrules an agent verdict, replace it with theirs.
 
 ### In-session capture
 
 Record verdicts as the session resolves each finding, not in a separate pass. Update the log's Verdict cells at these moments:
 
-- **A finding is fixed:** set `confirmed — fixed in session (developer)` when the developer asked for the fix or made it, and `confirmed — fixed in session (agent)` when a workflow applied it on its own; it stays `(agent)` until the developer confirms it. Accepting and fixing a finding is the confirmation.
+- **A finding is fixed:** set `confirmed — fixed in session (developer)` for a finding the developer accepted or asked to fix by name, or fixed themselves; accepting and fixing a finding is the confirmation, but asking about a finding is not. Set `confirmed — fixed in session (agent)` when a workflow applied the fix on its own, or under a blanket instruction (the developer saying to fix every finding, or approving a workflow that fixes findings without naming them). A blanket instruction is not a per-finding verdict: those rows stay `(agent)` until the developer confirms each one, for example through `review-verdict`.
 - **A finding is discussed and rejected:** set `false-positive — <reason>` or `wont-fix — <reason>`, with the developer's actual objection.
 - **A runtime check is run:** set its Result in the Runtime checks table; a `fail` confirms its finding, with the source of whoever ran it; a `pass` leaves the finding's verdict for the developer to give.
-- **The review concludes** (the developer commits, opens a PR or moves on): sweep the remaining `suggestion:` and `nit:` rows to `not-actioned`. `issue:` and `warning:` rows nobody addressed stay `_pending_`; list them when closing so nothing blocking is dropped silently. Then run the same `metrics capture` command again: the run keeps its id, so the report is replaced with the final verdict counts.
+- **The review concludes** (the developer commits, opens a PR or moves on): sweep the remaining `suggestion:` and `nit:` rows to `not-actioned`. `issue:` and `warning:` rows nobody addressed stay `_pending_`; list them when closing so nothing blocking is dropped silently, together with the `(agent)` fixed rows, offering the developer to confirm them. Then run the same `metrics capture` command again: the run keeps its id, so the report is replaced with the final verdict counts.
 
 **Calibration trigger.** After the sweep, check whether enough new signal has piled up:
 
@@ -106,7 +106,7 @@ When it trips, close with one line offering to run the calibration report. Do no
 For leftovers, corrections and older logs (the `review-verdict` command or skill runs these steps; your tool notes name it):
 
 1. **Find the log.** Use the branch or file name given, otherwise the most recently modified file in the log folder. If the folder is empty, say so and stop.
-2. **Show what is open.** List every `_pending_` row by its number, every row with a non-canonical verdict, offering to normalize it, and every `(agent)` verdict, offering the developer to confirm or overrule it. With nothing open, summarize the recorded verdicts and stop.
+2. **Show what is open.** List every `_pending_` row by its number, every row with a non-canonical verdict, offering to normalize it, and every `(agent)` verdict, offering the developer to confirm or overrule it. With nothing open, summarize the recorded verdicts; stop there unless the developer reports a defect the review missed, which goes to step 5.
 3. **Collect verdicts.** Map the developer's words to the four values above, with the same shorthand, aliases and reason rule. Rows the developer did not address stay `_pending_`.
 4. **Edit the Verdict cells in place.** Change no other column.
 5. **Record escaped defects.** When the developer reports a defect the review missed, append it to that run's log under `## Escaped defects` (format above), asking which lane should have caught it and why it was missed when they did not say.
