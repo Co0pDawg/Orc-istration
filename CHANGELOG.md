@@ -7,6 +7,7 @@ Versions follow [Semantic Versioning](https://semver.org/): while the version is
 
 ### Changed
 
+- Rulebook: an interface that several specs share is stated in one spec and referenced by the others, like a cross-cutting rule, so parallel builders code against one contract.
 - README reworked to lead with the pitch, a timed sprint result and real catches. Its reference sections moved to `docs/`: `method.md`, `install.md`, `shared-state.md`, `git-guard.md`, `review-panel.md`, `workflows.md`, `tools-and-limits.md`, `repository-layout.md`, and the command table in `cli.md`. A sprint example is under `docs/examples/booking-form-sprint/`.
 
 ### Added

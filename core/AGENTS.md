@@ -73,7 +73,7 @@ Spec → builder → refuter → orchestrator reads the diff.
 - Refuters rerun only targeted tests (`--no-build`) and mutation tests (built in their throwaway worktree).
 - If a completion notice is late, or an agent has been silent for ~10 min, read its output and logs on disk: agents twice sat for hours on an unanswered permission prompt. Tell the user which command awaits approval; resume the agent once answered. Silence never proves an agent stopped: prove it before another writer enters its tree. Retry a dispatch that failed to run only once its cause changed; the same failure twice goes to the user.
 - If findings conflict, read the code and fixture yourself before speccing a fix.
-- State a cross-cutting rule in one spec; the others reference it. Two specs stating one rule drifted apart within a round.
+- State a cross-cutting rule or interface in one spec; the others reference it. Two specs stating one rule drifted apart within a round.
 - Live-app verification gets its own builder, worktree and DB copy, so it never shares build output with a code builder. At most 2 apps on a shared dev DB. A setup-timeout failure gets 1 rerun, and both results are reported.
 
 ### Specs and bugs
