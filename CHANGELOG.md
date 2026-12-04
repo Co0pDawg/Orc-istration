@@ -8,6 +8,7 @@ Versions follow [Semantic Versioning](https://semver.org/): while the version is
 ### Changed
 
 - README reworked to lead with the pitch, a timed sprint result and real catches. Its reference sections moved to `docs/`: `method.md`, `install.md`, `shared-state.md`, `git-guard.md`, `review-panel.md`, `workflows.md`, `tools-and-limits.md`, `repository-layout.md`, and the command table in `cli.md`. A sprint example is under `docs/examples/booking-form-sprint/`.
+- Review calibration rules tightened: `silent-failure-hunter` no longer flags a call that cannot fail as written, or a swallowed or fallback failure that already reaches the caller as a failure (`review/lanes/silent-failure-hunter.md`, `core/roles/review-failure-explorer.md`), blanket-fix instructions record `(agent)` verdicts until the developer confirms each finding (`review/calibration.md`, `review/PROCEDURE.md`), and defects found after the review panel by a second reviewer, CI, a live run or a teammate are logged in the panel's `## Escaped defects` table (`review/calibration.md`, `orchestration/wrap-up.md`, `workflows/fix-ci.md`).
 
 ### Added
 

@@ -36,7 +36,7 @@ Check history before blaming the latest change: list the last 10 runs (`TRACKER 
 - **3c Unit test.** Read the test and the code under test. Date-dependent tests are the most common scheduled-run-only failure: month-end days (29 to 31), "tomorrow" crossing a month, build agents on UTC against developers in a local time zone.
 - **3d UI or end-to-end test.** Follow the repo's UI-test docs (its documentation map) for evidence: the step log, the failure attachments, sibling results. Asynchronous work (queued jobs, background handlers, outgoing mail) needs a wait sized to its dispatch interval, not a fixed sleep.
 
-For each failure decide: **test or pipeline at fault** (fix it) or **genuine product bug** (write a short plan: root cause, fix, files, verification; ask before touching product code, and read the area's mapped doc first). Never weaken an assertion just to pass.
+For each failure decide: **test or pipeline at fault** (fix it) or **genuine product bug** (write a short plan: root cause, fix, files, verification; ask before touching product code, and read the area's mapped doc first). Never weaken an assertion just to pass. A genuine product bug in code a review panel already covered on this branch is an escaped defect: append it to that review's run log under `## Escaped defects` (`review/calibration.md`, Found by `CI`).
 
 ## Step 4 - Fix and verify locally
 

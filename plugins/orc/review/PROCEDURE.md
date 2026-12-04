@@ -421,8 +421,8 @@ verdict cells, using the verdict values in `review/calibration.md`, at these mom
 
 - **A finding is fixed** (you apply the fix, or the user fixes it and tells you): it is confirmed, fixed in session.
   Accepting and fixing a finding *is* the confirmation — no separate sign-off needed. The verdict ends with its
-  source: `(developer)` when the developer asked for the fix or made it, `(agent)` when a workflow applied it on its
-  own, until the developer confirms it (then change it to `(developer)`). A `secondary-artifacts`
+  source, `(developer)` or `(agent)`, by the rule in `review/calibration.md` ("In-session capture"); a fix made under
+  a blanket instruction to fix every finding is `(agent)`. A `secondary-artifacts`
   `(out-of-repo)` finding is not fixed here; once the user accepts it, it is confirmed and handed to the artifact's
   owner.
 - **A finding is discussed and rejected**: false-positive (the finding was wrong) or wont-fix (right but not worth
