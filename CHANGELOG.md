@@ -5,6 +5,10 @@ Versions follow [Semantic Versioning](https://semver.org/): while the version is
 
 ## [Unreleased]
 
+### Fixed
+
+- Routed roles were never dispatched to their tool from an orchestrator, because every instruction named the in-session agent; `brief lint`'s `next:` line now reads `routing` in `config.json` (using `--from <tool id>`, or `CLAUDECODE` in Claude Code) and names `orc dispatch` when another available tool comes first.
+
 ### Changed
 
 - Rulebook: an interface that several specs share is stated in one spec and referenced by the others, like a cross-cutting rule, so parallel builders code against one contract.

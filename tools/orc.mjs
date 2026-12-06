@@ -10,7 +10,7 @@ import { parse, normalizeEol, isGenerated } from './lib/frontmatter.mjs';
 import { parseRole } from './lib/roles.mjs';
 import { sha256, diskHash, loadManifest, writeManifest, safeRel, escapes } from './lib/manifest.mjs';
 import { knownTools, validateModels } from './lib/models.mjs';
-import { briefTemplate, lintBrief, parseMarchingOrders } from './lib/brief.mjs';
+import { briefTemplate, lintBrief, parseMarchingOrders, WRITER_ROLES } from './lib/brief.mjs';
 import { reviewTier } from './lib/reviewtier.mjs';
 import { runAutomerge, AUTOMERGE_USAGE, METHODS as AUTOMERGE_METHODS, MAX_SETTLE_MS, sanitizeRefuter, parseSettleMs } from './lib/automerge.mjs';
 import { prSize } from './lib/prsize.mjs';
@@ -894,12 +894,77 @@ export async function compareInstall(repo, home, toolId, opt, io, configBoard = 
 
 // The `next:` line some commands print on stderr: what the orchestrator does with this outcome, so the procedure
 // lives beside the result instead of only in the rulebook. stdout stays the command's own output.
-const briefNext = (problems, role) => {
+export const briefNext = (problems, role, routing = null) => {
   if (problems) return 'fix each problem above and lint again; dispatch only after `brief ok`';
   if (!role) return 'lint again with --role <name> before dispatching: the role\'s own items are checked only then';
-  if (role === 'refuter') return 'for the loop\'s refuter, gate the builder\'s tree (`orc gate`) and put its PASS line under Known (the second reviewer runs the Clean-tree check instead), then dispatch the refuter by its roster name with this brief';
-  return `dispatch the ${role} by its roster name with this brief`;
+  if (routing?.configError) {
+    return `config.json could not be read, so routing is unknown: fix it and lint again, or dispatch the ${role} by its roster name with this brief`;
+  }
+  const refuterGate = 'for the loop\'s refuter, gate the builder\'s tree (`orc gate`) and put its PASS line under Known (the second reviewer runs the Clean-tree check instead), then ';
+  const today = `${role === 'refuter' ? refuterGate : ''}dispatch the ${role} by its roster name with this brief`;
+  if (!routing) return today;
+  const list = routing.chain.join(', then ');
+  if (!routing.from) {
+    return `routing sends the ${role} to ${routing.chain[0]} first: if that is the tool you are running in, ${today}; otherwise dispatch it with \`orc dispatch --role ${role} --brief ${routing.brief}\` (routing: ${list}; see Routed dispatch in orchestration/brief.md). Pass --from <tool id> to brief lint for the exact step`;
+  }
+  if (routing.pick === routing.from) {
+    if (!routing.skipped.length) return today;
+    const reasons = routing.skipped.map((s) => `${s.tool} unavailable: ${s.reason}`).join('; ');
+    return `${today} (routing: ${reasons}; ${routing.from} is the tool you are running in)`;
+  }
+  if (routing.pick) {
+    const where = WRITER_ROLES.includes(role) ? 'from the brief\'s Worktree path' : 'from the folder it should work in';
+    const step = `dispatch the ${role} with \`orc dispatch --role ${role} --brief ${routing.brief}\` ${where}, not by its roster name (routing: ${list}); it is a headless run: see Routed dispatch in orchestration/brief.md`;
+    return role === 'refuter' ? `${refuterGate}${step}` : step;
+  }
+  const reasons = routing.skipped.map((s) => `${s.tool}: ${s.reason}`).join('; ');
+  return `routing names no available tool for the ${role} (${reasons}): tell the user before dispatching it by its roster name`;
 };
+
+function briefRouting(repo, adapters, role, briefText, briefArg, fromOpt, io, env = process.env) {
+  // Absolute and quoted: the command is run from the brief's Worktree path, not from where the lint ran.
+  const briefShown = `"${path.resolve(briefArg)}"`;
+  let cfg;
+  try {
+    cfg = loadConfig({ tools: adapters.map((a) => a.id), roles: loadRoles(repo).map((r) => r.name), env });
+  } catch (e) {
+    io.err(`WARN ${e instanceof Error ? e.message : String(e)}`);
+    return { configError: true };
+  }
+  (cfg.warnings ?? []).forEach((w) => io.err(`WARN ${w}`));
+  if (!cfg.config?.routing || !Object.hasOwn(cfg.config.routing, role.name)) return null;
+  const chain = routeChain(cfg.config, role.name);
+  if (!chain.length) return null;
+  const from = fromOpt
+    ?? adapters.find((a) => a.sessionEnv && typeof env[a.sessionEnv] === 'string' && env[a.sessionEnv].trim() !== '')?.id
+    ?? null;
+  if (!from) return { from: null, chain, brief: briefShown };
+  if (chain[0] === from) return { from, chain, pick: from, skipped: [], brief: briefShown };
+  let models;
+  try {
+    models = loadModels(repo, { shared: true, env, warn: (w) => io.err(`WARN ${w}`) });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    io.err(`WARN ${msg}`);
+    const skipped = [];
+    for (const id of chain) {
+      if (id === from) return { from, chain, pick: from, skipped, brief: briefShown };
+      skipped.push({ tool: id, reason: msg });
+    }
+    return { from, chain, pick: null, skipped, brief: briefShown };
+  }
+  const bins = { binaries: cfg.config?.binaries ?? null, configFile: cfg.file };
+  const skipped = [];
+  for (const id of chain) {
+    if (id === from) return { from, chain, pick: from, skipped, brief: briefShown };
+    const adapter = adapters.find((a) => a.id === id);
+    const plan = dispatchPlan(adapter, role, models, briefText, env, bins);
+    const reason = unavailable(plan);
+    if (!reason) return { from, chain, pick: id, skipped, brief: briefShown };
+    skipped.push({ tool: id, reason });
+  }
+  return { from, chain, pick: null, skipped, brief: briefShown };
+}
 const tierNext = (tier) => (tier === 'Full'
   ? 'run the review panel (review/PROCEDURE.md in the setup checkout), staged 3+3, then the second reviewer (orchestration/wrap-up.md)'
   : 'if those hold, run the Light review: a docs/comment review plus your own full diff read; otherwise run Full (review/PROCEDURE.md)');
@@ -994,7 +1059,7 @@ export async function main(argv, io = { out: console.log, err: console.error, st
   if (profiles.length && !['build', 'install', 'status'].includes(cmd)) return fail('--profile applies to build, install and status only');
   if ((opt['no-profile'] || opt['no-board']) && !['install', 'status'].includes(cmd)) return fail('--no-profile and --no-board apply to install and status only');
   const kitStack = opt.stack && cmd === 'install' && opt['sprint-kit'];
-  if (((opt.stack && !kitStack) || opt.from || (opt.json && cmd !== 'doctor')) && cmd !== 'standards') return fail('--stack, --from and --json apply to standards only (and --stack to install --sprint-kit, --json to doctor)');
+  if (((opt.stack && !kitStack) || (opt.from && cmd !== 'brief') || (opt.json && cmd !== 'doctor')) && cmd !== 'standards') return fail('--stack, --from and --json apply to standards only (and --stack to install --sprint-kit, --from to brief, --json to doctor)');
   if (opt.family !== undefined && cmd !== 'models') return fail('--family applies to models only');
   if (opt.remove && cmd !== 'hooks') return fail('--remove applies to hooks only');
   if (opt.node && cmd !== 'hooks') return fail('--node applies to hooks only');
@@ -1870,22 +1935,34 @@ export async function main(argv, io = { out: console.log, err: console.error, st
   if (cmd === 'brief') {
     const sub = opt._[1];
     try {
-      if (opt.role) knownRole(opt.role);
+      const role = opt.role ? knownRole(opt.role) : null;
       if (sub === 'new' && opt._.length === 2) {
+        if (opt.from) return fail('--from applies to brief lint only');
         emit(briefTemplate(marchingOrders(), opt.role));
         return 0;
       }
       if (sub === 'lint' && opt._.length === 3) {
-        const problems = lintBrief(read(path.resolve(opt._[2])), marchingOrders(), opt.role);
+        if (opt.from && opt.from.length > 1) return fail('pass --from once');
+        const fromOpt = opt.from?.[0];
+        let adapters = null;
+        if (fromOpt) {
+          adapters = await loadAdapters(repo);
+          if (!adapters.some((a) => a.id === fromOpt)) return fail(`unknown tool ${fromOpt}`);
+        }
+        const briefText = read(path.resolve(opt._[2]));
+        const problems = lintBrief(briefText, marchingOrders(), opt.role);
         problems.forEach((p) => io.err(p));
         if (!problems.length) io.out(`brief ok: ${opt._[2]}`);
-        io.err(`next: ${briefNext(problems.length, opt.role)}`);
+        const routing = !problems.length && role
+          ? briefRouting(repo, adapters ?? await loadAdapters(repo), role, briefText, opt._[2], fromOpt, io)
+          : null;
+        io.err(`next: ${briefNext(problems.length, opt.role, routing)}`);
         return problems.length ? 1 : 0;
       }
     } catch (e) {
       return fail(e.message);
     }
-    return fail('usage: brief new [--role <name>] [--out <file>] | brief lint <file> [--role <name>]');
+    return fail('usage: brief new [--role <name>] [--out <file>] | brief lint <file> [--role <name>] [--from <tool id>]');
   }
 
   if (cmd === 'review-tier') {
