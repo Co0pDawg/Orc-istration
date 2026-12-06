@@ -40,7 +40,7 @@ function agentFree(env, extra = {}) {
   const out = { ...env };
   const set = (key, value) => {
     for (const k of Object.keys(out)) if (k.toLowerCase() === key.toLowerCase()) delete out[k];
-    if (value !== undefined) out[key] = value;
+    out[key] = value;
   };
   for (const k of Object.keys(out)) if (k.startsWith('ORC_TOOL_BIN_') || k === 'ORC_HEADLESS' || k.toUpperCase() === 'CLAUDECODE') delete out[k];
   set('PATH', [tempDir('nopath'), ...(process.platform === 'win32' ? [path.join(process.env.SystemRoot ?? 'C:/Windows', 'System32')] : [])].join(path.delimiter));
@@ -220,15 +220,20 @@ test('brief lint next: line reads routing from config.json and respects --from /
   const briefPath = path.join(dir, 'good.md');
   fs.writeFileSync(briefPath, goodBrief());
   const stubFile = stub(tempDir('brief-stub'));
-  const dataDir = (cfg) => {
+  const dataDir = (cfg, models = null) => {
     const d = tempDir('brief-cfg');
     if (cfg !== null) {
       fs.writeFileSync(path.join(d, 'config.json'), typeof cfg === 'string' ? cfg : JSON.stringify(cfg));
     }
+    if (models !== null) {
+      fs.writeFileSync(path.join(d, 'models.json'), typeof models === 'string' ? models : JSON.stringify(models));
+    }
     return d;
   };
-  const lint = (extraArgs, cfg, env = {}) =>
-    isolated(['brief', 'lint', briefPath, ...extraArgs], { ORC_DATA_DIR: dataDir(cfg), ...env });
+  const lint = (extraArgs, cfg, env = {}, models = null) =>
+    isolated(['brief', 'lint', briefPath, ...extraArgs], { ORC_DATA_DIR: dataDir(cfg, models), ...env });
+  const refuterGate =
+    "for the loop's refuter, gate the builder's tree (`orc gate`) and put its PASS line under Known (the second reviewer runs the Clean-tree check instead), then ";
 
   // 1. No config: today's builder line.
   const noCfg = lint(['--role', 'builder'], null, { CLAUDECODE: '1' });
@@ -248,7 +253,7 @@ test('brief lint next: line reads routing from config.json and respects --from /
     assert.strictEqual(r.out.trim(), `brief ok: ${briefPath}`);
     assert.strictEqual(
       r.err.trim(),
-      `next: dispatch the ${role} with \`orc dispatch --role ${role} --brief "${briefPath}"\` from the brief's Worktree path, not by its roster name (routing: antigravity, then claude-code); it is a headless run: see Routed dispatch in orchestration/brief.md`,
+      `next: dispatch the ${role} with \`orc dispatch --role ${role} --brief '${briefPath}' --timeout <seconds>\` from the brief's Worktree path, not by its roster name (routing: antigravity, then claude-code); it is a headless run: see Routed dispatch in orchestration/brief.md`,
     );
     assert.doesNotMatch(r.err, /by its roster name with this brief/);
   }
@@ -256,7 +261,7 @@ test('brief lint next: line reads routing from config.json and respects --from /
   assert.strictEqual(scoutRouted.code, 0, scoutRouted.err);
   assert.strictEqual(
     scoutRouted.err.trim(),
-    `next: dispatch the scout with \`orc dispatch --role scout --brief "${briefPath}"\` from the folder it should work in, not by its roster name (routing: antigravity, then claude-code); it is a headless run: see Routed dispatch in orchestration/brief.md`,
+    `next: dispatch the scout with \`orc dispatch --role scout --brief '${briefPath}' --timeout <seconds>\` from the folder it should work in, not by its roster name (routing: antigravity, then claude-code); it is a headless run: see Routed dispatch in orchestration/brief.md`,
   );
 
   // 3. Same config, no antigravity executable: falls back to in-session claude-code with routing note.
@@ -278,10 +283,7 @@ test('brief lint next: line reads routing from config.json and respects --from /
   assert.strictEqual(b4.err.trim(), 'next: dispatch the builder by its roster name with this brief');
   const r4 = lint(['--role', 'refuter'], ccFirst, { CLAUDECODE: '1' });
   assert.strictEqual(r4.code, 0, r4.err);
-  assert.strictEqual(
-    r4.err.trim(),
-    "next: for the loop's refuter, gate the builder's tree (`orc gate`) and put its PASS line under Known (the second reviewer runs the Clean-tree check instead), then dispatch the refuter by its roster name with this brief",
-  );
+  assert.strictEqual(r4.err.trim(), `next: ${refuterGate}dispatch the refuter by its roster name with this brief`);
   const s4 = lint(['--role', 'scout'], ccFirst, { CLAUDECODE: '1' });
   assert.strictEqual(s4.code, 0, s4.err);
   assert.strictEqual(s4.err.trim(), 'next: dispatch the scout by its roster name with this brief');
@@ -308,15 +310,21 @@ test('brief lint next: line reads routing from config.json and respects --from /
   assert.strictEqual(dupFrom.code, 1);
   assert.match(dupFrom.err, /pass --from once/);
 
-  // 7. CLAUDECODE absent and no --from: from-unknown line.
+  // 7. CLAUDECODE absent and no --from: caller-unknown line (no dispatch step, no gate clause for refuter).
   const noFrom = lint(['--role', 'builder'], agyFirst);
   assert.strictEqual(noFrom.code, 0, noFrom.err);
   assert.strictEqual(
     noFrom.err.trim(),
-    `next: routing sends the builder to antigravity first: if that is the tool you are running in, dispatch the builder by its roster name with this brief; otherwise dispatch it with \`orc dispatch --role builder --brief "${briefPath}"\` (routing: antigravity, then claude-code; see Routed dispatch in orchestration/brief.md). Pass --from <tool id> to brief lint for the exact step`,
+    'next: routing sends the builder to antigravity first, but brief lint cannot tell which tool you are running in: lint again with --from <tool id> before dispatching',
+  );
+  const noFromRef = lint(['--role', 'refuter'], { version: 1, routing: { refuter: ['codex', 'claude-code'] } });
+  assert.strictEqual(noFromRef.code, 0, noFromRef.err);
+  assert.strictEqual(
+    noFromRef.err.trim(),
+    'next: routing sends the refuter to codex first, but brief lint cannot tell which tool you are running in: lint again with --from <tool id> before dispatching',
   );
 
-  // 8. Invalid JSON in config.json: one WARN line, routing-unknown next: line, exit 0, brief ok on stdout.
+  // 8. Invalid JSON in config.json: one WARN line, routing-unknown next: line, exit 0, brief ok on stdout (plus refuter gate).
   const badJson = lint(['--role', 'builder'], '{ not json', { CLAUDECODE: '1' });
   assert.strictEqual(badJson.code, 0, badJson.err);
   assert.strictEqual(badJson.out.trim(), `brief ok: ${briefPath}`);
@@ -326,6 +334,16 @@ test('brief lint next: line reads routing from config.json and respects --from /
   assert.strictEqual(
     badLines[1],
     'next: config.json could not be read, so routing is unknown: fix it and lint again, or dispatch the builder by its roster name with this brief',
+  );
+  const badJsonRef = lint(['--role', 'refuter'], '{ not json', { CLAUDECODE: '1' });
+  assert.strictEqual(badJsonRef.code, 0, badJsonRef.err);
+  assert.strictEqual(badJsonRef.out.trim(), `brief ok: ${briefPath}`);
+  const badRefLines = badJsonRef.err.trim().split('\n');
+  assert.strictEqual(badRefLines.length, 2, badJsonRef.err);
+  assert.match(badRefLines[0], /^WARN .*not valid JSON/);
+  assert.strictEqual(
+    badRefLines[1],
+    `next: ${refuterGate}config.json could not be read, so routing is unknown: fix it and lint again, or dispatch the refuter by its roster name with this brief`,
   );
   // Config warnings (unknown key) print before next: without changing routing.
   const warnCfg = lint(['--role', 'builder'], { ...ccFirst, futureKey: true }, { CLAUDECODE: '1' });
@@ -344,10 +362,10 @@ test('brief lint next: line reads routing from config.json and respects --from /
   assert.strictEqual(refCodex.code, 0, refCodex.err);
   assert.strictEqual(
     refCodex.err.trim(),
-    `next: for the loop's refuter, gate the builder's tree (\`orc gate\`) and put its PASS line under Known (the second reviewer runs the Clean-tree check instead), then dispatch the refuter with \`orc dispatch --role refuter --brief "${briefPath}"\` from the brief's Worktree path, not by its roster name (routing: codex, then claude-code); it is a headless run: see Routed dispatch in orchestration/brief.md`,
+    `next: ${refuterGate}dispatch the refuter with \`orc dispatch --role refuter --brief '${briefPath}' --timeout <seconds>\` from the brief's Worktree path, not by its roster name (routing: codex, then claude-code); it is a headless run: see Routed dispatch in orchestration/brief.md`,
   );
 
-  // 10. Plain-string routing with no fallback and no executable: no-available-tool line.
+  // 10. Plain-string routing with no fallback and no executable: no-available-tool line (builder and refuter).
   const noneAvail = lint(
     ['--role', 'builder'],
     { version: 1, routing: { builder: 'antigravity' } },
@@ -358,8 +376,60 @@ test('brief lint next: line reads routing from config.json and respects --from /
     noneAvail.err.trim(),
     'next: routing names no available tool for the builder (antigravity: agy not found on PATH): tell the user before dispatching it by its roster name',
   );
+  const noneAvailRef = lint(
+    ['--role', 'refuter'],
+    { version: 1, routing: { refuter: 'antigravity' } },
+    { CLAUDECODE: '1' },
+  );
+  assert.strictEqual(noneAvailRef.code, 0, noneAvailRef.err);
+  assert.strictEqual(
+    noneAvailRef.err.trim(),
+    `next: ${refuterGate}routing names no available tool for the refuter (antigravity: agy not found on PATH): tell the user before dispatching it by its roster name`,
+  );
 
-  // Pure briefNext checks: multiple skipped tools joined with `; `, and researcher folder wording.
+  // 11. Skipped-then-picked another tool: parenthesis names the picked tool and each skipped tool's reason.
+  const skipThenPick = lint(
+    ['--role', 'builder'],
+    { version: 1, routing: { builder: ['antigravity', 'codex', 'claude-code'] } },
+    { CLAUDECODE: '1', ORC_TOOL_BIN_CODEX: stubFile },
+  );
+  assert.strictEqual(skipThenPick.code, 0, skipThenPick.err);
+  assert.strictEqual(
+    skipThenPick.err.trim(),
+    `next: dispatch the builder with \`orc dispatch --role builder --brief '${briefPath}' --timeout <seconds>\` from the brief's Worktree path, not by its roster name (routing: antigravity, then codex, then claude-code; codex runs: antigravity unavailable: agy not found on PATH); it is a headless run: see Routed dispatch in orchestration/brief.md`,
+  );
+
+  // 12. Invalid models.json in ORC_DATA_DIR: one WARN line, then models error used as skip reason; exit 0.
+  const badModelsFallback = lint(['--role', 'builder'], agyFirst, { CLAUDECODE: '1', ORC_TOOL_BIN_ANTIGRAVITY: stubFile }, '{ not json');
+  assert.strictEqual(badModelsFallback.code, 0, badModelsFallback.err);
+  assert.strictEqual(badModelsFallback.out.trim(), `brief ok: ${briefPath}`);
+  const bmfLines = badModelsFallback.err.trim().split('\n');
+  assert.strictEqual(bmfLines.length, 2, badModelsFallback.err);
+  assert.match(bmfLines[0], /^WARN .*models\.json: not valid JSON/);
+  const bmfReason = bmfLines[0].slice('WARN '.length);
+  assert.strictEqual(
+    bmfLines[1],
+    `next: dispatch the builder by its roster name with this brief (routing: antigravity unavailable: ${bmfReason}; claude-code is the tool you are running in)`,
+  );
+
+  const badModelsNone = lint(
+    ['--role', 'builder'],
+    { version: 1, routing: { builder: 'antigravity' } },
+    { CLAUDECODE: '1', ORC_TOOL_BIN_ANTIGRAVITY: stubFile },
+    '{ not json',
+  );
+  assert.strictEqual(badModelsNone.code, 0, badModelsNone.err);
+  assert.strictEqual(badModelsNone.out.trim(), `brief ok: ${briefPath}`);
+  const bmnLines = badModelsNone.err.trim().split('\n');
+  assert.strictEqual(bmnLines.length, 2, badModelsNone.err);
+  assert.match(bmnLines[0], /^WARN .*models\.json: not valid JSON/);
+  const bmnReason = bmnLines[0].slice('WARN '.length);
+  assert.strictEqual(
+    bmnLines[1],
+    `next: routing names no available tool for the builder (antigravity: ${bmnReason}): tell the user before dispatching it by its roster name`,
+  );
+
+  // Pure briefNext checks: multiple skipped tools joined with `; `, researcher folder wording, and single-quote path.
   assert.strictEqual(
     briefNext(0, 'builder', {
       from: 'claude-code',
@@ -378,7 +448,17 @@ test('brief lint next: line reads routing from config.json and respects --from /
       skipped: [],
       brief: 'r.md',
     }),
-    'dispatch the researcher with `orc dispatch --role researcher --brief r.md` from the folder it should work in, not by its roster name (routing: antigravity, then claude-code); it is a headless run: see Routed dispatch in orchestration/brief.md',
+    "dispatch the researcher with `orc dispatch --role researcher --brief 'r.md' --timeout <seconds>` from the folder it should work in, not by its roster name (routing: antigravity, then claude-code); it is a headless run: see Routed dispatch in orchestration/brief.md",
+  );
+  assert.strictEqual(
+    briefNext(0, 'builder', {
+      from: 'claude-code',
+      chain: ['antigravity', 'claude-code'],
+      pick: 'antigravity',
+      skipped: [],
+      brief: "/work/o'connor/brief.md",
+    }),
+    "dispatch the builder with `orc dispatch --role builder --brief <the brief's absolute path> --timeout <seconds>` from the brief's Worktree path, not by its roster name (routing: antigravity, then claude-code); it is a headless run: see Routed dispatch in orchestration/brief.md",
   );
 });
 

@@ -897,15 +897,16 @@ export async function compareInstall(repo, home, toolId, opt, io, configBoard = 
 export const briefNext = (problems, role, routing = null) => {
   if (problems) return 'fix each problem above and lint again; dispatch only after `brief ok`';
   if (!role) return 'lint again with --role <name> before dispatching: the role\'s own items are checked only then';
-  if (routing?.configError) {
-    return `config.json could not be read, so routing is unknown: fix it and lint again, or dispatch the ${role} by its roster name with this brief`;
-  }
   const refuterGate = 'for the loop\'s refuter, gate the builder\'s tree (`orc gate`) and put its PASS line under Known (the second reviewer runs the Clean-tree check instead), then ';
-  const today = `${role === 'refuter' ? refuterGate : ''}dispatch the ${role} by its roster name with this brief`;
+  const gate = role === 'refuter' ? refuterGate : '';
+  if (routing?.configError) {
+    return `${gate}config.json could not be read, so routing is unknown: fix it and lint again, or dispatch the ${role} by its roster name with this brief`;
+  }
+  const today = `${gate}dispatch the ${role} by its roster name with this brief`;
   if (!routing) return today;
   const list = routing.chain.join(', then ');
   if (!routing.from) {
-    return `routing sends the ${role} to ${routing.chain[0]} first: if that is the tool you are running in, ${today}; otherwise dispatch it with \`orc dispatch --role ${role} --brief ${routing.brief}\` (routing: ${list}; see Routed dispatch in orchestration/brief.md). Pass --from <tool id> to brief lint for the exact step`;
+    return `routing sends the ${role} to ${routing.chain[0]} first, but brief lint cannot tell which tool you are running in: lint again with --from <tool id> before dispatching`;
   }
   if (routing.pick === routing.from) {
     if (!routing.skipped.length) return today;
@@ -914,16 +915,20 @@ export const briefNext = (problems, role, routing = null) => {
   }
   if (routing.pick) {
     const where = WRITER_ROLES.includes(role) ? 'from the brief\'s Worktree path' : 'from the folder it should work in';
-    const step = `dispatch the ${role} with \`orc dispatch --role ${role} --brief ${routing.brief}\` ${where}, not by its roster name (routing: ${list}); it is a headless run: see Routed dispatch in orchestration/brief.md`;
-    return role === 'refuter' ? `${refuterGate}${step}` : step;
+    const briefArg = routing.brief.includes("'") ? '<the brief\'s absolute path>' : `'${routing.brief}'`;
+    const detail = routing.skipped?.length
+      ? `${list}; ${routing.pick} runs: ${routing.skipped.map((s) => `${s.tool} unavailable: ${s.reason}`).join('; ')}`
+      : list;
+    const step = `dispatch the ${role} with \`orc dispatch --role ${role} --brief ${briefArg} --timeout <seconds>\` ${where}, not by its roster name (routing: ${detail}); it is a headless run: see Routed dispatch in orchestration/brief.md`;
+    return `${gate}${step}`;
   }
   const reasons = routing.skipped.map((s) => `${s.tool}: ${s.reason}`).join('; ');
-  return `routing names no available tool for the ${role} (${reasons}): tell the user before dispatching it by its roster name`;
+  return `${gate}routing names no available tool for the ${role} (${reasons}): tell the user before dispatching it by its roster name`;
 };
 
 function briefRouting(repo, adapters, role, briefText, briefArg, fromOpt, io, env = process.env) {
-  // Absolute and quoted: the command is run from the brief's Worktree path, not from where the lint ran.
-  const briefShown = `"${path.resolve(briefArg)}"`;
+  // Absolute path: the command is run from the brief's Worktree path, not from where the lint ran.
+  const briefPath = path.resolve(briefArg);
   let cfg;
   try {
     cfg = loadConfig({ tools: adapters.map((a) => a.id), roles: loadRoles(repo).map((r) => r.name), env });
@@ -934,36 +939,30 @@ function briefRouting(repo, adapters, role, briefText, briefArg, fromOpt, io, en
   (cfg.warnings ?? []).forEach((w) => io.err(`WARN ${w}`));
   if (!cfg.config?.routing || !Object.hasOwn(cfg.config.routing, role.name)) return null;
   const chain = routeChain(cfg.config, role.name);
-  if (!chain.length) return null;
   const from = fromOpt
     ?? adapters.find((a) => a.sessionEnv && typeof env[a.sessionEnv] === 'string' && env[a.sessionEnv].trim() !== '')?.id
     ?? null;
-  if (!from) return { from: null, chain, brief: briefShown };
-  if (chain[0] === from) return { from, chain, pick: from, skipped: [], brief: briefShown };
-  let models;
+  if (!from) return { from: null, chain, brief: briefPath };
+  if (chain[0] === from) return { from, chain, pick: from, skipped: [], brief: briefPath };
+  let models = null;
+  let modelsError = null;
   try {
     models = loadModels(repo, { shared: true, env, warn: (w) => io.err(`WARN ${w}`) });
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    io.err(`WARN ${msg}`);
-    const skipped = [];
-    for (const id of chain) {
-      if (id === from) return { from, chain, pick: from, skipped, brief: briefShown };
-      skipped.push({ tool: id, reason: msg });
-    }
-    return { from, chain, pick: null, skipped, brief: briefShown };
+    modelsError = (e instanceof Error ? e.message : String(e)) || 'models could not be read';
+    io.err(`WARN ${modelsError}`);
   }
   const bins = { binaries: cfg.config?.binaries ?? null, configFile: cfg.file };
   const skipped = [];
   for (const id of chain) {
-    if (id === from) return { from, chain, pick: from, skipped, brief: briefShown };
-    const adapter = adapters.find((a) => a.id === id);
-    const plan = dispatchPlan(adapter, role, models, briefText, env, bins);
-    const reason = unavailable(plan);
-    if (!reason) return { from, chain, pick: id, skipped, brief: briefShown };
+    if (id === from) return { from, chain, pick: from, skipped, brief: briefPath };
+    const reason = modelsError !== null
+      ? modelsError
+      : unavailable(dispatchPlan(adapters.find((a) => a.id === id), role, models, briefText, env, bins));
+    if (!reason) return { from, chain, pick: id, skipped, brief: briefPath };
     skipped.push({ tool: id, reason });
   }
-  return { from, chain, pick: null, skipped, brief: briefShown };
+  return { from, chain, pick: null, skipped, brief: briefPath };
 }
 const tierNext = (tier) => (tier === 'Full'
   ? 'run the review panel (review/PROCEDURE.md in the setup checkout), staged 3+3, then the second reviewer (orchestration/wrap-up.md)'

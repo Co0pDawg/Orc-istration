@@ -180,6 +180,23 @@ test('orcHome is ORC_DATA_DIR, else ~/.orc; an absent config is no config and cr
   const nowhere = path.join(tempDir('parent'), 'orc');
   assert.equal(loadConfig({ tools: TOOLS, roles: ROLES, env: { ORC_DATA_DIR: nowhere } }).config, null);
   assert.equal(fs.existsSync(nowhere), false, 'reading never creates the state home');
+  // A path under a regular file gives ENOTDIR on POSIX (ENOENT on Windows): still absent.
+  const regularFile = path.join(tempDir('reg'), 'not-a-dir');
+  fs.writeFileSync(regularFile, 'x');
+  const underFile = path.join(regularFile, 'orc');
+  assert.deepStrictEqual(
+    loadConfig({ tools: TOOLS, roles: ROLES, env: { ORC_DATA_DIR: underFile } }),
+    { file: path.join(underFile, 'config.json'), config: null },
+  );
+  const fakeErr = (code) => Object.assign(new Error(code), { code });
+  assert.deepStrictEqual(
+    loadConfig({ tools: TOOLS, roles: ROLES, env: { ORC_DATA_DIR: dir }, fsImpl: { statSync: () => { throw fakeErr('ENOTDIR'); } } }),
+    { file: path.join(dir, 'config.json'), config: null },
+  );
+  assert.throws(
+    () => loadConfig({ tools: TOOLS, roles: ROLES, env: { ORC_DATA_DIR: dir }, fsImpl: { statSync: () => { throw fakeErr('EACCES'); } } }),
+    (e) => e instanceof Error && e.message === `${path.join(dir, 'config.json')}: cannot read (EACCES)`,
+  );
 });
 
 test('config.json: every key loads; an invalid file names the file and every problem, never a value', () => {

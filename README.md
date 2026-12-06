@@ -198,7 +198,7 @@ Each limit in full, with versions and commands: [docs/tools-and-limits.md](docs/
 
 - **Full documentation:** the [wiki](https://github.com/Co0pDawg/Orc-istration/wiki).
 - **[Install, update, restore and migrate](docs/install.md):** every install step, Antigravity CLI, moving off a `~/.claude` checkout, a new machine, and what is not in the repo.
-- **[Command reference](docs/cli.md)** and **[shared state (`~/.orc`)](docs/shared-state.md):** every command and flag, `config.json`, routing between tools and `doctor`.
+- **[Command reference](docs/cli.md)** and **[shared state (`~/.orc`)](docs/shared-state.md):** every command and flag, `config.json`, routing between tools (which `brief lint` follows when it names the dispatch step) and `doctor`.
 - **[Repository layout](docs/repository-layout.md):** what each path is.
 - **Versions:** `node tools/orc.mjs --version`; release notes are in [`CHANGELOG.md`](CHANGELOG.md) and on [GitHub Releases](https://github.com/Co0pDawg/Orc-istration/releases).
 

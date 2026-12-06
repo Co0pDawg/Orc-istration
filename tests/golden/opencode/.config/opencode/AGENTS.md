@@ -19,7 +19,7 @@ Full reference: `orchestration/README.md` in the setup checkout. Agent definitio
 Reports are capped at 40 lines; anything longer goes to a scratch file and the report gives its path.
 
 ## Dispatch rules
-- Always dispatch an agent by its roster name (the tool notes say how), or with `orc dispatch` when the brief lint's `next:` line names it. If you don't, the agent runs on the tool's default model, not the roster's.
+- Always dispatch an agent by its roster name (the tool notes say how), or with `orc dispatch` when the brief lint's `next:` line names it (no resume or 300k rule there: "Routed dispatch", `orchestration/brief.md`). If you don't, the agent runs on the tool's default model, not the roster's.
 - Override the model only per dispatch (e.g. a Mid-tier refuter).
 - One question per scout. Never send two scouts with adjacent briefs. Design-deciding questions go to your own grep or to a researcher.
 - Checked-in repo skills and prompts keep the session model. Never pin a model in them.
@@ -120,7 +120,7 @@ Each tool's specifics (dispatch, model mapping, hooks, what it cannot do) are in
 
 # OpenCode
 
-- **Dispatch:** agents live in `~/.config/opencode/agents/<name>.md` with `mode: subagent`; ask for one by name. Read-only roles carry a `permissions` rule denying `edit`.
+- **Dispatch:** agents live in `~/.config/opencode/agents/<name>.md` with `mode: subagent`; ask for one by name. Read-only roles carry a `permissions` rule denying `edit`. Pass `--from opencode` to `brief lint`.
 - **Tiers:** models are `provider/model#variant`; only `anthropic/claude-sonnet-5-5#high` is documented, so set others in `models.local.json`.
 - **Board:** local backend only; `install` adds this machine's Board line from `--board <address> --board-repo <path>`, else `board` in `~/.orc/config.json`.
 - **Review panel:** no slash command here: follow `review/PROCEDURE.md` in the setup checkout, dispatching the `review-*` agents by name. `metrics capture` reads Claude Code transcripts only, so it is unsupported here.

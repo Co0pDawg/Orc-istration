@@ -17,7 +17,8 @@ const capabilityTools = {
 const ASK = 'ask the developer with `AskUserQuestion`.';
 const ASK_ONLY = 'Ask the developer with `AskUserQuestion`.';
 const ROUTED_PANEL = 'A role that `review/PROCEDURE.md` "Routed agents" sends to another tool is the exception: run it with `orc dispatch` in the shell as that section says.';
-const ROUTED_START = 'A role that `review/PROCEDURE.md` "Routed agents" sends to another tool, or the refuter that `orchestration/wrap-up.md` "Second reviewer (Full)" sends to another tool, is the exception: run it with `orc dispatch` in the shell as that section says.';
+const ROUTED_START = 'A role that `review/PROCEDURE.md` "Routed agents" sends to another tool, or the refuter that `orchestration/wrap-up.md` "Second reviewer (Full)" sends to another tool, or a builder, debugger or refuter whose brief lint `next:` line names `orc dispatch` ("Routed dispatch" in `orchestration/brief.md`), is the exception: run it with `orc dispatch` in the shell as that section says.';
+const ROUTED_BRIEF = 'So is a builder or refuter whose brief lint `next:` line names `orc dispatch` ("Routed dispatch" in `orchestration/brief.md`): run that command in the shell.';
 const BASE = ['Bash', 'Glob', 'Grep', 'Read', 'Write', 'Edit', 'AskUserQuestion'];
 
 // Claude Code's own part of each wrapper: the command's tool list, and notes on how to ask, dispatch and run in this
@@ -29,7 +30,7 @@ const procedureNotes = {
   },
   brief: {
     notes:
-      'On Claude Code, dispatch with `subagent_type: "<role>"` and the brief as the prompt. Pass `model:` only to override the tier for this one dispatch, such as `model: "sonnet"` for a Mid-tier refuter. Make the worktree of each parallel builder yourself with `git worktree add` before its brief, not `isolation: "worktree"`, so the `Worktree:` line names a real tree. On the artifact backend a refuter cannot write the board, so its brief says `BOARD: none` (see the `board` skill); on a local board a refuter writes its own card, so its brief carries the `BOARD:` line.',
+      'On Claude Code, when the lint\'s `next:` line names `orc dispatch`, run that command in the background with Bash or PowerShell ("Routed dispatch" in `orchestration/brief.md`); otherwise dispatch with `subagent_type: "<role>"` and the brief as the prompt. Pass `model:` only to override the tier for this one dispatch, such as `model: "sonnet"` for a Mid-tier refuter. Make the worktree of each parallel builder yourself with `git worktree add` before its brief, not `isolation: "worktree"`, so the `Worktree:` line names a real tree. On the artifact backend a refuter cannot write the board, so its brief says `BOARD: none` (see the `board` skill); on a local board a refuter writes its own card, so its brief carries the `BOARD:` line.',
   },
   'wrap-up': {
     notes: 'On Claude Code, the Full review tier is `/pre-pr-review`, and the orchestrator\'s context size for the cost log comes from the status line or `/context`.',
@@ -48,7 +49,7 @@ const procedureNotes = {
   start: {
     tools: [...BASE, 'Agent', 'SendMessage', 'EnterPlanMode', 'ExitPlanMode'],
     notes:
-      `Run the grill and the review panel in this session by following \`CHECKOUT/workflows/grill.md\` and \`CHECKOUT/review/PROCEDURE.md\`; launch the panel's explorers in one message, each with \`run_in_background: true\`. Plan with EnterPlanMode and ExitPlanMode; dispatch every agent by its roster name as \`subagent_type\`; resume a builder with SendMessage; publish a Step 9 UI mockup as a private artifact; ${ASK} ${ROUTED_START}`,
+      `Run the grill and the review panel in this session by following \`CHECKOUT/workflows/grill.md\` and \`CHECKOUT/review/PROCEDURE.md\`; launch the panel's explorers in one message, each with \`run_in_background: true\`. Plan with EnterPlanMode and ExitPlanMode; dispatch every agent by its roster name as \`subagent_type\`; resume an Agent-tool builder with SendMessage; publish a Step 9 UI mockup as a private artifact; ${ASK} ${ROUTED_START}`,
   },
   grill: {
     tools: [...BASE, 'Agent'],
@@ -58,7 +59,7 @@ const procedureNotes = {
   'peer-review': {
     tools: [...BASE, 'Agent', 'SendMessage'],
     notes:
-      `Run the review panel in this session by following \`CHECKOUT/review/PROCEDURE.md\`, launching its explorers in one message, each with \`run_in_background: true\`; dispatch every agent by its roster name as \`subagent_type\`; ${ASK} ${ROUTED_PANEL}`,
+      `Run the review panel in this session by following \`CHECKOUT/review/PROCEDURE.md\`, launching its explorers in one message, each with \`run_in_background: true\`; dispatch every agent by its roster name as \`subagent_type\`; ${ASK} ${ROUTED_PANEL} ${ROUTED_BRIEF}`,
   },
   create: { tools: BASE.filter((t) => t !== 'Edit'), notes: ASK_ONLY },
   'fix-ci': { tools: [...BASE, 'Agent', 'SendMessage'], notes: `Run the Step 7 poll with \`run_in_background: true\`; ${ASK}` },

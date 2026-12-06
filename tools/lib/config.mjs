@@ -144,11 +144,17 @@ export function validateConfig(config, { tools, roles, file }) {
 }
 
 // Returns {file, config, warnings}, or exactly {file, config: null} when the file is absent. `warnings` lists the
-// entries this checkout does not know, already dropped from `config`; the caller prints each once. An unreadable or
-// invalid file throws.
-export function loadConfig({ tools, roles, env = process.env }) {
+// entries this checkout does not know, already dropped from `config`; the caller prints each once. An unreadable
+// folder or file, or an invalid file, throws.
+export function loadConfig({ tools, roles, env = process.env, fsImpl = fs }) {
   const file = configFile(env);
-  if (!fs.existsSync(file)) return { file, config: null };
+  try {
+    fsImpl.statSync(file);
+  } catch (e) {
+    const code = e instanceof Error && 'code' in e ? e.code : 'error';
+    if (code === 'ENOENT' || code === 'ENOTDIR') return { file, config: null };
+    throw new Error(`${file}: cannot read (${code})`);
+  }
   let text;
   try {
     text = readText(file);
