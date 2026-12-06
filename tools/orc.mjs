@@ -956,9 +956,9 @@ function briefRouting(repo, adapters, role, briefText, briefArg, fromOpt, io, en
   const skipped = [];
   for (const id of chain) {
     if (id === from) return { from, chain, pick: from, skipped, brief: briefPath };
-    const reason = modelsError !== null
-      ? modelsError
-      : unavailable(dispatchPlan(adapters.find((a) => a.id === id), role, models, briefText, env, bins));
+    // A brief too big for a tool's command line is refused by dispatch before anything starts, so it counts here too.
+    const plan = modelsError === null ? dispatchPlan(adapters.find((a) => a.id === id), role, models, briefText, env, bins) : null;
+    const reason = modelsError ?? unavailable(plan) ?? argvProblem(plan);
     if (!reason) return { from, chain, pick: id, skipped, brief: briefPath };
     skipped.push({ tool: id, reason });
   }

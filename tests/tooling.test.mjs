@@ -272,6 +272,13 @@ test('brief lint next: line reads routing from config.json and respects --from /
     'next: dispatch the builder by its roster name with this brief (routing: antigravity unavailable: agy not found on PATH; claude-code is the tool you are running in)',
   );
 
+  // A brief too big for agy's command line: dispatch would refuse it, so the lint keeps the builder in-session.
+  const bigPath = path.join(dir, 'big.md');
+  fs.writeFileSync(bigPath, goodBrief({ 7: 'x'.repeat(33000) }));
+  const tooBig = isolated(['brief', 'lint', bigPath, '--role', 'builder'], { ORC_DATA_DIR: dataDir(agyFirst), CLAUDECODE: '1', ORC_TOOL_BIN_ANTIGRAVITY: stubFile });
+  assert.strictEqual(tooBig.code, 0, tooBig.err);
+  assert.match(tooBig.err.trim(), /^next: dispatch the builder by its roster name with this brief \(routing: antigravity unavailable: .+; claude-code is the tool you are running in\)$/);
+
   // 4. Caller tool is first in routing (list and plain string): today's line exactly.
   const ccFirst = {
     version: 1,
