@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { main } from '../tools/orc.mjs';
-import { stackProblems, runStackCheck, PR_LIST_FIELDS } from '../tools/lib/stackcheck.mjs';
+import { stackProblems, runStackCheck, stackCheckNext, PR_LIST_FIELDS, PR_LIST_LIMIT } from '../tools/lib/stackcheck.mjs';
 import { isolateHome } from './helpers.mjs';
 
 isolateHome();
@@ -109,11 +109,16 @@ test('stackProblems: multiple PRs from the same head branch prefer most recently
     pr(102, 'MERGED', 'main', 'feat/reused', { mergedAt: '2026-12-02T08:00:00Z', closedAt: '2026-12-02T08:00:00Z' }),
     pr(103, 'OPEN', 'release', 'feat/reused'),
     pr(104, 'MERGED', 'feat/reused', 'feat/child-reused', { mergedAt: '2026-12-02T08:00:30Z', closedAt: '2026-12-02T08:00:30Z' }),
-    // Two closed PRs and one open PR from the same head (none merged) -> picks the most recently closed (#202).
+    // Two closed PRs and one open PR from the same head: an open child is stacked on the open one (#203), not told
+    // to retarget because an earlier PR from that branch closed.
     pr(201, 'CLOSED', 'main', 'feat/closed-reused', { closedAt: '2026-12-01T08:00:00Z' }),
     pr(202, 'CLOSED', 'main', 'feat/closed-reused', { closedAt: '2026-12-04T08:00:00Z' }),
     pr(203, 'OPEN', 'main', 'feat/closed-reused'),
     pr(204, 'OPEN', 'feat/closed-reused', 'feat/child-closed-reused'),
+    // Two closed PRs and no open one -> the most recently closed (#302).
+    pr(301, 'CLOSED', 'main', 'feat/closed-twice', { closedAt: '2026-12-01T08:00:00Z' }),
+    pr(302, 'CLOSED', 'main', 'feat/closed-twice', { closedAt: '2026-12-04T08:00:00Z' }),
+    pr(304, 'OPEN', 'feat/closed-twice', 'feat/child-closed-twice'),
   ];
 
   const got = stackProblems(prs, 'main');
@@ -121,9 +126,100 @@ test('stackProblems: multiple PRs from the same head branch prefer most recently
     got.map(({ kind, pr: p, base }) => ({ kind, pr: p, base })),
     [
       { kind: 'stranded', pr: 104, base: 102 },
-      { kind: 'retarget', pr: 204, base: 202 },
+      { kind: 'stacked', pr: 204, base: 203 },
+      { kind: 'retarget', pr: 304, base: 302 },
     ],
   );
+});
+
+test('stackProblems: a long-lived base is never a stacked base', () => {
+  const release = pr(1, 'MERGED', 'main', 'develop', { mergedAt: '2026-12-01T08:00:00Z' });
+  const rows = (base) => [
+    { ...release, headRefName: base },
+    pr(2, 'OPEN', base, 'feat/a'),
+    pr(3, 'MERGED', base, 'feat/b', { mergedAt: '2026-12-02T08:00:00Z' }),
+  ];
+  for (const base of ['develop', 'master', 'release/2.1', 'hotfix/login']) assert.deepEqual(stackProblems(rows(base), 'main'), [], base);
+  // The same rows on an ordinary branch are a retarget and a stranded merge.
+  assert.deepEqual(stackProblems(rows('feat/base'), 'main').map((p) => p.kind), ['retarget', 'stranded']);
+  // A branch the caller names is long-lived too.
+  assert.deepEqual(stackProblems(rows('staging'), 'main', ['staging']), []);
+  assert.deepEqual(stackProblems(rows('staging'), 'main').map((p) => p.kind), ['retarget', 'stranded']);
+});
+
+test('stackProblems: closed base, fork head, null merge time, and where a retarget points', () => {
+  // Merged into a branch whose own pull request was closed without merging: stranded, unless re-landed.
+  const closedBase = [
+    pr(1, 'CLOSED', 'main', 'feat/base', { closedAt: '2026-12-03T08:00:00Z' }),
+    pr(2, 'MERGED', 'feat/base', 'feat/child', { mergedAt: '2026-12-02T08:00:00Z' }),
+  ];
+  const got = stackProblems(closedBase, 'main');
+  assert.deepEqual(got.map((p) => p.kind), ['stranded']);
+  assert.match(got[0].text, /^#2 merged into feat\/base and #1 was closed without merging: /);
+  assert.deepEqual(stackProblems([...closedBase, pr(3, 'OPEN', 'main', 'feat/base')], 'main'), []);
+  // A fork's pull request with the same head branch name is not the base.
+  const fork = { ...pr(5, 'CLOSED', 'main', 'feat/base', { closedAt: '2026-12-01T08:00:00Z' }), isCrossRepository: true };
+  assert.deepEqual(stackProblems([fork, pr(6, 'OPEN', 'feat/base', 'feat/child')], 'main'), []);
+  assert.deepEqual(stackProblems([{ ...fork, isCrossRepository: false }, pr(6, 'OPEN', 'feat/base', 'feat/child')], 'main').map((p) => p.kind), ['retarget']);
+  // A merged row with no merge time is never called stranded.
+  assert.deepEqual(stackProblems([pr(1, 'MERGED', 'main', 'feat/base', { mergedAt: '2026-12-01T08:00:00Z' }), pr(2, 'MERGED', 'feat/base', 'feat/child')], 'main'), []);
+  // A retarget names the branch the base pull request went to, which in a deeper stack is not the default branch.
+  const deep = [
+    pr(1, 'OPEN', 'main', 'feat/a'),
+    pr(2, 'MERGED', 'feat/a', 'feat/b', { mergedAt: '2026-12-01T08:00:00Z' }),
+    pr(3, 'OPEN', 'feat/b', 'feat/c'),
+  ];
+  const texts = stackProblems(deep, 'main').map((p) => p.text);
+  assert.equal(texts.length, 1);
+  assert.match(texts[0], /gh pr edit 3 --base feat\/a\)$/);
+  // The same for an open stack two levels deep: #3 goes to the branch #2 targets.
+  const openDeep = [pr(1, 'OPEN', 'main', 'feat/a'), pr(2, 'OPEN', 'feat/a', 'feat/b'), pr(3, 'OPEN', 'feat/b', 'feat/c')];
+  const stacked = stackProblems(openDeep, 'main');
+  assert.deepEqual(stacked.map((p) => [p.kind, p.pr, p.base]), [['stacked', 2, 1], ['stacked', 3, 2]]);
+  assert.match(stacked[1].text, /then retarget #3 to feat\/a before merging it$/);
+  // An open child on a branch with a merged pull request and a newer open one is stacked on the open one.
+  const reopened = [
+    pr(1, 'MERGED', 'main', 'feat/base', { mergedAt: '2026-12-01T08:00:00Z' }),
+    pr(2, 'OPEN', 'main', 'feat/base'),
+    pr(3, 'OPEN', 'feat/base', 'feat/child'),
+  ];
+  assert.deepEqual(stackProblems(reopened, 'main').map((p) => [p.kind, p.pr, p.base]), [['stacked', 3, 2]]);
+  // A merged row with no merge time on a closed base is not called stranded either.
+  assert.deepEqual(stackProblems([pr(1, 'CLOSED', 'main', 'feat/base', { closedAt: '2026-12-03T08:00:00Z' }), pr(2, 'MERGED', 'feat/base', 'feat/child')], 'main'), []);
+});
+
+test('stackCheckNext: names the step for each outcome', () => {
+  const k = (...kinds) => kinds.map((kind) => ({ kind }));
+  assert.match(stackCheckNext(k('stranded', 'retarget'), 'main'), /^re-land each STRANDED pull request into main and retarget each RETARGET/);
+  assert.match(stackCheckNext(k('stranded', 'stacked'), 'main'), /^re-land each STRANDED pull request into main with a new pull request$/);
+  assert.match(stackCheckNext(k('retarget', 'stacked'), 'main'), /^retarget each RETARGET pull request to the branch its line names/);
+  assert.match(stackCheckNext(k('stacked'), 'main'), /^merge each base pull request first/);
+  assert.equal(stackCheckNext([], 'main'), 'no stacked pull requests need retargeting');
+});
+
+test('runStackCheck: missing folder, missing gh, nameless default branch, ORC_PROTECTED_BRANCHES and a full page', async () => {
+  const gone = path.join(tempDir('gone'), 'nope');
+  assert.deepEqual(runStackCheck({ repoDir: gone }), { code: 2, err: `stack-check: ${gone} does not exist` });
+  const noGh = runStackCheck({ repoDir: REPO, env: { ...process.env, ORC_TOOL_BIN_GH: path.join(gone, 'gh.exe') } });
+  assert.equal(noGh.code, 2);
+  assert.match(noGh.err, /^stack-check: gh is (missing|unusable)/);
+  const ok = (stdout) => ({ status: 0, stdout, stderr: '', error: null });
+  const nameless = runStackCheck({ repoDir: REPO, runGh: () => ok('{"defaultBranchRef":{}}') });
+  assert.deepEqual(nameless, { code: 2, err: 'stack-check: gh repo view printed invalid JSON (missing defaultBranchRef.name)' });
+  const rows = [pr(1, 'MERGED', 'main', 'staging', { mergedAt: '2026-12-01T08:00:00Z' }), pr(2, 'OPEN', 'staging', 'feat/a')];
+  const list = () => ok(JSON.stringify(rows));
+  assert.equal(runStackCheck({ repoDir: REPO, base: 'main', env: {}, runGh: list }).code, 1);
+  const named = runStackCheck({ repoDir: REPO, base: 'refs/remotes/origin/main', env: { ORC_PROTECTED_BRANCHES: 'main, staging' }, runGh: list });
+  assert.deepEqual([named.code, named.defaultBranch, named.problems, named.truncated], [0, 'main', [], false]);
+  // A full page means older pull requests were not read: the run says so.
+  const many = Array.from({ length: PR_LIST_LIMIT }, (_, i) => pr(i + 1, 'OPEN', 'main', `feat/n${i}`));
+  const full = await runCli(['stack-check', '--base', 'main'], { runGh: () => ok(JSON.stringify(many)) });
+  assert.equal(full.code, 0);
+  assert.match(full.err, new RegExp(`^WARN stack-check read only the newest ${PR_LIST_LIMIT} pull requests`, 'm'));
+  assert.match(full.err, /^next: the list was cut, so this is not a clean result/m);
+  const extra = await runCli(['stack-check', 'extra']);
+  assert.notEqual(extra.code, 0);
+  assert.match(extra.err, /usage: stack-check/);
 });
 
 test('stack-check CLI: output, --json, --base, exit codes 0 / 1 / 2 via injected runGh', async () => {
@@ -145,7 +241,7 @@ test('stack-check CLI: output, --json, --base, exit codes 0 / 1 / 2 via injected
   assert.equal(empty.out, 'stack-check: no stacked pull requests');
   assert.match(empty.err, /^next: /);
   assert.deepEqual(seen[0], ['repo', 'view', '--json', 'defaultBranchRef']);
-  assert.deepEqual(seen[1], ['pr', 'list', '--state', 'all', '--limit', '200', '--json', PR_LIST_FIELDS]);
+  assert.deepEqual(seen[1], ['pr', 'list', '--state', 'all', '--limit', String(PR_LIST_LIMIT), '--json', PR_LIST_FIELDS]);
 
   // Only stacked (open on open) -> exit 0.
   const stackedOnly = await runCli(['stack-check', '--base', 'main'], {

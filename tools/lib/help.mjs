@@ -127,7 +127,7 @@ export const HELP = {
     },
   },
   'stack-check': {
-    summary: 'Check for stacked pull requests whose base PR already merged (stranded commits) or closed (needs retargeting), and list open stacked PRs',
+    summary: 'Check for stacked pull requests whose base PR already merged or closed (stranded commits, or a needed retarget), and list open stacked PRs; long-lived bases such as develop are never stacked bases',
     synopsis: 'stack-check [--repo-dir <dir>] [--base <branch>] [--json]',
     options: {
       '--repo-dir <dir>': 'the git repo to run gh in (default the current folder)',

@@ -8,7 +8,7 @@ Versions follow [Semantic Versioning](https://semver.org/): while the version is
 ### Fixed
 
 - Routed roles were never dispatched to their tool from an orchestrator, because every instruction named the in-session agent; `brief lint`'s `next:` line now reads `routing` in `config.json` (using `--from <tool id>`, or `CLAUDECODE` in Claude Code) and names `orc dispatch` when another available tool comes first. The `/start` workflow and the `brief` skill follow that line. A `config.json` whose folder cannot be read is now an error, not "no config".
-- `queue` usage-limit detection now matches short limit names beyond `session|weekly|Opus|Sonnet` (such as `5-hour`), anchored at line start.
+- `queue` usage-limit detection now also matches the `5-hour` limit message and the other plan-window and model names (`usage`, `daily`, `monthly`, `<n>-hour`, `<n>-day`, `Haiku`, `Fable`, alone or in pairs such as `Opus weekly`), so an unattended run stops and retries instead of marking the issue failed.
 - `brief lint` no longer reads the `BOARD:` and `Worktree:` lines of a report carried inside a code fence as the brief's own, so a rework brief that carries the earlier report passes; `orchestration/brief.md` says to carry it as `> ` quoted lines or in a fence.
 
 ### Changed
@@ -21,7 +21,7 @@ Versions follow [Semantic Versioning](https://semver.org/): while the version is
 
 ### Added
 
-- `stack-check` CLI command to detect stacked pull requests whose base PR already merged (stranded commits) or closed (needs retargeting), and list open stacked PRs.
+- `stack-check` CLI command to detect stacked pull requests whose base PR already merged or closed (stranded commits when the stacked one merged, a needed retarget when it is still open), and list open stacked PRs. Long-lived bases (`main`, `master`, `develop`, `release/*`, `hotfix/*`, `ORC_PROTECTED_BRANCHES`) are never treated as stacked bases.
 - Opt-in `automerge` CLI command (`autoMerge` in `~/.orc/config.json`, off by default) that marks a draft pull request ready and merges it only for Light-tier (tests and docs only) diffs that are mergeable with green CI (at least one succeeded check) on HEAD inside the owner's trial limit, reserving a `pending` row under an exclusive lock before any GitHub write, re-checking after marking ready, and updating `~/.orc/log/automerge.md` to `merged` only when GitHub confirms the merge at that head.
 - Claude Code plugin (`orc` in `plugins/orc/`, via `/plugin marketplace add Co0pDawg/Orc-istration` and `/plugin install orc@orc-istration`): self-contained plugin shipping `/orc:build-loop`, `/orc:pre-pr-review`, nine `orc:`-prefixed agents (`builder`, `refuter`, and the seven `review-*` roles) and the `review/` files without changing `~/.claude/CLAUDE.md` or existing agents, kept in sync by `golden` and `check`. Its `plugin.json` version follows `package.json`, and its agents leave out the live-board instructions (the plugin has no board).
 

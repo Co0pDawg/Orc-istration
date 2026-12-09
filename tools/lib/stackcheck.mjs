@@ -1,15 +1,29 @@
-// Stacked pull request check: finds PRs that merged into a base branch after that base PR had already merged
-// (stranded commits), open PRs targeting a merged/closed base PR (must retarget), and open PRs stacked on open PRs.
+// Stacked pull request check: finds PRs that merged into a feature branch whose own PR had already merged or was
+// closed (stranded commits), open PRs targeting a merged or closed base PR (must retarget), and open PRs stacked on
+// open PRs. A long-lived branch (main, master, develop, release/*) is never a stacked base.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { resolveExecutable } from './dispatch.mjs';
+import { baseBranchName } from './automerge.mjs';
 
 export const STACKCHECK_USAGE = 'usage: stack-check [--repo-dir <dir>] [--base <branch>] [--json]';
-export const PR_LIST_FIELDS = 'number,state,baseRefName,headRefName,mergedAt,closedAt,title';
+export const PR_LIST_FIELDS = 'number,state,baseRefName,headRefName,mergedAt,closedAt,isCrossRepository';
+// How many pull requests one run reads, newest first. A run that gets this many says so: an older base PR is not seen.
+export const PR_LIST_LIMIT = 1000;
 
 const COMMAND_TIMEOUT_MS = 60 * 1000;
 const childEnv = (env) => ({ ...env, GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1', GCM_INTERACTIVE: 'never' });
+
+// Branches that take pull requests for as long as the repo lives. A pull request into one is not stacked, even though
+// the branch is itself the head of release pull requests: retargeting it would point feature work at production.
+const LONG_LIVED = ['main', 'master', 'develop'];
+const LONG_LIVED_PREFIX = /^(?:release|hotfix)\//;
+export function longLivedBranches(env = process.env) {
+  const extra = String(env?.ORC_PROTECTED_BRANCHES ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  return [...LONG_LIVED, ...extra];
+}
+const isLongLived = (branch, names) => names.includes(branch) || LONG_LIVED_PREFIX.test(branch);
 
 function parseIsoTime(value) {
   if (typeof value !== 'string' || !value.trim()) return NaN;
@@ -30,52 +44,40 @@ function isValidPr(entry) {
   return true;
 }
 
-// Picks the base PR whose headRefName matches the child's baseRefName:
-// most recently merged, else most recently closed, else open (ties broken by highest PR number).
-function pickBasePr(candidates, selfNumber) {
-  const others = candidates.filter((c) => c.number !== selfNumber);
-  if (!others.length) return null;
+const newest = (list, field) => [...list].sort((a, b) => timeRank(b[field]) - timeRank(a[field]) || b.number - a.number)[0];
+
+// Picks the base PR among the PRs whose head is the child's base branch. An open child is stacked on the open PR when
+// there is one (a reused or reopened branch), else on the most recently merged, else the most recently closed. A
+// merged child is judged against the most recently merged PR, then an open one, then the most recently closed.
+function pickBasePr(candidates, child) {
+  const others = candidates.filter((c) => c.number !== child.number);
   const merged = others.filter((c) => c.state === 'MERGED');
-  if (merged.length) {
-    return merged.sort((a, b) => timeRank(b.mergedAt) - timeRank(a.mergedAt) || b.number - a.number)[0];
-  }
   const closed = others.filter((c) => c.state === 'CLOSED');
-  if (closed.length) {
-    return closed.sort((a, b) => timeRank(b.closedAt) - timeRank(a.closedAt) || b.number - a.number)[0];
-  }
-  const open = others.filter((c) => c.state === 'OPEN');
-  if (open.length) {
-    return open.sort((a, b) => b.number - a.number)[0];
-  }
-  return null;
+  const open = others.filter((c) => c.state === 'OPEN').sort((a, b) => b.number - a.number)[0];
+  const lastMerged = merged.length ? newest(merged, 'mergedAt') : null;
+  const lastClosed = closed.length ? newest(closed, 'closedAt') : null;
+  return child.state === 'OPEN' ? (open ?? lastMerged ?? lastClosed ?? null) : (lastMerged ?? open ?? lastClosed ?? null);
 }
 
-// Pure check over gh pr list JSON rows. Returns [{kind, pr, base, text}].
-export function stackProblems(prs, defaultBranch) {
+// Pure check over gh pr list JSON rows. Returns [{kind, pr, base, text}]. `longLived` names the branches that are
+// never a stacked base, besides the default branch and release/* and hotfix/*.
+export function stackProblems(prs, defaultBranch, longLived = LONG_LIVED) {
   if (!Array.isArray(prs) || typeof defaultBranch !== 'string' || !defaultBranch.trim()) return [];
   const valid = prs.filter(isValidPr);
-  const byHead = new Map();
-  for (const p of valid) {
-    let list = byHead.get(p.headRefName);
-    if (!list) {
-      list = [];
-      byHead.set(p.headRefName, list);
-    }
-    list.push(p);
-  }
+  // A pull request from a fork has its head branch in another repository: its name can match a branch here without
+  // being that branch, so it is never a base.
+  const byHead = Map.groupBy(valid.filter((p) => p.isCrossRepository !== true), (p) => p.headRefName);
   const problems = [];
   for (const p of valid) {
-    if (p.baseRefName === defaultBranch) continue;
-    const candidates = byHead.get(p.baseRefName);
-    if (!candidates) continue;
-    const base = pickBasePr(candidates, p.number);
+    if (p.baseRefName === defaultBranch || isLongLived(p.baseRefName, longLived)) continue;
+    const base = pickBasePr(byHead.get(p.baseRefName) ?? [], p);
     if (!base) continue;
-    if (p.state === 'MERGED' && base.state === 'MERGED') {
-      const baseMerged = parseIsoTime(base.mergedAt);
+    if (p.state === 'MERGED' && base.state !== 'OPEN') {
+      const baseDone = parseIsoTime(base.state === 'MERGED' ? base.mergedAt : base.closedAt);
       const prMerged = parseIsoTime(p.mergedAt);
-      // Already handled: a later pull request from the same head or base branch into the default branch is open, or
+      // Already handled: another pull request from the same head or base branch into the default branch is open, or
       // merged after this one, so the commits are on their way or have landed. Without this a re-landed pull request
-      // would fail every later run.
+      // would fail every later run. (A later merged one from the base branch is the base picked above.)
       const relanded = valid.some(
         (q) =>
           q.number !== p.number &&
@@ -84,28 +86,32 @@ export function stackProblems(prs, defaultBranch) {
           (q.headRefName === p.headRefName || q.headRefName === p.baseRefName) &&
           (q.state === 'OPEN' || (q.state === 'MERGED' && parseIsoTime(q.mergedAt) > prMerged)),
       );
-      if (Number.isFinite(baseMerged) && Number.isFinite(prMerged) && baseMerged < prMerged && !relanded) {
-        problems.push({
-          kind: 'stranded',
-          pr: p.number,
-          base: base.number,
-          text: `#${p.number} merged into ${p.baseRefName} after #${base.number} had already merged: its commits did not reach ${defaultBranch}; re-land it with a new pull request from ${p.headRefName} (or from ${p.baseRefName}) into ${defaultBranch}`,
-        });
-      }
-    } else if (p.state === 'OPEN' && (base.state === 'MERGED' || base.state === 'CLOSED')) {
+      if (relanded || !Number.isFinite(prMerged)) continue;
+      // A base that merged earlier took none of this pull request's commits with it. A base closed without merging
+      // never takes them anywhere, whichever came first.
+      if (base.state === 'MERGED' && !(Number.isFinite(baseDone) && baseDone < prMerged)) continue;
+      const why = base.state === 'MERGED' ? `after #${base.number} had already merged` : `and #${base.number} was closed without merging`;
+      problems.push({
+        kind: 'stranded',
+        pr: p.number,
+        base: base.number,
+        text: `#${p.number} merged into ${p.baseRefName} ${why}: its commits did not reach ${defaultBranch}; re-land it with a new pull request from ${p.headRefName} (or from ${p.baseRefName}) into ${defaultBranch}`,
+      });
+    } else if (p.state === 'OPEN' && base.state !== 'OPEN') {
       const stateWord = base.state === 'MERGED' ? 'merged' : 'closed';
+      // Where the base pull request went (or was meant to go): the next branch down the stack, often the default one.
       problems.push({
         kind: 'retarget',
         pr: p.number,
         base: base.number,
-        text: `#${p.number} targets ${p.baseRefName}, whose pull request #${base.number} is already ${stateWord}: retarget it before merging (gh pr edit ${p.number} --base ${defaultBranch})`,
+        text: `#${p.number} targets ${p.baseRefName}, whose pull request #${base.number} is already ${stateWord}: retarget it before merging (gh pr edit ${p.number} --base ${base.baseRefName})`,
       });
     } else if (p.state === 'OPEN' && base.state === 'OPEN') {
       problems.push({
         kind: 'stacked',
         pr: p.number,
         base: base.number,
-        text: `#${p.number} is stacked on #${base.number}: merge #${base.number} first, then retarget #${p.number} to ${defaultBranch} before merging it`,
+        text: `#${p.number} is stacked on #${base.number}: merge #${base.number} first, then retarget #${p.number} to ${base.baseRefName} before merging it`,
       });
     }
   }
@@ -121,16 +127,16 @@ export function stackCheckNext(problems, defaultBranch) {
   const hasRetarget = problems.some((p) => p.kind === 'retarget');
   const hasStacked = problems.some((p) => p.kind === 'stacked');
   if (hasStranded && hasRetarget) {
-    return `re-land each STRANDED pull request and retarget each RETARGET pull request to ${defaultBranch} before merging`;
+    return `re-land each STRANDED pull request into ${defaultBranch} and retarget each RETARGET pull request to the branch its line names before merging`;
   }
   if (hasStranded) {
     return `re-land each STRANDED pull request into ${defaultBranch} with a new pull request`;
   }
   if (hasRetarget) {
-    return `retarget each RETARGET pull request to ${defaultBranch} before merging`;
+    return 'retarget each RETARGET pull request to the branch its line names before merging it';
   }
   if (hasStacked) {
-    return `merge each base pull request first, then retarget its stacked pull requests to ${defaultBranch} before merging them`;
+    return 'merge each base pull request first, then retarget its stacked pull requests to the branch their lines name before merging them';
   }
   return 'no stacked pull requests need retargeting';
 }
@@ -183,7 +189,7 @@ export function runStackCheck({ repoDir, base = null, env = process.env, runGh =
   }
 
   // `--base origin/main`, the form review-tier and automerge take, names the same branch.
-  let defaultBranch = typeof base === 'string' && base.trim() ? base.trim().replace(/^origin\//, '') : null;
+  let defaultBranch = typeof base === 'string' && base.trim() ? baseBranchName(base) : null;
   if (!defaultBranch) {
     const viewRes = exec(['repo', 'view', '--json', 'defaultBranchRef']);
     if (viewRes.error || viewRes.status !== 0) {
@@ -202,7 +208,7 @@ export function runStackCheck({ repoDir, base = null, env = process.env, runGh =
     defaultBranch = name.trim();
   }
 
-  const listRes = exec(['pr', 'list', '--state', 'all', '--limit', '200', '--json', PR_LIST_FIELDS]);
+  const listRes = exec(['pr', 'list', '--state', 'all', '--limit', String(PR_LIST_LIMIT), '--json', PR_LIST_FIELDS]);
   if (listRes.error || listRes.status !== 0) {
     return { code: 2, err: ghFailure('pr list', listRes) };
   }
@@ -216,7 +222,7 @@ export function runStackCheck({ repoDir, base = null, env = process.env, runGh =
     return { code: 2, err: 'stack-check: gh pr list printed invalid JSON (expected an array)' };
   }
 
-  const problems = stackProblems(prs, defaultBranch);
+  const problems = stackProblems(prs, defaultBranch, longLivedBranches(env));
   const failed = problems.some((p) => p.kind === 'stranded' || p.kind === 'retarget');
-  return { code: failed ? 1 : 0, defaultBranch, problems };
+  return { code: failed ? 1 : 0, defaultBranch, problems, truncated: prs.length >= PR_LIST_LIMIT };
 }

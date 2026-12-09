@@ -13,7 +13,7 @@ import { knownTools, validateModels } from './lib/models.mjs';
 import { briefTemplate, lintBrief, parseMarchingOrders, WRITER_ROLES } from './lib/brief.mjs';
 import { reviewTier } from './lib/reviewtier.mjs';
 import { runAutomerge, AUTOMERGE_USAGE, METHODS as AUTOMERGE_METHODS, MAX_SETTLE_MS, sanitizeRefuter, parseSettleMs } from './lib/automerge.mjs';
-import { runStackCheck, formatProblem, stackCheckNext, STACKCHECK_USAGE } from './lib/stackcheck.mjs';
+import { runStackCheck, formatProblem, stackCheckNext, STACKCHECK_USAGE, PR_LIST_LIMIT } from './lib/stackcheck.mjs';
 import { prSize } from './lib/prsize.mjs';
 import { textCheck } from './lib/textcheck.mjs';
 import { pollUntil } from './lib/poll.mjs';
@@ -2074,7 +2074,8 @@ export async function main(argv, io = { out: console.log, err: console.error, st
     } else {
       for (const p of r.problems) io.out(formatProblem(p));
     }
-    io.err(`next: ${stackCheckNext(r.problems, r.defaultBranch)}`);
+    if (r.truncated) io.err(`WARN stack-check read only the newest ${PR_LIST_LIMIT} pull requests; an older base pull request is not seen`);
+    io.err(`next: ${r.truncated && !r.problems.length ? 'the list was cut, so this is not a clean result: check the base pull request of each open stacked pull request by hand' : stackCheckNext(r.problems, r.defaultBranch)}`);
     return r.code;
   }
 

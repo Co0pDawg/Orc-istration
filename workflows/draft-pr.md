@@ -36,7 +36,7 @@ git rev-list --count origin/<other candidate>..HEAD
 
 A branch far ahead of one candidate but a commit or two ahead of the other was cut from the second. If the rule and the counts disagree, or the branch name fits no rule, **ask** which branch to target. Getting this wrong can point a PR at production. Use the result everywhere below as `TARGET`.
 
-When `TARGET` is not the repo's default branch and is itself the head of a pull request, read that PR's state first; if it is merged or closed, target its base instead, and otherwise add a `Depends on #<n>` line to the description.
+**Stacked branches.** This applies only when `TARGET` is another feature branch: never when it is `BASE`, the repo's default branch, or a long-lived branch (`main`, `master`, `develop`, a release or hotfix branch, any branch the rulebook names), which stays the target whatever pull requests it is the head of. Look up the pull request whose source is `TARGET`, in every state, not only the active ones Step 1 lists: `TRACKER pr-list -Source <TARGET> -Status all`, or `gh pr list --head <TARGET> --state all` on GitHub. If it is open, keep `TARGET` and add a `Depends on #<n>` line to the description. If it is merged (completed) or closed (abandoned), `TARGET` is a dead branch: take that pull request's own target as the new `TARGET` and repeat this check until it is a long-lived branch or the head of an open pull request. If the lookup fails or finds several, **ask**.
 
 ## Step 3 - Gather change context
 

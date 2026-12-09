@@ -1309,7 +1309,7 @@ test('panel commands and skills on Claude Code and Antigravity note the Routed a
 });
 
 test('check: profileHeadroom warns only when a profile fits by less than the install reserve', () => {
-  assert.equal(INSTALL_RESERVE, 600, 'docs/cli.md, help and CHANGELOG state 600');
+  assert.equal(INSTALL_RESERVE, 600, 'docs/cli.md and CHANGELOG state 600');
   const none = profileHeadroom('codex', '.codex/AGENTS.md', []);
   assert.deepEqual(none, { notes: '', warnings: [] });
   const r = profileHeadroom('codex', '.codex/AGENTS.md', [

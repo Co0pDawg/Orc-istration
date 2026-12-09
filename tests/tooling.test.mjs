@@ -181,6 +181,10 @@ test('brief lint: a filled brief passes; one test per rule', async () => {
     11: 'BOARD: http://localhost:8377 card cards/c1 stage Build',
   });
   assert.match(lintBrief(afterFence, items, 'builder').join('\n'),/BOARD line does not match/, 'a line after the fence closes is checked again');
+  const onlyFencedWorktree = goodBrief({
+    2: 'tools/orc.mjs\n   ```\n   Worktree: /work/orc-feat on feat/board @ 1a2b3c4, a fresh worktree off origin/main\n   ```',
+  });
+  assert.match(lintBrief(onlyFencedWorktree, items, 'builder').join('\n'), /item 2 \(Scope\) needs a Worktree line for a builder/, 'a fenced Worktree line does not satisfy Scope');
   const onlyQuotedWorktree = goodBrief({
     2: 'tools/orc.mjs\n   > Worktree: /work/orc-feat on feat/board @ 1a2b3c4, a fresh worktree off origin/main',
   });
