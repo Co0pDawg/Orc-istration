@@ -300,6 +300,26 @@ test('classify: a usage limit wins over its error exit, also on stderr; a QUEUE 
   const stderr = classify({ code: 1, stdout: 'not json', stderr: "Error\nYou've hit your Sonnet limit · resets 4pm\n" }, 10);
   assert.strictEqual(stderr.outcome, 'limit');
   assert.match(stderr.reason, /Sonnet limit · resets 4pm/);
+  // Real 5-hour limit message (result form and line form), curly apostrophe, multi-word limit name, and negatives.
+  const fiveHourMsg = "You've hit your 5-hour limit · resets 4:20am (America/New_York) · out of usage credits";
+  const fiveHourRes = classify({ code: 1, stdout: JSON.stringify({ subtype: 'error_during_execution', is_error: true, result: fiveHourMsg }) }, 10);
+  assert.strictEqual(fiveHourRes.outcome, 'limit');
+  assert.strictEqual(fiveHourRes.reason, fiveHourMsg);
+  const fiveHourLine = classify({ code: 1, stdout: 'not json', stderr: `Error: request failed\n${fiveHourMsg}\n` }, 10);
+  assert.strictEqual(fiveHourLine.outcome, 'limit');
+  assert.strictEqual(fiveHourLine.reason, fiveHourMsg);
+  assert.strictEqual(classify({ code: 1, stdout: JSON.stringify({ is_error: true, result: "You\u2019ve hit your Opus weekly limit · resets Mon 12:00am" }) }, 10).outcome, 'limit');
+  assert.strictEqual(classify({ code: 1, stdout: JSON.stringify({ is_error: true, result: "You've hit your stride" }) }, 10).outcome, 'failed', 'ordinary sentence without limit does not match');
+  for (const name of ['rate', 'context', 'file size', 'monthly spend', 'weekly Opus session']) {
+    assert.strictEqual(classify({ code: 1, stdout: JSON.stringify({ is_error: true, result: `You've hit your ${name} limit` }) }, 10).outcome, 'failed', `"${name} limit" is not a known usage limit`);
+  }
+  for (const name of ['usage', 'daily', '7-day', 'Fable', 'Sonnet weekly']) {
+    assert.strictEqual(classify({ code: 1, stdout: JSON.stringify({ is_error: true, result: `You've hit your ${name} limit` }) }, 10).outcome, 'limit', `"${name} limit" is a usage limit`);
+  }
+  assert.strictEqual(classify({ code: 1, stdout: JSON.stringify({ is_error: true, result: `Note: ${fiveHourMsg}` }) }, 10).outcome, 'failed', 'result form: phrase not at the start does not match');
+  assert.strictEqual(classify({ code: 1, stdout: 'not json', stderr: 'Error\nYou’ve hit your 5-hour limit\n' }, 10).outcome, 'limit', 'line form: curly apostrophe');
+  assert.strictEqual(classify({ code: 1, stdout: 'not json', stderr: `Note: ${fiveHourMsg}\n` }, 10).outcome, 'failed', 'phrase not at line start does not match');
+  assert.strictEqual(classify({ code: 1, stdout: JSON.stringify({ is_error: true, result: "You've hit your one two three four five limit" }) }, 10).outcome, 'failed', 'more than four words between hit your and limit does not match');
   const answer = classify({ code: 0, stdout: JSON.stringify({ subtype: 'success', is_error: false, result: "You've hit your session limit · resets 3:45pm" }) }, 10);
   assert.strictEqual(answer.outcome, 'failed', 'a successful final message that starts with the limit text is not a limit');
   assert.strictEqual(classify({ code: 1, stdout: JSON.stringify({ subtype: 'success', is_error: false, result: "You've hit your session limit" }) }, 10).outcome, 'limit', 'a non-zero exit makes it one');

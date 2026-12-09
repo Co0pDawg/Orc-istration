@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { parse, serialize, normalizeEol, generatedMarker } from '../tools/lib/frontmatter.mjs';
 import { parseRole } from '../tools/lib/roles.mjs';
 import { serializeToml, parseToml, tomlMultiline } from '../tools/lib/toml.mjs';
-import { main, loadRoles, loadModels, loadAdapters, loadProcedures, buildTool, buildGolden, allowedTools, parseAgyModels, firstDiffLine, isOrcGenerated } from '../tools/orc.mjs';
+import { main, loadRoles, loadModels, loadAdapters, loadProcedures, buildTool, buildGolden, allowedTools, parseAgyModels, firstDiffLine, isOrcGenerated, profileHeadroom, INSTALL_RESERVE } from '../tools/orc.mjs';
 import { PROCEDURES, checkoutLookup } from '../core/procedures.mjs';
 import { knownTools } from '../tools/lib/models.mjs';
 import { spawnSync } from 'node:child_process';
@@ -1306,4 +1306,30 @@ test('panel commands and skills on Claude Code and Antigravity note the Routed a
       }
     }
   }
+});
+
+test('check: profileHeadroom warns only when a profile fits by less than the install reserve', () => {
+  assert.equal(INSTALL_RESERVE, 600, 'docs/cli.md and CHANGELOG state 600');
+  const none = profileHeadroom('codex', '.codex/AGENTS.md', []);
+  assert.deepEqual(none, { notes: '', warnings: [] });
+  const r = profileHeadroom('codex', '.codex/AGENTS.md', [
+    { name: 'tight', headroom: INSTALL_RESERVE - 1 },
+    { name: 'roomy', headroom: INSTALL_RESERVE },
+    { name: 'full', headroom: 0 },
+    { name: 'big', headroom: -120 },
+  ]);
+  assert.equal(r.notes, ` (${INSTALL_RESERVE - 1} with profile tight; ${INSTALL_RESERVE} with profile roomy; over by 0 with profile full; over by 120 with profile big)`);
+  assert.equal(r.warnings.length, 1);
+  assert.match(r.warnings[0], /^codex: \.codex\/AGENTS\.md with profile tight has only \d+ bytes of headroom; install adds/);
+});
+
+test('check: prints the headroom of each rulebook with every profile and still exits 0', async () => {
+  const out = [];
+  const err = [];
+  const code = await main(['check'], { out: (s) => out.push(s), err: (s) => err.push(s) });
+  assert.equal(code, 0, err.join('; '));
+  const codex = out.find((l) => l.startsWith('codex: '));
+  assert.match(codex, /headroom \d+ \((?:\d+|over by \d+) with profile dotnet-azure-devops\)$/);
+  const m = /\((\d+) with profile/.exec(codex);
+  if (m && Number(m[1]) < INSTALL_RESERVE) assert.ok(err.some((l) => /^WARN codex: .* with profile dotnet-azure-devops has only/.test(l)), 'a tight profile is warned about');
 });
