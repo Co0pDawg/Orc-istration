@@ -18,7 +18,7 @@ const capabilityTools = {
 // What differs on Antigravity for each procedure (core/procedures.mjs): every one is a skill and also the slash command
 // /<name>; roster agents are dispatched with invoke_subagent; metrics capture reads Claude Code transcripts only; there
 // is no subagent-stop hook; the artifact board is Claude Code only.
-const DISPATCH = "Dispatch each roster agent with `invoke_subagent` and its roster name, as the tool notes' Dispatch line says.";
+const DISPATCH = "Dispatch each roster agent with `invoke_subagent` and its roster name, as the tool notes' Dispatch line says, unless the brief lint's `next:` line (run with `--from antigravity`) names `orc dispatch`: then run that command (\"Routed dispatch\" in `orchestration/brief.md`).";
 const ROUTED_PANEL = 'A role that `review/PROCEDURE.md` "Routed agents" sends to another tool is the exception: run it with `orc dispatch` in the shell as that section says.';
 const ROUTED_START = 'A role that `review/PROCEDURE.md` "Routed agents" sends to another tool, or the refuter that `orchestration/wrap-up.md` "Second reviewer (Full)" sends to another tool, is the exception: run it with `orc dispatch` in the shell as that section says.';
 const NO_METRICS = 'Skip every metrics capture step: `metrics capture` reads Claude Code transcripts only, so it is unsupported here.';

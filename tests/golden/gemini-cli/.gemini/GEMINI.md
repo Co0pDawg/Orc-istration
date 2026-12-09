@@ -19,7 +19,7 @@ Full reference: `orchestration/README.md` in the setup checkout. Agent definitio
 Reports are capped at 40 lines; anything longer goes to a scratch file and the report gives its path.
 
 ## Dispatch rules
-- Always dispatch an agent by its roster name (the tool notes say how). If you don't, the agent runs on the tool's default model, not the roster's.
+- Always dispatch an agent by its roster name (the tool notes say how), or with `orc dispatch` when the brief lint's `next:` line names it (no resume or 300k rule there: "Routed dispatch", `orchestration/brief.md`). If you don't, the agent runs on the tool's default model, not the roster's.
 - Override the model only per dispatch (e.g. a Mid-tier refuter).
 - One question per scout. Never send two scouts with adjacent briefs. Design-deciding questions go to your own grep or to a researcher.
 - Checked-in repo skills and prompts keep the session model. Never pin a model in them.
@@ -120,7 +120,7 @@ Each tool's specifics (dispatch, model mapping, hooks, what it cannot do) are in
 
 # Gemini CLI
 
-- **Dispatch:** each agent is a tool named after it; start a prompt with `@name` to force one. Agents need `experimental.enableAgents` left on.
+- **Dispatch:** each agent is a tool named after it; start a prompt with `@name` to force one. Agents need `experimental.enableAgents` left on. Pass `--from gemini-cli` to `brief lint`.
 - **Tiers:** Low and Mid run `gemini-3-flash-preview`, High runs `gemini-3-pro-preview` (`models.json`). A headless run is `gemini -p "<orders>" -m <model> -o json`.
 - **Hooks:** the `hooks` block in `~/.gemini/settings.json`.
 - **Board:** local backend only; `install` adds this machine's Board line from `--board <address> --board-repo <path>`, else `board` in `~/.orc/config.json`.

@@ -97,9 +97,10 @@ export const HELP = {
   brief: {
     repo: true,
     summary: 'Print the marching-orders template, or lint a brief against it',
-    synopsis: 'brief new [--role <name>] [--out <file>] [--force] | brief lint <file> [--role <name>]',
+    synopsis: 'brief new [--role <name>] [--out <file>] [--force] | brief lint <file> [--role <name>] [--from <tool id>]',
     options: {
       '--role <name>': 'the role the brief is for (items 9 to 11 only for builder, refuter and debugger)',
+      '--from <tool id>': 'lint: the tool you are running in, so the next: line checks routing (detected from the environment in Claude Code)',
       '--out <file>': 'write the template to a file instead of printing it',
       '--force': 'overwrite an existing --out file',
     },
