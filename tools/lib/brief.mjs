@@ -46,6 +46,7 @@ const BOARD = /^BOARD: (?:none$|\S+(?: slug \S+)? card cards\/[\w.:@+~-]+ stage 
 const WORKTREE_LINE = /^\s*(?:[-*]\s+)?Worktree:/;
 const WORKTREE = /^\s*(?:[-*]\s+)?Worktree: \S.*? on `?[^\s`]+`? @ `?(?:[0-9a-f]{7,64}|[0-9A-F]{7,64})`?, \S/;
 const WORKTREE_FORM = '"Worktree: <path> on <branch> @ <commit>, <reason>" (the commit a 7-64 character hex hash)';
+const QUOTED_LINE = /^\s*>/;
 
 // Returns one string per problem. Items: the rulebook's; with a role that is not a writer, writer-only items are
 // not required. Without a role every item is checked when present and the writer-only items are optional.
@@ -108,11 +109,19 @@ export function lintBrief(text, items, role) {
     if (/^must verify/i.test(item.label) && !COMMAND.test(body)) problems.push(`item ${n} (${item.label}) names no command`);
     if (/^output/i.test(item.label) && !CAP.test(body)) problems.push(`item ${n} (${item.label}) states no cap`);
     // A writer's Scope names its worktree; a scout or researcher (or no role) may leave it out.
-    if (/^scope\b/i.test(item.label) && WRITER_ROLES.includes(role) && !got.body.some((l) => WORKTREE.test(l))) {
+    if (/^scope\b/i.test(item.label) && WRITER_ROLES.includes(role) && !got.body.some((l) => !QUOTED_LINE.test(l) && WORKTREE.test(l))) {
       problems.push(`item ${n} (${item.label}) needs a Worktree line for a ${role}: ${WORKTREE_FORM}`);
     }
   });
+  // A report carried inside the brief (quoted with `>` or inside a code fence) has its own BOARD and Worktree lines,
+  // which are not this brief's.
+  let fenced = false;
   for (const l of lines) {
+    if (/^\s*```/.test(l)) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced || QUOTED_LINE.test(l)) continue;
     if (WORKTREE_LINE.test(l) && !WORKTREE.test(l)) problems.push(`Worktree line does not match ${WORKTREE_FORM}: ${l.trim()}`);
     if (/^\s*BOARD:/.test(l) && !BOARD.test(l.trim())) {
       problems.push(`BOARD line does not match "BOARD: <address> card cards/<id> stage <label>": ${l.trim()}`);

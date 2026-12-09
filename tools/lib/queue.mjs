@@ -36,8 +36,8 @@ export const DENY_TOOLS = [
 export const GIT_ALLOWED = ['status', 'diff', 'log', 'show', 'add', 'commit', 'restore', 'mv', 'rm', 'blame', 'ls-files'];
 export const FOOTER = '🤖 Generated with [Claude Code](https://claude.com/claude-code) and built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) 🧌';
 const PROTECTED = ['main', 'master', 'develop'];
-const LIMIT_RESULT = /^\s*You['’]ve hit your (?:session|weekly|Opus|Sonnet) limit[^\n]*/;
-const LIMIT_LINE = /^\s*You['’]ve hit your (?:session|weekly|Opus|Sonnet) limit[^\n]*/m;
+const LIMIT_RESULT = /^\s*You['’]ve hit your [A-Za-z0-9-]+(?: [A-Za-z0-9-]+){0,3} limit\b[^\n]*/;
+const LIMIT_LINE = /^[ \t]*You['’]ve hit your [A-Za-z0-9-]+(?: [A-Za-z0-9-]+){0,3} limit\b[^\n]*/m;
 const PRE_PUSH_BLOCK = '#!/bin/sh\necho "orc queue: git push is blocked in a queue session" >&2\nexit 1\n';
 
 const fail = (msg) => {

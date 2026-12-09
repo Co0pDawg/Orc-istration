@@ -36,6 +36,8 @@ git rev-list --count origin/<other candidate>..HEAD
 
 A branch far ahead of one candidate but a commit or two ahead of the other was cut from the second. If the rule and the counts disagree, or the branch name fits no rule, **ask** which branch to target. Getting this wrong can point a PR at production. Use the result everywhere below as `TARGET`.
 
+When `TARGET` is not the repo's default branch and is itself the head of a pull request, read that PR's state first; if it is merged or closed, target its base instead, and otherwise add a `Depends on #<n>` line to the description.
+
 ## Step 3 - Gather change context
 
 ```

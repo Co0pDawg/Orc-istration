@@ -14,7 +14,7 @@ export const HELP = {
   },
   check: {
     repo: true,
-    summary: 'Build every tool and the Claude Code plugin, check the caps, models.json, the standards archive, golden parity with tests/golden/<tool>/, plugin parity with .claude-plugin/marketplace.json and plugins/orc/, and (when package.json has a version) the release and changelog checks',
+    summary: 'Build every tool and the Claude Code plugin, check the caps (each rulebook alone and with every profile), models.json, the standards archive, golden parity with tests/golden/<tool>/, plugin parity with .claude-plugin/marketplace.json and plugins/orc/, and (when package.json has a version) the release and changelog checks',
     synopsis: 'check',
     options: {},
   },
@@ -124,6 +124,15 @@ export const HELP = {
       '--repo-dir <dir>': 'the git repo to read (default the current folder)',
       '--method <name>': 'merge method passed to gh pr merge: merge (default), squash or rebase',
       '--apply': 'lock ~/.orc/log/automerge.lock, reserve a pending row in ~/.orc/log/automerge.md, mark a draft PR ready, wait ORC_AUTOMERGE_SETTLE_MS (default 10000) and re-check the PR, merge with --match-head-commit, confirm MERGED at that head on GitHub and update the row to merged (without it, check only, take no lock and write nothing)',
+    },
+  },
+  'stack-check': {
+    summary: 'Check for stacked pull requests whose base PR already merged (stranded commits) or closed (needs retargeting), and list open stacked PRs',
+    synopsis: 'stack-check [--repo-dir <dir>] [--base <branch>] [--json]',
+    options: {
+      '--repo-dir <dir>': 'the git repo to run gh in (default the current folder)',
+      '--base <branch>': 'the default branch name (default: gh repo view defaultBranchRef)',
+      '--json': 'print the problems array as JSON',
     },
   },
   'pr-size': {

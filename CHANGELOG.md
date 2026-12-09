@@ -8,15 +8,20 @@ Versions follow [Semantic Versioning](https://semver.org/): while the version is
 ### Fixed
 
 - Routed roles were never dispatched to their tool from an orchestrator, because every instruction named the in-session agent; `brief lint`'s `next:` line now reads `routing` in `config.json` (using `--from <tool id>`, or `CLAUDECODE` in Claude Code) and names `orc dispatch` when another available tool comes first. The `/start` workflow and the `brief` skill follow that line. A `config.json` whose folder cannot be read is now an error, not "no config".
+- `queue` usage-limit detection now matches short limit names beyond `session|weekly|Opus|Sonnet` (such as `5-hour`), anchored at line start.
+- `brief lint` no longer reads the `BOARD:` and `Worktree:` lines of a report carried inside a code fence as the brief's own, so a rework brief that carries the earlier report passes; `orchestration/brief.md` says to carry it as `> ` quoted lines or in a fence.
 
 ### Changed
 
 - Rulebook: an interface that several specs share is stated in one spec and referenced by the others, like a cross-cutting rule, so parallel builders code against one contract.
 - README reworked to lead with the pitch, a timed sprint result and real catches. Its reference sections moved to `docs/`: `method.md`, `install.md`, `shared-state.md`, `git-guard.md`, `review-panel.md`, `workflows.md`, `tools-and-limits.md`, `repository-layout.md`, and the command table in `cli.md`. A sprint example is under `docs/examples/booking-form-sprint/`.
 - Review calibration rules tightened: `silent-failure-hunter` no longer flags a call that cannot fail as written, or a swallowed or fallback failure that already reaches the caller as a failure (`review/lanes/silent-failure-hunter.md`, `core/roles/review-failure-explorer.md`), blanket-fix instructions record `(agent)` verdicts until the developer confirms each finding (`review/calibration.md`, `review/PROCEDURE.md`), and defects found after the review panel by a second reviewer, CI, a live run or a teammate are logged in the panel's `## Escaped defects` table (`review/calibration.md`, `orchestration/wrap-up.md`, `workflows/fix-ci.md`, `workflows/start.md`). Review procedure version 1.4.0.
+- `check` prints each capped rulebook's headroom with every profile added (`over by <n>` when a profile does not fit) and warns when one fits by less than 600 bytes, since `install` adds the Board and setup lines.
+- Procedure and tool-notes wording updated from cost and anomaly logs (`orchestration/brief.md`, `orchestration/wrap-up.md`, `workflows/draft-pr.md`, `adapters/claude-code.notes.md`, `CONTRIBUTING.md`).
 
 ### Added
 
+- `stack-check` CLI command to detect stacked pull requests whose base PR already merged (stranded commits) or closed (needs retargeting), and list open stacked PRs.
 - Opt-in `automerge` CLI command (`autoMerge` in `~/.orc/config.json`, off by default) that marks a draft pull request ready and merges it only for Light-tier (tests and docs only) diffs that are mergeable with green CI (at least one succeeded check) on HEAD inside the owner's trial limit, reserving a `pending` row under an exclusive lock before any GitHub write, re-checking after marking ready, and updating `~/.orc/log/automerge.md` to `merged` only when GitHub confirms the merge at that head.
 - Claude Code plugin (`orc` in `plugins/orc/`, via `/plugin marketplace add Co0pDawg/Orc-istration` and `/plugin install orc@orc-istration`): self-contained plugin shipping `/orc:build-loop`, `/orc:pre-pr-review`, nine `orc:`-prefixed agents (`builder`, `refuter`, and the seven `review-*` roles) and the `review/` files without changing `~/.claude/CLAUDE.md` or existing agents, kept in sync by `golden` and `check`. Its `plugin.json` version follows `package.json`, and its agents leave out the live-board instructions (the plugin has no board).
 

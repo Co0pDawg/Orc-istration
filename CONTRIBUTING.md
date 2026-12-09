@@ -58,6 +58,8 @@ In Claude Code and Antigravity, the `ship-prompts` project skill walks this loop
 - **The board is another repo.** The board page code (Co0pDawg/Orc-Dashboard) is its own repo, cloned wherever `board.repo` in `~/.orc/config.json` points (suggested: `~/.orc/board`). This machine's board address lives in `~/.orc/config.json` (`board.url`, and `board.repo` for a local board); `board.local.md` is retired: put its address in `~/.orc/config.json` `board.url` (with `board.repo` for a local board), delete any unrecorded hand-copied `~/.claude/tools/board-reminder.*` if `doctor` flags it, run `install --tool claude-code --apply` (or `sync --apply`), then delete `~/.claude/board.local.md`.
 - **`extras/worklog`** is a Windows-only example with its own `extras/worklog/test.ps1`. Its tests assert US Eastern local times, so CI sets the runner to Eastern time first.
 - **`models.local.json`** is untracked. `check` validates it, but builds and compares from `models.json` only; `golden` reads `models.json` only. `build`, `install`, `sync`, `status`, `dispatch` and `doctor` use it. `~/.orc/models.json` (or `$ORC_DATA_DIR/models.json`) layers between the two for `install`, `sync`, `status`, `dispatch` and `doctor` only; `build`, `check` and `golden` never read `~/.orc`.
+- **Mutation checks with `golden`.** After a mutation check that ran `node tools/orc.mjs golden`, restore by running `golden` again on the real sources, never `git restore tests/golden`, which throws away the golden the real change needs.
+- **Dispatch reviews and tests.** A review or test of dispatch code uses `dispatch --dry-run` or stub binaries only; a refuter once started two real model runs by leaving `--dry-run` off.
 
 ## Adding or refreshing a standards entry
 
