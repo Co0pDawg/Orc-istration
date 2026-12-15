@@ -69,6 +69,7 @@ Spec → builder → refuter → orchestrator reads the diff.
 - Keep a handoff doc of decisions and progress, so the next session reads it instead of rebuilding context.
 
 ### Test runs
+- **Go easy on the CPU:** the user works on this machine. Across the session and all its agents, run one heavy process at a time (test suite, mutation run, simulation, build), with at most a quarter of the cores as workers, at low priority (`nice -n 19` in bash; `PriorityClass` `Idle` in PowerShell). Never start one worker per core or parallel mutation runs. Every brief that runs tests repeats this under Do not. A refuter's 16-worker pool plus 6 test runs once took the PC to 100 %.
 - Builders run filtered tests only. The orchestrator runs each full test project once at the end, in the background, while the refuter does its static pass: re-running suites once took ~3 h of a 7 h fix loop.
 - Run full suites by project name, one at a time.
 - Refuters rerun only targeted tests (`--no-build`) and mutation tests (built in their throwaway worktree).
