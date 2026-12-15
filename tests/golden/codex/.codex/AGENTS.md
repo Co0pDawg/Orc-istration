@@ -69,16 +69,17 @@ Spec → builder → refuter → orchestrator reads the diff.
 - Keep a handoff doc of decisions and progress, so the next session reads it instead of rebuilding context.
 
 ### Test runs
-- Builders run filtered tests only. The orchestrator runs each full test project once at the end, in the background, while the refuter does its static pass: re-running suites once took ~3 h of a 7 h fix loop.
-- Run full suites by project name, one at a time.
+- **Go easy on the CPU**, the user works on this machine: one heavy process at a time across all agents (suite, mutation run, simulation, build), workers on at most a quarter of the cores, low priority (`nice -n 19`). Repeat it in test briefs.
+- Builders run filtered tests only. The orchestrator runs each full test project once at the end, in the background, while the refuter does its static pass.
+- Run full suites by project name.
 - Refuters rerun only targeted tests (`--no-build`) and mutation tests (built in their throwaway worktree).
 - If a completion notice is late, or an agent has been silent for ~10 min, read its output and logs on disk: agents twice sat for hours on an unanswered permission prompt. Tell the user which command awaits approval; resume the agent once answered. Silence never proves an agent stopped: prove it before another writer enters its tree. Retry a dispatch that failed to run only once its cause changed; the same failure twice goes to the user.
 - If findings conflict, read the code and fixture yourself before speccing a fix.
-- State a cross-cutting rule or interface in one spec; the others reference it. Two specs stating one rule drifted apart within a round.
+- State a cross-cutting rule or interface in one spec; the others reference it.
 - Live-app verification gets its own builder, worktree and DB copy, so it never shares build output with a code builder. At most 2 apps on a shared dev DB. A setup-timeout failure gets 1 rerun, and both results are reported.
 
 ### Specs and bugs
-- Before speccing work in a repo, fetch and compare the checkout with its remote. One spec was written against a checkout 82 commits behind, and most of it was already done.
+- Before speccing work in a repo, fetch and compare the checkout with its remote.
 - Before switching a branch or resetting a checkout another session may use, check the board for a session in that repo today, and work in a separate worktree. A branch was once switched under another session's uncommitted edit.
 - A scrub or redaction spec covers every tracked file, fixtures and sample output included; a named list is examples only. A refuter found real feature titles in fixtures outside the named list.
 - Test-coverage specs put hook-only view edits (`data-testid`/`id`) in scope ("no product code" made a builder skip required hooks).
