@@ -1,6 +1,6 @@
 # Pre-PR Review Procedure
 
-Version: 1.4.0 (bump on change: major = workflow reshape, minor = new behavior, patch = fix or wording; the metrics
+Version: 1.5.0 (bump on change: major = workflow reshape, minor = new behavior, patch = fix or wording; the metrics
 capture records it)
 
 The orchestrator's procedure for the review panel: a pre-submission review of every change a branch introduces
