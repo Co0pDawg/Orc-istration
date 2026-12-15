@@ -10,7 +10,9 @@
 
 It is not an autonomous swarm. A person stays in charge: a spec is written before any code, each built change gets an independent review, and nothing counts as done until the orchestrator has read the final diff.
 
-Built and used daily by Cooper Davis on Petsoft, a production multi-tenant SaaS, since [CONFIRM: date]. Contact: [CONFIRM: LinkedIn / contact link].
+Built and used daily by Cooper Davis on Petsoft, a production multi-tenant SaaS.
+
+<!-- TODO(Cooper): add the start date of daily use and a contact link. Facts requested from the work laptop via the 2026-12-15 handoff; do not guess. -->
 
 > **Status:** built and run daily on Claude Code. The same rulebook is generated for six more tools, and those are early: two have had live trial runs and four are verified by tests only. See [Limits](#limits).
 
@@ -23,7 +25,7 @@ Try the build loop in Claude Code without changing your setup ([details](#try-it
 
 ## See it run
 
-> [CONFIRM: demo GIF/video. A 60 to 90 second screen recording goes here.]
+<!-- TODO(Cooper): demo GIF/video (60 to 90 s) goes here; see the demo-recording handoff. -->
 
 A practice sprint on 2026-11-22: a room booking form in TypeScript, built against a 45-minute clock.
 
@@ -95,7 +97,7 @@ Limits of the second tally: it is not like for like with the first. It includes 
 
 Every change that goes through the build loop gets an independent adversarial review before a person sees it; only small inline fixes (a one-line change, anything under about five tool calls) skip it. The incidents behind each rule are recorded in [`docs/rulebook-notes.md`](docs/rulebook-notes.md).
 
-[CONFIRM: outcome line. One business-level result that can be stated publicly.]
+<!-- TODO(Cooper): one business-level outcome line that can be stated publicly, once the records back it. -->
 
 ## Try it as a Claude Code plugin
 
