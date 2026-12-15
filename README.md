@@ -142,8 +142,8 @@ For a timeboxed build, such as a live AI-assisted interview exercise, ask for "a
 |---|---|---|
 | scout | Low | Find files, symbols and call sites. Returns locations only. |
 | researcher | Mid | Read docs, source or the web; every fact cited or marked UNVERIFIED. |
-| builder | High | Implement exactly the spec, run the build and filtered tests. |
-| refuter | High | Try to prove the diff wrong; rerun tests; mutation-check; ACCEPT or REWORK. Never edits the reviewed tree. |
+| builder | High | Implement exactly the spec, run the build and filtered tests. Extends an existing test before adding one. |
+| refuter | High | Try to prove the diff wrong; rerun tests; mutation-check; flag redundant new tests; ACCEPT or REWORK. Never edits the reviewed tree. |
 | debugger | High | Root cause for a failure that is not obvious. Reproduces first. |
 
 - **[The marching orders](docs/method.md#the-marching-orders):** the same eleven-item brief on every dispatch, from the goal and exact scope to the commands to verify with.
