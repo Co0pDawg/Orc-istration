@@ -81,7 +81,7 @@ If a slice is not done at its mark, cut its scope rather than move the mark. At 
 
 Finishing the slices early is not the end of the sprint: the clock is the budget, and the time left goes into making the work presentable. Climb the ladder in order, one commit per rung with a subject naming it, so stopping at any rung leaves a demoable, committed state. Skip a rung that does not fit the project.
 
-1. **Review fixes.** Fix the refuters' logged should-fixes, each with a test.
+1. **Review fixes.** Fix the refuters' logged should-fixes, each with a test (a redundant-test should-fix is folded or dropped instead).
 2. **Edge-case tests.** The bad inputs and boundaries the refuters probed by hand become tests.
 3. **API and usage docs.** The stack's usual form: OpenAPI or Swagger for a web API, `--help` text for a command-line tool, a `.http` file or a curl demo script.
 4. **A small UI or mockup**, when it shows the work better: one page served by the app that drives the main flow, styled with the copied theme. Say in the report that it goes beyond the brief.

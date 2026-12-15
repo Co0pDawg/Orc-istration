@@ -56,8 +56,8 @@ That refuter pass cost about 91k tokens and 12 minutes. Without it, a test insta
 |---|---|---|
 | scout | Low | Find files, symbols and call sites. Returns locations only, never file bodies. |
 | researcher | Mid | Read docs, source or the web; every fact cited or marked UNVERIFIED. |
-| builder | High | Implement exactly the spec, run the build and filtered tests, mutation-check one new test. |
-| refuter | High | Try to prove the diff wrong against the spec and the ticket intent; rerun tests; mutation-check in a throwaway worktree; ACCEPT or REWORK. Never edits the reviewed tree. |
+| builder | High | Implement exactly the spec, run the build and filtered tests, mutation-check one new or extended test. Extends an existing test before adding one. |
+| refuter | High | Try to prove the diff wrong against the spec and the ticket intent; rerun tests; mutation-check in a throwaway worktree; flag redundant new tests (non-blocking); ACCEPT or REWORK. Never edits the reviewed tree. |
 | debugger | High | Root cause for a failure that is not obvious. Reproduces first. |
 
 The builder keeps web fetch and search for the docs its orders name: in Claude Code a role without every capability gets a tool allowlist and would lose the board tool.

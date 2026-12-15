@@ -41,6 +41,15 @@ Convention conformance is not test quality — a test can satisfy every rule abo
 
 A good test fails when behavior changes unexpectedly, not when implementation details change. Report a brittle test as `suggestion:` (criticality 5–6), or `warning:` (criticality 7) when it is tautological or cannot catch the regression it claims to cover.
 
+### Redundant Tests
+Flag a test added in this PR that repeats coverage another test already gives: the same behavior, the same path and an equivalent input, so it would fail only when the other test fails too. Report it as `suggestion:` (criticality 5), name the overlapping test (`file:line`), and say whether to drop the new test or fold it into the existing one as another case. If you cannot name the overlapping test, do not report it.
+
+Not redundant:
+- tests of separate call sites that each had their own prior behavior (see below), even when they now share an implementation
+- different boundary values or failure cases of the same method
+- a unit test and a UI or integration test of the same feature, when each can fail on its own
+- a regression test for a specific past defect, unless another test already reproduces that defect
+
 ### What Counts as Adequate Coverage
 A changed method has adequate coverage if at least one test:
 - Exercises the happy path
