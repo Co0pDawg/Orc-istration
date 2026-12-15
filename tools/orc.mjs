@@ -13,6 +13,7 @@ import { knownTools, validateModels } from './lib/models.mjs';
 import { briefTemplate, lintBrief, parseMarchingOrders, WRITER_ROLES } from './lib/brief.mjs';
 import { reviewTier } from './lib/reviewtier.mjs';
 import { runAutomerge, AUTOMERGE_USAGE, METHODS as AUTOMERGE_METHODS, MAX_SETTLE_MS, sanitizeRefuter, parseSettleMs } from './lib/automerge.mjs';
+import { runStackCheck, formatProblem, stackCheckNext, STACKCHECK_USAGE, PR_LIST_LIMIT } from './lib/stackcheck.mjs';
 import { prSize } from './lib/prsize.mjs';
 import { textCheck } from './lib/textcheck.mjs';
 import { pollUntil } from './lib/poll.mjs';
@@ -184,10 +185,33 @@ export function renderNotes(adapter, extra = [], profiles = []) {
   return notes;
 }
 
+const profileNames = (repo) => {
+  const dir = path.join(repo, 'profiles');
+  return fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3)).sort() : [];
+};
+
+// install adds the Board and setup lines after the notes (about 450 bytes on a real machine), so a rulebook that fits
+// with a profile by less than this does not fit once installed.
+export const INSTALL_RESERVE = 600;
+
+// What check says about one tool's rulebook with each profile added: `notes` goes on its headroom line, `warnings` are
+// the profiles that fit by less than INSTALL_RESERVE. A profile that does not fit at all is only noted: `build` and
+// `install --profile` refuse it, and a profile may be documented as too large for a tool.
+export function profileHeadroom(toolId, rulebookPath, rows = []) {
+  const warnings = [];
+  const parts = rows.map(({ name, headroom }) => {
+    if (headroom > 0 && headroom < INSTALL_RESERVE) {
+      warnings.push(`${toolId}: ${rulebookPath} with profile ${name} has only ${headroom} bytes of headroom; install adds the Board and setup lines (about 450 bytes)`);
+    }
+    return headroom > 0 ? `${headroom} with profile ${name}` : `over by ${-headroom} with profile ${name}`;
+  });
+  return { notes: parts.length ? ` (${parts.join('; ')})` : '', warnings };
+}
+
 // Optional rulebook additions from profiles/<name>.md, appended after the tool notes in the order given.
 export function loadProfiles(repo, names = []) {
   const dir = path.join(repo, 'profiles');
-  const known = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3)).sort() : [];
+  const known = profileNames(repo);
   return names.map((name) => {
     if (!known.includes(name)) throw new Error(`unknown profile ${name}; known: ${known.join(', ') || 'none'}`);
     return { name, text: read(path.join(dir, `${name}.md`)) };
@@ -1058,7 +1082,7 @@ export async function main(argv, io = { out: console.log, err: console.error, st
   if (profiles.length && !['build', 'install', 'status'].includes(cmd)) return fail('--profile applies to build, install and status only');
   if ((opt['no-profile'] || opt['no-board']) && !['install', 'status'].includes(cmd)) return fail('--no-profile and --no-board apply to install and status only');
   const kitStack = opt.stack && cmd === 'install' && opt['sprint-kit'];
-  if (((opt.stack && !kitStack) || (opt.from && cmd !== 'brief') || (opt.json && cmd !== 'doctor')) && cmd !== 'standards') return fail('--stack, --from and --json apply to standards only (and --stack to install --sprint-kit, --from to brief, --json to doctor)');
+  if (((opt.stack && !kitStack) || (opt.from && cmd !== 'brief') || (opt.json && !['doctor', 'stack-check'].includes(cmd))) && cmd !== 'standards') return fail('--stack, --from and --json apply to standards only (and --stack to install --sprint-kit, --from to brief, --json to doctor and stack-check)');
   if (opt.family !== undefined && cmd !== 'models') return fail('--family applies to models only');
   if (opt.remove && cmd !== 'hooks') return fail('--remove applies to hooks only');
   if (opt.node && cmd !== 'hooks') return fail('--node applies to hooks only');
@@ -1228,9 +1252,20 @@ export async function main(argv, io = { out: console.log, err: console.error, st
     }
     const results = await buildAll(repo, 'all', { local: false });
     const problems = results.flatMap((r) => r.errors);
+    // The same rulebooks with each profile added, one profile at a time: a rulebook edit can fit on its own and still
+    // push a tool over its limit once a profile is installed.
+    const withProfile = new Map();
+    for (const name of profileNames(repo)) {
+      for (const r of await buildAll(repo, 'all', { local: false, profiles: [name] })) {
+        if (r.rulebook) withProfile.set(r.adapter.id, [...(withProfile.get(r.adapter.id) ?? []), { name, headroom: r.rulebook.headroom }]);
+      }
+    }
     for (const r of results) {
       r.warnings.forEach((w) => io.err(`WARN ${w}`));
-      if (r.rulebook) io.out(`${r.adapter.id}: ${r.rulebook.path} ${r.rulebook.size} bytes, headroom ${r.rulebook.headroom}`);
+      if (!r.rulebook) continue;
+      const { notes, warnings } = profileHeadroom(r.adapter.id, r.rulebook.path, withProfile.get(r.adapter.id));
+      warnings.forEach((w) => io.err(`WARN ${w}`));
+      io.out(`${r.adapter.id}: ${r.rulebook.path} ${r.rulebook.size} bytes, headroom ${r.rulebook.headroom}${notes}`);
     }
     problems.push(...goldenProblems(repo, results));
     let pluginFiles = [];
@@ -2017,6 +2052,30 @@ export async function main(argv, io = { out: console.log, err: console.error, st
     });
     io.out(r.line);
     io.err(`next: ${r.next}`);
+    return r.code;
+  }
+
+  if (cmd === 'stack-check') {
+    if (opt._.length !== 1) return fail(STACKCHECK_USAGE);
+    const r = runStackCheck({
+      repoDir: path.resolve(opt['repo-dir'] ?? process.cwd()),
+      base: opt.base ?? null,
+      env: process.env,
+      runGh: io.runGh ?? null,
+    });
+    if (r.code === 2) {
+      io.err(r.err);
+      return 2;
+    }
+    if (opt.json) {
+      io.out(JSON.stringify(r.problems, null, 2));
+    } else if (!r.problems.length) {
+      io.out('stack-check: no stacked pull requests');
+    } else {
+      for (const p of r.problems) io.out(formatProblem(p));
+    }
+    if (r.truncated) io.err(`WARN stack-check read only the newest ${PR_LIST_LIMIT} pull requests; an older base pull request is not seen`);
+    io.err(`next: ${r.truncated && !r.problems.length ? 'the list was cut, so this is not a clean result: check the base pull request of each open stacked pull request by hand' : stackCheckNext(r.problems, r.defaultBranch)}`);
     return r.code;
   }
 

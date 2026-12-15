@@ -36,8 +36,13 @@ export const DENY_TOOLS = [
 export const GIT_ALLOWED = ['status', 'diff', 'log', 'show', 'add', 'commit', 'restore', 'mv', 'rm', 'blame', 'ls-files'];
 export const FOOTER = '🤖 Generated with [Claude Code](https://claude.com/claude-code) and built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) 🧌';
 const PROTECTED = ['main', 'master', 'develop'];
-const LIMIT_RESULT = /^\s*You['’]ve hit your (?:session|weekly|Opus|Sonnet) limit[^\n]*/;
-const LIMIT_LINE = /^\s*You['’]ve hit your (?:session|weekly|Opus|Sonnet) limit[^\n]*/m;
+// The usage limits Claude Code names: a plan window (session, 5-hour, daily, weekly, monthly, usage) or a model, alone or
+// together ("Opus weekly"). Any other "You've hit your ... limit" text is not known to reset by itself, so it stays a
+// failure with a marker instead of a run that retries the same issue forever.
+const LIMIT_NAME = '(?:session|usage|daily|weekly|monthly|\\d+-(?:hour|day)|Opus|Sonnet|Haiku|Fable)';
+const LIMIT_TEXT = `You['’]ve hit your ${LIMIT_NAME}(?: ${LIMIT_NAME})? limit\\b[^\\n]*`;
+const LIMIT_RESULT = new RegExp(`^\\s*${LIMIT_TEXT}`);
+const LIMIT_LINE = new RegExp(`^[ \\t]*${LIMIT_TEXT}`, 'm');
 const PRE_PUSH_BLOCK = '#!/bin/sh\necho "orc queue: git push is blocked in a queue session" >&2\nexit 1\n';
 
 const fail = (msg) => {

@@ -160,6 +160,35 @@ test('brief lint: a filled brief passes; one test per rule', async () => {
   // BOARD line shape.
   assert.match(lintBrief(goodBrief({ 11: 'BOARD: http://localhost:8377 card c1 stage Build' }), items).join('\n'), /BOARD line does not match/);
   assert.deepEqual(lintBrief(goodBrief({ 11: 'BOARD: https://claude.ai/artifact/x slug 1234 card cards/imp-i3 stage Build' }), items), []);
+  // Quoted lines (first non-space character `>`) are skipped by BOARD and Worktree scans, and do not satisfy Scope.
+  const quotedReport = goodBrief({
+    7: 'Earlier report:\n   > STATUS: DONE\n   > BOARD: no BOARD line in orders\n> Worktree: not a valid worktree line',
+    11: 'BOARD: http://localhost:8377 card cards/c1 stage Build',
+  });
+  assert.deepEqual(lintBrief(quotedReport, items, 'builder'), [], 'quoted BOARD and Worktree lines under Known are skipped');
+  const unquotedReport = goodBrief({
+    7: 'Earlier report:\n   BOARD: no BOARD line in orders',
+    11: 'BOARD: http://localhost:8377 card cards/c1 stage Build',
+  });
+  assert.match(lintBrief(unquotedReport, items, 'builder').join('\n'), /BOARD line does not match/, 'unquoted invalid BOARD line still fails');
+  const fencedReport = goodBrief({
+    7: 'Earlier report:\n   ```\n   STATUS: DONE\n   Worktree: n/a\n   BOARD: no BOARD line in orders\n   ```',
+    11: 'BOARD: http://localhost:8377 card cards/c1 stage Build',
+  });
+  assert.deepEqual(lintBrief(fencedReport, items, 'builder'), [], 'BOARD and Worktree lines inside a code fence are skipped');
+  const afterFence = goodBrief({
+    7: 'Earlier report:\n   ```\n   STATUS: DONE\n   ```\n   BOARD: no BOARD line in orders',
+    11: 'BOARD: http://localhost:8377 card cards/c1 stage Build',
+  });
+  assert.match(lintBrief(afterFence, items, 'builder').join('\n'),/BOARD line does not match/, 'a line after the fence closes is checked again');
+  const onlyFencedWorktree = goodBrief({
+    2: 'tools/orc.mjs\n   ```\n   Worktree: /work/orc-feat on feat/board @ 1a2b3c4, a fresh worktree off origin/main\n   ```',
+  });
+  assert.match(lintBrief(onlyFencedWorktree, items, 'builder').join('\n'), /item 2 \(Scope\) needs a Worktree line for a builder/, 'a fenced Worktree line does not satisfy Scope');
+  const onlyQuotedWorktree = goodBrief({
+    2: 'tools/orc.mjs\n   > Worktree: /work/orc-feat on feat/board @ 1a2b3c4, a fresh worktree off origin/main',
+  });
+  assert.match(lintBrief(onlyQuotedWorktree, items, 'builder').join('\n'), /item 2 \(Scope\) needs a Worktree line for a builder/, 'a quoted Worktree line does not satisfy Scope');
   // Writer roles require items 9 to 11.
   const eight = goodBrief().split(/\n(?=9\. )/)[0];
   assert.deepEqual(lintBrief(eight, items, 'scout'), []);
