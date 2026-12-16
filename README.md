@@ -10,7 +10,9 @@
 
 It is not an autonomous swarm. A person stays in charge: a spec is written before any code, each built change gets an independent review, and nothing counts as done until the orchestrator has read the final diff.
 
-Built and used daily by Cooper Davis on Petsoft, a production multi-tenant SaaS, since [CONFIRM: date]. Contact: [CONFIRM: LinkedIn / contact link].
+Built by Cooper Davis and used on most working days on Petsoft, a production multi-tenant SaaS, from September to November 2026.
+
+<!-- TODO(Cooper): add a contact link. -->
 
 > **Status:** built and run daily on Claude Code. The same rulebook is generated for six more tools, and those are early: two have had live trial runs and four are verified by tests only. See [Limits](#limits).
 
@@ -23,7 +25,7 @@ Try the build loop in Claude Code without changing your setup ([details](#try-it
 
 ## See it run
 
-> [CONFIRM: demo GIF/video. A 60 to 90 second screen recording goes here.]
+<!-- TODO(Cooper): demo GIF/video (60 to 90 s) goes here; see the demo-recording handoff. -->
 
 A practice sprint on 2026-11-22: a room booking form in TypeScript, built against a 45-minute clock.
 
@@ -45,9 +47,7 @@ While agents work, a live board shows one card per task, so the person in charge
 
 ## A real catch
 
-**On product code.** On Petsoft, a change to the shared public demo login had already passed three review passes. The pre-PR review (a panel of read-only reviewer agents, run before a pull request opens) then flagged that a visitor could take over the shared demo login. It was fixed before merge.
-
-**One it would have caught.** Another developer's stored-procedure change left a mail setting nullable. Once deployed, that stopped every email to demo sign-ups and caused an incident. Run on that pull request afterwards, the pre-PR review flagged the nullable case and warned that it would break once deployed. That is a "would have caught", not a "caught".
+**On product code.** On Petsoft, a change to the shared public demo login had already passed three adversarial reviews and a live check of the running app. The pre-PR review (a panel of read-only reviewer agents, run before a pull request opens) then flagged that a visitor could set their own password on the shared demo login. It was fixed before merge.
 
 **On this repo's own installer.** The spec said `--home` keeps a test install out of your real `~/.claude`. The builder's 25 tests were green and an earlier review had missed it. A refuter (the adversarial reviewer agent, which had not written the code) ran the installer itself and found that `--home=<dir>` was ignored, so the install fell back to the real home directory. The fix made an unknown option an error, and the lesson went into the record: "any installer spec should state: never fall back to the real home when a home option was attempted." That review pass cost about 91k tokens and 12 minutes. [The full story, with the diff](docs/method.md#a-real-catch).
 
@@ -95,7 +95,7 @@ Limits of the second tally: it is not like for like with the first. It includes 
 
 Every change that goes through the build loop gets an independent adversarial review before a person sees it; only small inline fixes (a one-line change, anything under about five tool calls) skip it. The incidents behind each rule are recorded in [`docs/rulebook-notes.md`](docs/rulebook-notes.md).
 
-[CONFIRM: outcome line. One business-level result that can be stated publicly.]
+**The pre-PR review on Petsoft, June to November 2026:** 289 review runs raised 4,342 findings. Of those given a real-or-false verdict, 2,787 were confirmed and 96 were false positives (97% precision). The developer running each review set the verdicts, mostly me, and most findings are suggestions and nits, so this does not show how many would have reached production.
 
 ## Try it as a Claude Code plugin
 
