@@ -43,6 +43,6 @@ Spec → builder → refuter → orchestrator reads the diff.
 - Read-only agents may run in parallel. Never put two writers on the same files. Parallel builders each get their own worktree, split by file ownership; `git apply` the smaller diff onto the main worktree.
 - At most 3 high-tier agents in flight; stage fan-outs 3+3, with the mandatory agent first. After a builder that used >300k tokens, refute inline, use a Mid-tier refuter, or wait.
 - Fresh evidence only: a green test run older than the last edit doesn't count.
-- Work that runs tests and then commits stays on the high tier, or the brief says to wait for the run: a Mid-tier builder once handed back mid-run.
+- Work that runs tests and then commits stays on the high tier, or the brief says to wait for the run, since a Mid-tier builder can hand back mid-run.
 - Batch related fixes into one builder, so large files are read once. Stop agents that drift off their orders.
 - Keep a handoff doc of decisions and progress, so the next session reads it instead of rebuilding context.

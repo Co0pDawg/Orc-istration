@@ -399,7 +399,7 @@ test('both example files wire the guard on PreToolUse for Bash and PowerShell; s
   const ps = JSON.parse(fs.readFileSync(path.join(REPO, 'adapters', 'claude-code', 'settings.example.json'), 'utf8')).hooks.PreToolUse.flatMap((g) => g.hooks).find((h) => /guard\.ps1/.test(h.command));
   assert.match(ps.command, /^powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "/);
   const example = JSON.parse(fs.readFileSync(path.join(REPO, 'adapters', 'claude-code', 'settings.example.json'), 'utf8'));
-  assert.deepEqual(example.permissions.deny, ['Read(.env)', 'Read(.env.*)', 'Read(**/.credentials.json)', 'Read(~/.claude/.credentials.json)']);
+  assert.deepEqual(example.permissions.deny, ['Read(.env)', 'Read(.env.*)', 'Read(**/.credentials.json)', 'Read(~/.claude/.credentials.json)', 'Bash(gh pr merge *)', 'PowerShell(gh pr merge *)']);
 });
 
 // ---------- Antigravity PreToolUse payloads ----------

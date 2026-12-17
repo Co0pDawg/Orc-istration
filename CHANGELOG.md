@@ -13,6 +13,7 @@ Versions follow [Semantic Versioning](https://semver.org/): while the version is
 
 ### Changed
 
+- The rulebook follows the Dec 2026 Claude Code best-practices advice. Past-incident stories in `core/AGENTS.md` and the Claude Code notes move to `docs/rulebook-notes.md`, leaving each rule with a one-clause reason. The sprint-mode bullet now only points to `orchestration/sprint.md`. The anomaly log promotes a repeat to a deny rule, hook or CI check before a written rule. The Claude Code example settings deny `gh pr merge`, and `docs/tools-and-limits.md` gains an "Enforcement in Claude Code" section with deny rules, the guard, a per-project Stop-hook example and auto-mode pointers.
 - Redundant tests are now checked for: the builder extends an existing test before adding one (`core/roles/builder.md`), and the refuter (SHOULD-FIX) and the `pr-test-analyzer` lane (`suggestion:`) flag a new test that repeats another, only when they can name the overlapping test.
 - Rulebook: an interface that several specs share is stated in one spec and referenced by the others, like a cross-cutting rule, so parallel builders code against one contract.
 - README reworked to lead with the pitch, a timed sprint result and real catches. Its reference sections moved to `docs/`: `method.md`, `install.md`, `shared-state.md`, `git-guard.md`, `review-panel.md`, `workflows.md`, `tools-and-limits.md`, `repository-layout.md`, and the command table in `cli.md`. A sprint example is under `docs/examples/booking-form-sprint/`.

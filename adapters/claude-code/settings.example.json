@@ -5,7 +5,9 @@
       "Read(.env)",
       "Read(.env.*)",
       "Read(**/.credentials.json)",
-      "Read(~/.claude/.credentials.json)"
+      "Read(~/.claude/.credentials.json)",
+      "Bash(gh pr merge *)",
+      "PowerShell(gh pr merge *)"
     ]
   },
   "hooks": {
