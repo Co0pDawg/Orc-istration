@@ -110,3 +110,8 @@ A reason the rulebook carries again is dropped from this list (its board, inline
 - Never pipe an app-starting step, why: the app inherits the pipe and the capture waits for it forever.
 - Showcase retakes, why grep the views: a shared image needs a new file name and view edits.
 - `git diff HEAD --binary`, why: plain `git diff` drops staged deletions.
+- Board times from the clock, why: estimated times once ran 30 minutes ahead.
+- Check the board before switching a shared checkout, why: a branch was once switched under another session's uncommitted edit.
+- Scrub specs cover every tracked file, why: a refuter found real feature titles in fixtures outside the named list.
+- Read a shared save function before speccing a write through it, why: a one-cell refresh would have added columns and overwritten the file's only backup; the refuter caught it, not the spec.
+- Make parallel builders' worktrees yourself (Claude Code), why: `isolation: "worktree"` failed once on a Windows checkout, and it names the path only at dispatch.

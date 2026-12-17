@@ -31,6 +31,22 @@ Details per tool: [Supported Tools](https://github.com/Co0pDawg/Orc-istration/wi
 - The artifact board backend can be written only from Claude Code; other tools use the local board.
 - The setup assumes Windows with PowerShell 7 and Git Bash; the worklog hooks need porting for macOS or Linux.
 
+## Enforcement in Claude Code
+
+A rule a tool can hold should not rely on the model reading it. In Claude Code, three layers do that:
+
+- **Deny rules.** `adapters/claude-code/settings.example.json` denies credential reads and `gh pr merge`, since the rulebook allows draft PRs only. Deny rules run before auto mode's classifier. Bash and PowerShell rules match command text only, so the rule against migrating a non-local database stays a written rule.
+- **The git guard.** `tools/guard.ps1`, a PreToolUse hook, blocks commits to protected branches and writing git verbs from read-only roles, and asks before a force-push.
+- **A Stop hook for a repo's checks.** This is per project, not in the shared example, because a global one would run tests in every repo. Put it in the project's `.claude/settings.json`. Exit 2 sends stderr back and keeps Claude working, exit 0 lets it stop, and any other code reads as a broken hook. Hooks are cancelled after ten minutes, so set a `timeout` or leave slow suites to CI. A script such as:
+
+  ```sh
+  npm test >&2 || { echo "Tests failed" >&2; exit 2; }
+  ```
+
+  registered as `"Stop": [{ "hooks": [{ "type": "command", "command": "bash", "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/on-stop.sh"], "timeout": 600 }] }]`. Run `/hooks` to check that it loaded.
+
+Auto mode is tuned with `autoMode` in `~/.claude/settings.json`. Review yours with `claude auto-mode critique`, and after a model change run `/doctor prompt-audit` on the installed `CLAUDE.md`. Native Windows has no `/sandbox`.
+
 ## Which Claude do I need?
 
 The full setup runs in Claude Code (terminal, IDE extension, or the desktop app's Code tab), which reads `~/.claude`. The claude.ai chat app can only view a board someone shared. To use the planning discipline there, paste the "Marching orders" and "Build loop" sections of `core/AGENTS.md` into a Project's instructions.

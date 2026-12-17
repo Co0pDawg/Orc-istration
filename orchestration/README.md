@@ -82,7 +82,8 @@ Before adding a line, search the file for the same cause. A second occurrence is
 
 | The repeat is | It becomes |
 |---|---|
-| A constraint ("never do X") | A rulebook line, with its incident in `docs/rulebook-notes.md` |
+| A constraint the tool can enforce (a command, a path, a branch) | A deny rule, hook or CI check, which holds without being read |
+| A constraint no tool can enforce ("never do X") | A rulebook line in plain words with its reason, and its incident in `docs/rulebook-notes.md` |
 | Something a script can check | A guard or a tool |
 | A multi-step procedure the user explains a third time | A skill |
 | A personal preference | A memory or a standing preference |

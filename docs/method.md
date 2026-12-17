@@ -112,4 +112,4 @@ Every orchestrated task writes one record: a row per dispatch with agent, model,
 
 ### The anomaly log
 
-Something odd that no rule covers, in any session, goes on one line in a local `anomalies.md` beside the cost logs instead of becoming a rule on one sighting. A repeat is promoted by kind: a constraint becomes a rule, a scriptable check a guard or tool, a multi-step procedure explained a third time a skill, a preference a memory. The line format and the promotion table are in [`orchestration/README.md`](../orchestration/README.md).
+Something odd that no rule covers, in any session, goes on one line in a local `anomalies.md` beside the cost logs instead of becoming a rule on one sighting. A repeat is promoted by kind, enforcement first: a constraint a tool can enforce becomes a deny rule, hook or CI check, any other constraint a rule, a scriptable check a guard or tool, a multi-step procedure explained a third time a skill, a preference a memory. The line format and the promotion table are in [`orchestration/README.md`](../orchestration/README.md).

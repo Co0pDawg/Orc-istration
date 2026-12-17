@@ -43,7 +43,7 @@ Reports are capped at 40 lines; anything longer goes to a scratch file and the r
 The board address for this machine is in the Board line of the tool notes below (added at install from `~/.orc/config.json`, so the public repo carries no personal link).
 - A `http://localhost:<port>` address means the local backend: write with `node <board repo>/local/board.js` (`batch` for the Start write, `append` for progress and events, `update` for fields; exit 2 is a version conflict).
 - A `claude.ai/artifact/...` address means the artifact backend, which only Claude Code can write (see its tool notes).
-- Board times come from the clock at the moment of the write, ISO 8601 with offset, never an estimate; estimated times once ran 30 minutes ahead.
+- Board times come from the clock at the moment of the write, ISO 8601 with offset, never an estimate, which drifts.
 
 Every orchestrated task (any task that dispatches a builder, refuter or debugger) goes on the live board, so the user can watch progress from any device. Inline work and lone scout/researcher lookups stay off it.
 - **Start:** before the first dispatch, create the session doc and one card per task in a single batch.
@@ -63,7 +63,7 @@ Spec → builder → refuter → orchestrator reads the diff.
 - Read-only agents may run in parallel. Never put two writers on the same files. Parallel builders each get their own worktree, split by file ownership; `git apply` the smaller diff onto the main worktree.
 - At most 3 high-tier agents in flight; stage fan-outs 3+3, with the mandatory agent first. After a builder that used >300k tokens, refute inline, use a Mid-tier refuter, or wait.
 - Fresh evidence only: a green test run older than the last edit doesn't count.
-- Work that runs tests and then commits stays on the high tier, or the brief says to wait for the run: a Mid-tier builder once handed back mid-run.
+- Work that runs tests and then commits stays on the high tier, or the brief says to wait for the run, since a Mid-tier builder can hand back mid-run.
 - Batch related fixes into one builder, so large files are read once. Stop agents that drift off their orders.
 - Keep a handoff doc of decisions and progress, so the next session reads it instead of rebuilding context.
 
@@ -72,23 +72,23 @@ Spec → builder → refuter → orchestrator reads the diff.
 - Builders run filtered tests only. The orchestrator runs each full test project once at the end, in the background, while the refuter does its static pass.
 - Run full suites by project name.
 - Refuters rerun only targeted tests (`--no-build`) and mutation tests (built in their throwaway worktree).
-- If a completion notice is late, or an agent has been silent for ~10 min, read its output and logs on disk: agents twice sat for hours on an unanswered permission prompt. Tell the user which command awaits approval; resume the agent once answered. Silence never proves an agent stopped: prove it before another writer enters its tree. Retry a dispatch that failed to run only once its cause changed; the same failure twice goes to the user.
+- If a completion notice is late, or an agent has been silent for ~10 min, read its output and logs on disk, since it may be waiting on a permission prompt. Tell the user which command awaits approval; resume the agent once answered. Silence never proves an agent stopped: prove it before another writer enters its tree. Retry a dispatch that failed to run only once its cause changed; the same failure twice goes to the user.
 - If findings conflict, read the code and fixture yourself before speccing a fix.
 - State a cross-cutting rule or interface in one spec; the others reference it.
 - Live-app verification gets its own builder, worktree and DB copy, so it never shares build output with a code builder. At most 2 apps on a shared dev DB. A setup-timeout failure gets 1 rerun, and both results are reported.
 
 ### Specs and bugs
 - Before speccing work in a repo, fetch and compare the checkout with its remote.
-- Before switching a branch or resetting a checkout another session may use, check the board for a session in that repo today, and work in a separate worktree. A branch was once switched under another session's uncommitted edit.
-- A scrub or redaction spec covers every tracked file, fixtures and sample output included; a named list is examples only. A refuter found real feature titles in fixtures outside the named list.
-- Test-coverage specs put hook-only view edits (`data-testid`/`id`) in scope ("no product code" made a builder skip required hooks).
+- Before switching a branch or resetting a checkout another session may use, check the board for a session in that repo today, and work in a separate worktree, so you never switch a branch under its uncommitted edit.
+- A scrub or redaction spec covers every tracked file, fixtures and sample output included; a named list is examples only.
+- Test-coverage specs put hook-only view edits (`data-testid`/`id`) in scope, so "no product code" never reads as skipping them.
 - After fetching the base branch, check whether the referenced docs changed format.
 - Confirm every defect a builder reports by reading the code, and say how it was confirmed (reproduced live or by code read).
 - A spec that adds a top-level path in a repo whose `.gitignore` is an allow-list names the ignore entry, and tests that read `git ls-files` run on intent-added (`git add -N`) files.
 - A tool that writes file paths into a report others may read keeps them repo-relative, or redacts them, when its output goes outside the repo.
 - Live-test new or changed agent definitions from a fresh session whose project has no agents of the same names: a project's own agents shadow user-level ones.
-- A spec that writes through a shared save function reads what that function rewrites (whole-file normalising, assigned IDs, backups) before dispatch, and says what must stay untouched. A one-cell refresh would have added columns and overwritten the file's only backup; the refuter caught it, not the spec.
-- **Sprint mode:** when the user explicitly asks for a timeboxed build ("sprint mode", "a 45-minute sprint"; not an iteration name), follow `orchestration/sprint.md` in the setup checkout for that task: a timebox, ≤3 slices, Mid-tier refuters, 1 REWORK round. It waives the board, standards setup, scouts/researchers, pre-PR review and cost log, among others (full list there); never the diff read, a real run, or the PR and safety rules.
+- A spec that writes through a shared save function reads what that function rewrites (whole-file normalising, assigned IDs, backups) before dispatch, and says what must stay untouched.
+- **Sprint mode:** when the user explicitly asks for a timeboxed build ("sprint mode", "a 45-minute sprint"; not an iteration name), follow `orchestration/sprint.md` in the setup checkout for that task; it lists what the timebox waives and what it never waives.
 - **Repo standards:** a repo's coding standards are `STANDARDS.md` at its root. Before the first build in a repo without one, run the standards setup (`orchestration/standards.md` in the setup checkout): detect the stacks, ask the user which to adopt in one several-picks question, then apply. Builder briefs name it under Known; refuters use its Review checklists.
 
 ## Pre-PR review tiers
@@ -103,7 +103,7 @@ Spec → builder → refuter → orchestrator reads the diff.
 Every orchestrated task writes `~/.orc/log/<date>-<project>-<slug>.md` (`ORC_DATA_DIR` when set) before reporting done, using `orchestration/log/TEMPLATE.md` in the setup checkout. Target: orchestrator share under 20% of tokens. Its Loop signal is the evidence the tier rules are tuned on. `node tools/orc.mjs costlog --session <id>` drafts it from the board.
 
 ## Anomaly log
-Something odd that no rule covers, in any session, goes on one line in `~/.orc/log/anomalies.md` beside the cost logs (format and promotion: `orchestration/README.md` in the setup checkout), not straight into a rule. A repeat is promoted: a constraint becomes a rule, a scriptable check a guard or tool, a multi-step procedure explained a third time a skill.
+Something odd that no rule covers, in any session, goes on one line in `~/.orc/log/anomalies.md` beside the cost logs (format and promotion: `orchestration/README.md` in the setup checkout), not straight into a rule. A repeat is promoted, enforcement first: a constraint the tool can enforce becomes a deny rule, hook or CI check, and only one it cannot becomes a written rule; a scriptable check becomes a guard or tool; a multi-step procedure explained a third time becomes a skill.
 
 ## Standing preferences (the owner's; edit to taste)
 - Concise replies; clock times in 12-hour AM/PM.

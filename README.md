@@ -156,7 +156,7 @@ For a timeboxed build, such as a live AI-assisted interview exercise, ask for "a
 - **[Unattended issue queue](docs/method.md#unattended-issue-queue-claude-code) (Claude Code):** `orc queue run` works through labelled GitHub issues overnight, one headless session per issue and a draft PR for each one that commits a change. It is not a sandbox; the backstops are an author allow-list, branch protection and your review.
 - **[Opt-in Light-tier auto-merge](docs/cli.md#method-tooling):** `orc automerge` is opt-in and off by default (`autoMerge` in `~/.orc/config.json`), merges tests-and-docs changes only once CI is green and the PR is mergeable, and caps itself to a trial of 10 merges logged in `~/.orc/log/automerge.md`.
 - **[Stacked PR check](docs/cli.md#method-tooling):** `orc stack-check` scans pull requests through `gh` for commits stranded on a dead base branch, open PRs that need retargeting onto the branch their base went to, and open stacked PRs.
-- **[The cost log](docs/method.md#the-cost-log) and [the anomaly log](docs/method.md#the-anomaly-log):** one record per task with a row per dispatch, and one line per oddity that becomes a rule only when it repeats.
+- **[The cost log](docs/method.md#the-cost-log) and [the anomaly log](docs/method.md#the-anomaly-log):** one record per task with a row per dispatch, and one line per oddity that is promoted only when it repeats: to a deny rule, hook or CI check when a tool can enforce it, otherwise to a rule.
 - **[The CLI](docs/cli.md):** every command is `node tools/orc.mjs <command>` (written `orc` above), and `help` lists them.
 
 ### The git guard
@@ -193,7 +193,7 @@ What gets generated for each tool: [docs/tools-and-limits.md](docs/tools-and-lim
 - The board-reminder hook, the worklog and sound alerts are Claude Code extras, and the artifact board backend can be written only from Claude Code.
 - The setup assumes Windows with PowerShell 7 and Git Bash; the worklog hooks need porting for macOS or Linux.
 
-Each limit in full, with versions and commands: [docs/tools-and-limits.md](docs/tools-and-limits.md#limits).
+Each limit in full, with versions and commands: [docs/tools-and-limits.md](docs/tools-and-limits.md#limits). Deny rules, the git guard and a per-project Stop hook for checks: [Enforcement in Claude Code](docs/tools-and-limits.md#enforcement-in-claude-code).
 
 ## More
 
