@@ -50,6 +50,21 @@ export function dispatchRows(session) {
   return rows;
 }
 
+// A refuter round's card progress line (orchestration/board.md "Verdict lines"); a `revised to` line replaces the
+// card's previous verdict instead of adding one. Entries that are not objects with a text are skipped.
+const VERDICT = /^verdict (revised to )?(ACCEPT|REWORK)\b/;
+
+export function cardVerdicts(card) {
+  const verdicts = [];
+  for (const p of Array.isArray(card?.progress) ? card.progress : []) {
+    const m = p && typeof p === 'object' && typeof p.text === 'string' ? VERDICT.exec(p.text) : null;
+    if (!m) continue;
+    if (m[1] && verdicts.length) verdicts[verdicts.length - 1] = m[2];
+    else verdicts.push(m[2]);
+  }
+  return verdicts;
+}
+
 export function costlog(data, sessionId) {
   const session = data.sessions?.[sessionId];
   if (!session) throw new Error(`no session ${sessionId} in the board data`);
@@ -72,29 +87,40 @@ export function costlog(data, sessionId) {
     out.push(`| ${i + 1} | ${cell(r.agent)} | TODO | ${cell(purpose)} | ${cell(r.card ?? '-')} | ${cell(r.start ?? 'TODO')} | see card | TODO | ${r.time} | ${cell(r.result ?? 'TODO (no end event)')} | TODO |`);
   });
   out.push('', '## Per card', '');
-  out.push('| Card | Title | Agent | Dispatches | Tokens | Commit | Stages |');
-  out.push('|---|---|---|---|---|---|---|');
+  out.push('| Card | Title | Agent | Dispatches | Tokens | Commit | Stages | Verdicts |');
+  out.push('|---|---|---|---|---|---|---|---|');
   let tokenSum = 0;
   let tokensKnown = cards.length > 0;
+  const verdictsByCard = [];
   for (const [id, c] of cards) {
     const n = rows.filter((r) => r.card === id).length;
     const stages = Array.isArray(c.stages) ? c.stages.map((s) => `${s.label}: ${s.state}`).join(', ') : '';
+    const verdicts = cardVerdicts(c);
+    if (verdicts.length) verdictsByCard.push(verdicts);
     if (typeof c.tokens === 'number') tokenSum += c.tokens;
     else tokensKnown = false;
-    out.push(`| ${cell(id)} | ${cell(c.title)} | ${cell(c.agent ?? '')} | ${n} | ${c.tokens ?? 'TODO'} | ${cell(c.commit ?? '')} | ${cell(stages)} |`);
+    out.push(`| ${cell(id)} | ${cell(c.title)} | ${cell(c.agent ?? '')} | ${n} | ${c.tokens ?? 'TODO'} | ${cell(c.commit ?? '')} | ${cell(stages)} | ${verdicts.join(', ')} |`);
   }
   const mins = rows.reduce((s, r) => s + (r.minutes ?? 0), 0);
   const open = rows.filter((r) => r.result === null).length;
-  const { events, skipped } = usableEvents(session);
-  const reworks = events.filter((e) => /\brework\b/i.test(e.text)).length;
+  const { skipped } = usableEvents(session);
+  // No verdict line on any card means the board does not hold these counts: TODO, never 0.
+  const noVerdicts = 'TODO (no card progress line starts with "verdict")';
+  const reworkRounds = verdictsByCard.length ? verdictsByCard.flat().filter((v) => v === 'REWORK').length : noVerdicts;
+  const firstPass = verdictsByCard.length ? `${verdictsByCard.filter((v) => v[0] === 'ACCEPT').length} of ${verdictsByCard.length} tasks` : noVerdicts;
   out.push('', '## Totals', '');
   out.push(`- Tokens: ${tokensKnown ? tokenSum : 'TODO'} (sum of card tokens${tokensKnown ? '' : '; a card has no numeric tokens'})`);
   out.push(`- Wall clock: ${mins} min across ${rows.length} dispatch(es)${open ? `; ${open} without an end event (TODO)` : ''}`);
   out.push('- Orchestrator context: TODO k → TODO k');
   out.push('- Model per dispatch, Tools, Value: TODO', '');
   if (skipped) out.push(`TODO: ${skipped} board event(s) skipped (not an object with a text)`, '');
-  out.push(`## Loop signal`, '', `TODO (board events mentioning rework: ${reworks})`, '');
-  out.push('- Escaped defects: TODO (one line per defect found after the loop accepted: what, who caught it, why the loop missed it; or none)', '');
+  out.push('## Loop signal', '');
+  out.push('- Spec defects found by builder: TODO (none | list)');
+  out.push('- Refuter must-fixes: TODO (<n> confirmed, <n> rejected)');
+  out.push(`- REWORK rounds: ${reworkRounds}`);
+  out.push(`- First-pass ACCEPT: ${firstPass}`);
+  out.push('- SPEC VS INTENT entries: TODO (<n>)');
+  out.push('- Escaped defects: TODO (<n | none | not yet known>, then one sub-bullet per defect: found by <codex second review | review panel | later refuter | orchestrator | user in game | other>; lane <lane or none>: <what>; missed because <why>)', '');
   out.push('## Spec misses', '', 'TODO', '');
   return out.join('\n');
 }

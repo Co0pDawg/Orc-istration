@@ -642,13 +642,52 @@ test('costlog rows, spans and per-card tokens from a real-shaped export', async 
   assert.match(md, /- Tokens: 150000/);
   assert.match(md, /- Wall clock: 100 min across 5 dispatch\(es\); 1 without an end event/);
   assert.match(md, /Orchestrator context: TODO/);
-  assert.match(md, /## Loop signal\n\nTODO \(board events mentioning rework: 2\)/);
-  assert.match(md, /## Loop signal\n\nTODO [^\n]*\n\n- Escaped defects: TODO \(one line per defect found after the loop accepted: what, who caught it, why the loop missed it; or none\)\n\n## Spec misses/);
+  // No card carries a verdict line, so the counts are TODO, never 0, though an event says REWORK.
+  assert.match(md, /\| imp-i2 \| Install manifest \| builder \| 3 \| 120000 \| 1ee6591 \| Build: done, Refute: rework, Commit: done \|  \|/);
+  assert.match(md, /^- REWORK rounds: TODO \(no card progress line starts with "verdict"\)$/m);
+  assert.match(md, /^- First-pass ACCEPT: TODO \(no card progress line starts with "verdict"\)$/m);
+  assert.doesNotMatch(md, /board events mentioning rework/);
+  assert.match(md, /## Loop signal\n\n- Spec defects found by builder: TODO \(none \| list\)\n- Refuter must-fixes: TODO \(<n> confirmed, <n> rejected\)\n- REWORK rounds: [^\n]+\n- First-pass ACCEPT: [^\n]+\n- SPEC VS INTENT entries: TODO \(<n>\)\n- Escaped defects: TODO \(<n \| none \| not yet known>, then one sub-bullet per defect: found by <codex second review \| review panel \| later refuter \| orchestrator \| user in game \| other>; lane <lane or none>: <what>; missed because <why>\)\n\n## Spec misses/);
   assert.match(md, /## Spec misses\n\nTODO/);
   assert.equal((await run(['costlog', '--session', 'missing', '--board-export', file])).code, 1);
   assert.equal((await run(['costlog', '--session', SID])).code, 1);
   assert.equal((await run(['costlog', '--session', SID, '--board-export', file, '--board', 'http://localhost:1'])).code, 1);
   assert.equal(costlog(EXPORT, SID).includes('TODO'), true);
+});
+
+test('costlog counts REWORK rounds and first-pass ACCEPT from the cards\' verdict progress lines', async () => {
+  const at = (m) => `2026-11-15T1${m}:00-05:00`;
+  const data = structuredClone(EXPORT);
+  // imp-i2: REWORK then ACCEPT (one round, not first pass).
+  data.cards['imp-i2'].progress.push({ at: at('0:25'), text: 'verdict REWORK: 2 must-fixes' }, { at: at('0:50'), text: 'verdict ACCEPT: both fixed' });
+  // imp-i3: ACCEPT on the first round; the decoys never count.
+  data.cards['imp-i3'].progress.push({ at: at('1:05'), text: 'tests rerun 40/40 pass, REWORK not needed' }, { at: at('1:10'), text: 'verdict ACCEPT: clean' }, { at: at('1:11'), text: 'the verdict REWORK was earlier' }, 'verdict REWORK: not an object', { at: at('1:12'), text: 'verdict rework: lower case' });
+  // A REWORK the refuter took back: the revised line replaces it, so no round and a first-pass ACCEPT.
+  data.cards['imp-i4'] = { session: SID, order: 3, title: 'Widget export', agent: 'builder', tokens: 10000,
+    progress: [{ at: at('1:20'), text: 'verdict REWORK: missing test' }, { at: at('1:30'), text: 'verdict revised to ACCEPT: the test exists in acme.test.mjs' }] };
+  // REWORK twice, then ACCEPT: two rounds.
+  data.cards['imp-i5'] = { session: SID, order: 4, title: 'Acme import', agent: 'builder', tokens: 5000,
+    progress: [{ at: at('1:40'), text: 'verdict REWORK: a' }, { at: at('1:50'), text: 'verdict REWORK: b' }, { at: at('2:00'), text: 'verdict ACCEPT: c' }] };
+  // No refuter yet: no verdicts, not counted as a task.
+  data.cards['imp-i6'] = { session: SID, order: 5, title: 'Widget docs', agent: 'builder', tokens: 1000, progress: [{ at: at('2:10'), text: 'build green' }] };
+  const dir = tempDir('cost-verdicts');
+  const file = path.join(dir, 'export.json');
+  fs.writeFileSync(file, JSON.stringify(data));
+  const r = await run(['costlog', '--session', SID, '--board-export', file]);
+  assert.equal(r.code, 0, r.err);
+  const md = r.out;
+  assert.match(md, /\| Card \| Title \| Agent \| Dispatches \| Tokens \| Commit \| Stages \| Verdicts \|/);
+  assert.match(md, /\| imp-i2 \| Install manifest \| .* \| REWORK, ACCEPT \|/);
+  assert.match(md, /\| imp-i3 \| Method tooling \| .* \| ACCEPT \|/);
+  assert.match(md, /\| imp-i4 \| Widget export \| .* \| ACCEPT \|/);
+  assert.match(md, /\| imp-i5 \| Acme import \| .* \| REWORK, REWORK, ACCEPT \|/);
+  assert.match(md, /\| imp-i6 \| Widget docs \| builder \| 0 \| 1000 \|  \|  \|  \|/);
+  assert.match(md, /^- REWORK rounds: 3$/m);
+  assert.match(md, /^- First-pass ACCEPT: 2 of 4 tasks$/m);
+  assert.match(md, /^- Refuter must-fixes: TODO /m);
+  assert.match(md, /^- SPEC VS INTENT entries: TODO /m);
+  assert.match(md, /^- Escaped defects: TODO /m);
+  assert.doesNotMatch(md, /board events mentioning rework/);
 });
 
 test('the cost-log template follows the Record format in orchestration/README.md', () => {
@@ -658,8 +697,14 @@ test('the cost-log template follows the Record format in orchestration/README.md
   const columns = [...record.matchAll(/^\| (.+?) \| .+ \|$/gm)].map((m) => m[1].replace(/`/g, '')).filter((c) => c !== 'Column' && !/^-+$/.test(c));
   const header = template.split('\n').find((l) => l.startsWith('| # |'));
   assert.deepEqual(header.split('|').slice(1, -1).map((c) => c.trim()), columns, 'one column per Record format column, in order');
-  assert.doesNotMatch(header, /\bCard\b|\bStart\b/, 'Card and Start are draft-only columns from costlog');
-  for (const h of ['- Date:', '- Project:', '- Branch:', '- Task:', '- Outcome:', '## Totals', 'Orchestrator context:', '## Loop signal', 'Escaped defects:', '## Spec misses']) assert.ok(template.includes(h), h);
+  assert.match(header, /\| Purpose \| Card \| Tokens \|/, 'Card follows Purpose');
+  assert.doesNotMatch(header, /\bStart\b/, 'Start is a draft-only column from costlog');
+  for (const h of ['- Date:', '- Project:', '- Branch:', '- Task:', '- Outcome:', '## Totals', 'Orchestrator context:', '## Loop signal', '## Spec misses']) assert.ok(template.includes(h), h);
+  // Format v2: each Loop signal line starts with its label, and the README states the same labels.
+  for (const h of ['- Spec defects found by builder: ', '- Refuter must-fixes: <n> confirmed, <n> rejected', '- REWORK rounds: <n>', '- First-pass ACCEPT: <n> of <n> tasks', '- SPEC VS INTENT entries: <n>', '- Escaped defects: <n | none | not yet known>', '  - found by <codex second review | review panel | later refuter | orchestrator | user in game | other>; lane <lane or none>: <what>; missed because <why>']) {
+    assert.ok(template.includes(`\n${h}`), `template: ${h}`);
+    assert.ok(record.includes(h.trimStart()), `README Record format: ${h}`);
+  }
 });
 
 test('.gitignore: a standard deny-list; the cost-log template and every source stay tracked', () => {
