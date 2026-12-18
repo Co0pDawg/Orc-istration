@@ -40,7 +40,7 @@ Spec → builder → refuter → orchestrator reads the diff.
   - When the must-fixes are only tests plus one small guard, you may accept inline instead: rerun the tests after the builder's last edit and every mutant the refuter saw survive, and record that the orchestrator accepted.
   - Read the evidence for any must-fix the builder says did not reproduce before dropping it; if it does not convince you, re-send the must-fix with your own repro. A builder BLOCKED on a fix to its own earlier fix, or on machinery the spec does not name, gets a new spec, not another round.
   - Any SPEC VS INTENT entry makes the refuter's verdict REWORK addressed to your spec, not the builder (its MUST-FIX may be none): fix the spec, then re-dispatch. An ACCEPT never stands with one open.
-- Read-only agents may run in parallel. Never put two writers on the same files. Parallel builders each get their own worktree, split by file ownership; `git apply` the smaller diff onto the main worktree.
+- Read-only agents may run in parallel; each file has one writer at a time. Parallel builders each get their own worktree, split by file ownership; `git apply` the smaller diff onto the main worktree.
 - At most 3 high-tier agents in flight; stage fan-outs 3+3, with the mandatory agent first. After a builder that used >300k tokens, refute inline, use a Mid-tier refuter, or wait.
 - Fresh evidence only: a green test run older than the last edit doesn't count.
 - Work that runs tests and then commits stays on the high tier, or the brief says to wait for the run, since a Mid-tier builder can hand back mid-run.
