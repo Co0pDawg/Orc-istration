@@ -22,7 +22,7 @@ In the Result column, write the report, or how the dispatch ended without one: `
 
 Header lines: Date, Project, Branch, Task (ticket or one line), Outcome (shipped / partial / abandoned, and what verification passed).
 
-One table row per dispatch, in dispatch order. The per-dispatch table is mandatory in every log, even when tokens are known only per card; a `## Per card` table (one row per board card) may follow it as a supplement, never instead of it. A resumed agent (a rework sent to the same agent; your tool notes say how to resume one) is its own row with the token delta, not the cumulative figure the resume notification reports. A `costlog` draft also has a `Start` column (the dispatch time) after `Card`; a log may keep or drop it.
+One table row per dispatch, in dispatch order. The per-dispatch table is mandatory in every log, even when tokens are known only per card; a `## Per card` table (one row per board card) may follow it as a supplement, never instead of it. A resumed agent (a rework sent to the same agent; your tool notes say how to resume one) is its own row with the token delta, not the cumulative figure the resume notification reports (or, when the tokens are only known on the first row, `(in <row #>)`). A `costlog` draft also has a `Start` column (the dispatch time) after `Card`; a log may keep or drop it.
 
 | Column | Meaning |
 |---|---|

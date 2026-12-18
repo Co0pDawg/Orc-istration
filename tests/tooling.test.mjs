@@ -661,13 +661,16 @@ test('costlog counts REWORK rounds and first-pass ACCEPT from the cards\' verdic
   // imp-i2: REWORK then ACCEPT (one round, not first pass).
   data.cards['imp-i2'].progress.push({ at: at('0:25'), text: 'verdict REWORK: 2 must-fixes' }, { at: at('0:50'), text: 'verdict ACCEPT: both fixed' });
   // imp-i3: ACCEPT on the first round; the decoys never count.
-  data.cards['imp-i3'].progress.push({ at: at('1:05'), text: 'tests rerun 40/40 pass, REWORK not needed' }, { at: at('1:10'), text: 'verdict ACCEPT: clean' }, { at: at('1:11'), text: 'the verdict REWORK was earlier' }, 'verdict REWORK: not an object', { at: at('1:12'), text: 'verdict rework: lower case' });
+  data.cards['imp-i3'].progress.push({ at: at('1:05'), text: 'tests rerun 40/40 pass, REWORK not needed' }, { at: at('1:10'), text: 'verdict ACCEPT: clean' }, { at: at('1:11'), text: 'the verdict REWORK was earlier' }, 'verdict REWORK: not an object', { at: at('1:12'), text: 'verdict rework: lower case' }, { at: at('1:13'), text: 'verdict ACCEPTED by nobody' });
   // A REWORK the refuter took back: the revised line replaces it, so no round and a first-pass ACCEPT.
   data.cards['imp-i4'] = { session: SID, order: 3, title: 'Widget export', agent: 'builder', tokens: 10000,
     progress: [{ at: at('1:20'), text: 'verdict REWORK: missing test' }, { at: at('1:30'), text: 'verdict revised to ACCEPT: the test exists in acme.test.mjs' }] };
   // REWORK twice, then ACCEPT: two rounds.
   data.cards['imp-i5'] = { session: SID, order: 4, title: 'Acme import', agent: 'builder', tokens: 5000,
     progress: [{ at: at('1:40'), text: 'verdict REWORK: a' }, { at: at('1:50'), text: 'verdict REWORK: b' }, { at: at('2:00'), text: 'verdict ACCEPT: c' }] };
+  // A revised line with nothing to replace counts as that card's first verdict.
+  data.cards['imp-i7'] = { session: SID, order: 6, title: 'Widget audit', agent: 'builder', tokens: 2000,
+    progress: [{ at: at('2:05'), text: 'verdict revised to REWORK: found late' }] };
   // No refuter yet: no verdicts, not counted as a task.
   data.cards['imp-i6'] = { session: SID, order: 5, title: 'Widget docs', agent: 'builder', tokens: 1000, progress: [{ at: at('2:10'), text: 'build green' }] };
   const dir = tempDir('cost-verdicts');
@@ -682,8 +685,9 @@ test('costlog counts REWORK rounds and first-pass ACCEPT from the cards\' verdic
   assert.match(md, /\| imp-i4 \| Widget export \| .* \| ACCEPT \|/);
   assert.match(md, /\| imp-i5 \| Acme import \| .* \| REWORK, REWORK, ACCEPT \|/);
   assert.match(md, /\| imp-i6 \| Widget docs \| builder \| 0 \| 1000 \|  \|  \|  \|/);
-  assert.match(md, /^- REWORK rounds: 3$/m);
-  assert.match(md, /^- First-pass ACCEPT: 2 of 4 tasks$/m);
+  assert.match(md, /\| imp-i7 \| Widget audit \| .* \| REWORK \|/);
+  assert.match(md, /^- REWORK rounds: 4$/m);
+  assert.match(md, /^- First-pass ACCEPT: 2 of 5 tasks$/m);
   assert.match(md, /^- Refuter must-fixes: TODO /m);
   assert.match(md, /^- SPEC VS INTENT entries: TODO /m);
   assert.match(md, /^- Escaped defects: TODO /m);

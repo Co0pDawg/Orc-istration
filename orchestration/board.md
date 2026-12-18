@@ -28,7 +28,7 @@ The protocol is the "Writing protocol" section of the board's `README.md`: read 
 
 ## Verdict lines
 
-Each refuter round writes one card `progress` line that begins `verdict ACCEPT` or `verdict REWORK` (the uppercase word, then `:` and a short reason: `verdict REWORK: 2 must-fixes`). A changed mind writes `verdict revised to ACCEPT: <why>` (or `revised to REWORK`), which replaces that card's previous verdict rather than adding a round. Nothing else on a card starts with the word `verdict`. `costlog` counts REWORK rounds and first-pass ACCEPTs from these lines (`README.md`, "Record format").
+Each refuter round writes one card `progress` line that begins `verdict ACCEPT` or `verdict REWORK` (the uppercase word, then `:` and a short reason: `verdict REWORK: 2 must-fixes`). A changed mind writes `verdict revised to ACCEPT: <why>` (or `verdict revised to REWORK: <why>`), which replaces that card's previous verdict rather than adding a round. Nothing else on a card starts with the word `verdict`. `costlog` counts REWORK rounds and first-pass ACCEPTs from these lines (`README.md`, "Record format").
 
 ## Refuters, scouts and researchers
 
