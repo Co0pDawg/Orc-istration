@@ -161,7 +161,7 @@ function fixtures(root = tempDir('all')) {
     '2026-12-03-feature-widget.md': RUN_LOG_2,
     '2026-12-04-feature-x.md': RUN_LOG_3,
     '2026-12-05-notes.md': '# Notes\n\nnothing\n',
-    'Acme--2026-12-06-feature-y.md': RUN_LOG,
+    'Acme-feature-y.md': RUN_LOG,
   });
   const metrics = write(path.join(root, 'metrics', '2026-12'), {
     // Two overlapping windows of one session hold the same explorer: it counts once, from the fuller window.
@@ -247,6 +247,7 @@ test('parseLoopSignal reads v2 lines and escape sub-bullets; an unparsed value s
   assert.equal(lines(['- Escaped defects: none']).escaped, 0);
   assert.equal(lines(['- Escaped defects: none']).escapeClass, 'none');
   assert.equal(lines(['- Escaped defects: not yet known (no second review)']).escapeClass, 'not yet known');
+  assert.equal(lines(['- Escaped defects: none so far; the in-game check has not run']).escapeClass, 'not yet known');
   const freeText = lines(['- Escaped defects, found by the panel after the loop accepted:', '  - the drawer moved', '- REWORK rounds: 1']);
   assert.equal(freeText.escapeClass, 'unparsed');
   assert.equal(freeText.badEscapes, 1);
@@ -301,6 +302,8 @@ test('boardStats counts first-pass ACCEPT from the first verdict, and filters ca
   const since = boardStats(BOARD, statsFilter({ since: '2026-12-01' }));
   assert.deepStrictEqual(since, { sessions: 4, keptSessions: 2, undated: 1, cards: 4, withVerdict: 3, firstPass: 1, reworkLines: 2, reachedAccept: 3, tokens: 1500, noTokens: 2 });
   assert.equal(boardStats({}, statsFilter()).cards, 0);
+  const twice = { sessions: { 'acme-s': {} }, cards: { c1: { session: 'acme-s', progress: [{ text: 'verdict REWORK: a' }, { text: 'verdict REWORK: b' }, { text: 'verdict ACCEPT: c' }] } } };
+  assert.equal(boardStats(twice, statsFilter()).reworkLines, 2, 'REWORK lines, not cards that have one');
 });
 
 test('statsFilter: include, exclude, since and until (inclusive), undated names and invalid regexes', () => {
@@ -311,8 +314,11 @@ test('statsFilter: include, exclude, since and until (inclusive), undated names 
   assert.equal(f('2026-11-30-acme'), 'out');
   assert.equal(f('2026-12-01-acme-old'), 'out', 'exclude is case-insensitive');
   assert.equal(f('2026-12-01-gizmo'), 'out', 'not included');
-  assert.equal(f('acme--2026-12-01-x'), 'undated');
+  assert.equal(f('acme--2026-12-01-x'), 'in', 'a <project>--<date> name is dated');
+  assert.equal(f('acme-no-date-x'), 'undated');
   assert.equal(statsFilter()('anything'), 'in');
+  assert.equal(statsFilter({ since: '2026-12-05' })('Acme--2026-12-03-branch'), 'out', 'a <project>--<date> review-log name is dated');
+  assert.equal(statsFilter({ since: '2026-12-05' })('Acme--2026-12-06-branch'), 'in');
   assert.equal(statsFilter({ until: '2026-12-01' })('2026-12-02-x'), 'out');
   assert.equal(statsFilter({ exclude: 'x' })('acme'), 'in');
   assert.throws(() => statsFilter({ include: '(' }), /^Error: stats: --include is not a valid regular expression/);

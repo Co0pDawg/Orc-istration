@@ -108,7 +108,7 @@ The `orc-permissions` skill adds the allow rules an orchestrated task needs to `
 
 ### The cost log
 
-Every orchestrated task writes one record: a row per dispatch with agent, model, tokens, minutes, result and a value label (`earned`, `marginal` or `waste`). The format and the review questions are in [`orchestration/README.md`](../orchestration/README.md).
+Every orchestrated task writes one record: a row per dispatch with agent, model, tokens, minutes, result and a value label (`earned`, `marginal` or `waste`), then Loop signal lines a tool can read (REWORK rounds, first-pass ACCEPTs, must-fixes, escaped defects with who caught each). The format and the review questions are in [`orchestration/README.md`](../orchestration/README.md). `node tools/orc.mjs stats` turns the logs, the board and the review panel's run logs into one report for any set of projects: builder and refuter rows by engine, first-pass acceptance, REWORK rounds, panel leads and escapes by who caught them, with a coverage table that says how many logs it could not read.
 
 ### The anomaly log
 

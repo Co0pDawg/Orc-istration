@@ -12,6 +12,7 @@ import { readText } from './text.mjs';
 // ---------- filter ----------
 
 const LEADING_DATE = /^(\d{4}-\d{2}-\d{2})/;
+const NAMED_DATE = /--(\d{4}-\d{2}-\d{2})/;
 
 const regex = (flag, source) => {
   if (source === undefined) return null;
@@ -23,7 +24,7 @@ const regex = (flag, source) => {
 };
 
 // One rule for cost-log names (without .md), board session ids and review-log names. Returns 'in', 'out' (left out by
-// a filter) or 'undated' (a date bound is set and the name has no leading yyyy-mm-dd to compare).
+// a filter) or 'undated' (a date bound is set and the name has no leading yyyy-mm-dd, or `<project>--yyyy-mm-dd`, to compare).
 export function statsFilter({ include, exclude, since, until } = {}) {
   const inc = regex('include', include);
   const exc = regex('exclude', exclude);
@@ -31,7 +32,7 @@ export function statsFilter({ include, exclude, since, until } = {}) {
     if (inc && !inc.test(name)) return 'out';
     if (exc && exc.test(name)) return 'out';
     if (since === undefined && until === undefined) return 'in';
-    const date = LEADING_DATE.exec(name)?.[1];
+    const date = LEADING_DATE.exec(name)?.[1] ?? NAMED_DATE.exec(name)?.[1];
     if (!date) return 'undated';
     if (since !== undefined && date < since) return 'out';
     if (until !== undefined && date > until) return 'out';
@@ -163,7 +164,7 @@ export function parseLoopSignal(lines) {
       inEscaped = true;
       const n = /^(\d+)\b/.exec(value);
       if (n) [out.escaped, out.escapeClass] = [Number(n[1]), 'count'];
-      else if (/^(not yet known|none (known )?yet)\b/i.test(value)) out.escapeClass = 'not yet known';
+      else if (/^(not yet known|none (known )?yet|none so far)\b/i.test(value)) out.escapeClass = 'not yet known';
       else if (/^none\b/i.test(value)) [out.escaped, out.escapeClass] = [0, 'none'];
       else out.escapeClass = 'unparsed';
     } else out[key] = count(value);
