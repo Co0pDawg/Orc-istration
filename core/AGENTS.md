@@ -87,6 +87,7 @@ Spec → builder → refuter → orchestrator reads the diff.
 - A spec that adds a top-level path in a repo whose `.gitignore` is an allow-list names the ignore entry, and tests that read `git ls-files` run on intent-added (`git add -N`) files.
 - A tool that writes file paths into a report others may read keeps them repo-relative, or redacts them, when its output goes outside the repo.
 - Live-test new or changed agent definitions from a fresh session whose project has no agents of the same names: a project's own agents shadow user-level ones.
+- Take a spec's constants and assumptions from the real system (source data, engine code, production behaviour), not from the preview, mock or fixture its tests run against. A refuter's brief also names the surfaces beyond the diff: lifecycle (pause, reload, retry), each caller of a changed value, and state that changes between read and apply.
 - A spec that writes through a shared save function reads what that function rewrites (whole-file normalising, assigned IDs, backups) before dispatch, and says what must stay untouched.
 - **Sprint mode:** when the user explicitly asks for a timeboxed build ("sprint mode", "a 45-minute sprint"; not an iteration name), follow `orchestration/sprint.md` in the setup checkout for that task; it lists what the timebox waives and what it never waives.
 - **Repo standards:** a repo's coding standards are `STANDARDS.md` at its root. Before the first build in a repo without one, run the standards setup (`orchestration/standards.md` in the setup checkout): detect the stacks, ask the user which to adopt in one several-picks question, then apply. Builder briefs name it under Known; refuters use its Review checklists.
@@ -100,7 +101,7 @@ Spec → builder → refuter → orchestrator reads the diff.
 - Fix nits inline only when cheap and in a file already in the diff; otherwise log `not-actioned`. A builder round needs at least one must-fix beyond nits.
 
 ## Cost log
-Every orchestrated task writes `~/.orc/log/<date>-<project>-<slug>.md` (`ORC_DATA_DIR` when set) before reporting done, using `orchestration/log/TEMPLATE.md` in the setup checkout. Target: orchestrator share under 20% of tokens. Its Loop signal is the evidence the tier rules are tuned on. `node tools/orc.mjs costlog --session <id>` drafts it from the board.
+Every orchestrated task writes `~/.orc/log/<date>-<project>-<slug>.md` (`ORC_DATA_DIR` when set) before reporting done, using `orchestration/log/TEMPLATE.md` in the setup checkout. Target: orchestrator share under 20% of tokens. Its Loop signal is the evidence the tier rules are tuned on. `node tools/orc.mjs costlog --session <id>` drafts it from the board. Write the per-dispatch table and Loop signal lines as the template shows them: `node tools/orc.mjs stats` reads them, and a log it cannot read drops out of the totals.
 
 ## Anomaly log
 Something odd that no rule covers, in any session, goes on one line in `~/.orc/log/anomalies.md` beside the cost logs (format and promotion: `orchestration/README.md` in the setup checkout), not straight into a rule. A repeat is promoted, enforcement first: a constraint the tool can enforce becomes a deny rule, hook or CI check, and only one it cannot becomes a written rule; a scriptable check becomes a guard or tool; a multi-step procedure explained a third time becomes a skill.
