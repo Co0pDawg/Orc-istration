@@ -26,6 +26,10 @@ The protocol is the "Writing protocol" section of the board's `README.md`: read 
 5. **Commit**: set the card's `commit` and append an event naming the hash. **PR opened**: set the session's `pr: {id, url, status: "draft"}`.
 6. **Finish**, also when the task is abandoned or handed off: session `status: "Done"`, `completed`, a closing `now` and a final event.
 
+## Verdict lines
+
+Each refuter round writes one card `progress` line that begins `verdict ACCEPT` or `verdict REWORK` (the uppercase word, then `:` and a short reason: `verdict REWORK: 2 must-fixes`). A changed mind writes `verdict revised to ACCEPT: <why>` (or `verdict revised to REWORK: <why>`), which replaces that card's previous verdict rather than adding a round. Nothing else on a card starts with the word `verdict`. `costlog` counts REWORK rounds and first-pass ACCEPTs from these lines (`README.md`, "Record format").
+
 ## Refuters, scouts and researchers
 
-Where the tool notes say these roles cannot write the board, give a refuter's brief `BOARD: none`, and after it reports, write its stage, `note` and `tokens` yourself. Builders and debuggers write their own card's `progress`, `note` and named stage. A routed headless builder may not reach the board: its brief then says `BOARD: none` and you write for it (Routed dispatch in `orchestration/brief.md`). Agents never write the session doc.
+Where the tool notes say these roles cannot write the board, give a refuter's brief `BOARD: none`, and after it reports, write its stage, `note`, `tokens` and verdict line yourself. Builders and debuggers write their own card's `progress`, `note` and named stage. A routed headless builder may not reach the board: its brief then says `BOARD: none` and you write for it (Routed dispatch in `orchestration/brief.md`). Agents never write the session doc.

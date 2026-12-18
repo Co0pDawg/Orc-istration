@@ -22,7 +22,7 @@ In the Result column, write the report, or how the dispatch ended without one: `
 
 Header lines: Date, Project, Branch, Task (ticket or one line), Outcome (shipped / partial / abandoned, and what verification passed).
 
-One table row per dispatch, in dispatch order. A resumed agent (a rework sent to the same agent; your tool notes say how to resume one) is its own row with the token delta, not the cumulative figure the resume notification reports.
+One table row per dispatch, in dispatch order. The per-dispatch table is mandatory in every log, even when tokens are known only per card; a `## Per card` table (one row per board card) may follow it as a supplement, never instead of it. A resumed agent (a rework sent to the same agent; your tool notes say how to resume one) is its own row with the token delta, not the cumulative figure the resume notification reports (or, when the tokens are only known on the first row, `(in <row #>)`). A `costlog` draft also has a `Start` column (the dispatch time) after `Card`; a log may keep or drop it.
 
 | Column | Meaning |
 |---|---|
@@ -30,17 +30,24 @@ One table row per dispatch, in dispatch order. A resumed agent (a rework sent to
 | Agent | roster name (`scout`, `researcher`, `builder`, `refuter`, `debugger`, a `review-*` agent) or `orchestrator` for inline work |
 | Model | as run |
 | Purpose | one line |
-| Tokens | subagent tokens from the completion notification |
+| Card | the board card the dispatch worked on, or `-` |
+| Tokens | subagent tokens from the completion notification, as one of: an integer; `~N`, `Nk` or `N.NM` when approximate; `n/a`; `see card` when the board holds them only per card; `(in <row #>)` for a resumed agent whose tokens are counted on that earlier row |
 | Tools | tool uses |
 | Time | wall clock, minutes |
-| Result | what came back: rows located, ACCEPT/REWORK, DONE/BLOCKED/PARTIAL/QUESTION, or how it ended without a report (`no report (exited)`, `no report (timed out)`, `unknown (may still run)`; see How a dispatch ends) |
+| Result | a status word, then free text: a builder's `DONE`, `BLOCKED`, `PARTIAL` or `QUESTION`; a refuter's or review agent's `ACCEPT` or `REWORK`; for a dispatch that ended without a report, `no report (exited)`, `no report (timed out)` or `unknown (may still run)` (see How a dispatch ends). Where one row holds a verdict and then a later outcome, the first status word is the verdict: `REWORK (2 must-fix), accepted inline after`. A scout's, researcher's or debugger's report has no status word; write what came back (rows located, the root cause) |
 | Value | `earned` / `marginal` / `waste` plus the reason — the verdict column. `earned` = the output changed what the orchestrator did next or caught a real defect; `marginal` = correct but the orchestrator could have done it in under five tool calls; `waste` = wrong, ignored, or duplicated |
 
 Below the table:
 
 - **Totals** — tokens and wall clock across dispatches, plus a `Orchestrator context: <start>k → <end>k` line read where the tool notes' "Cost log" line says (the tool's context-size readout) at task start and when the record is written. Thirteen records in the first week all said `unmeasured`, which left the main question (did the orchestrator's share drop?) unanswerable; the line is mandatory from 2026-09-15.
-- **Loop signal** — what the builder→refuter loop actually caught: spec defects found by the builder, refuter must-fixes confirmed vs. rejected, SPEC VS INTENT entries, REWORK rounds. This is the precision/recall analog.
-  - **Escaped defects** — one line per defect found after the loop accepted: what it was, who caught it (review panel, teammate, live run, owner), and why the loop missed it. Write `none` when there were none.
+- **Loop signal** — what the builder→refuter loop actually caught. This is the precision/recall analog. Each line starts with its label, then a number or a fixed word, so a tool can read it; any prose goes after ` - `:
+  - `- Spec defects found by builder: <none | list>`
+  - `- Refuter must-fixes: <n> confirmed, <n> rejected`
+  - `- REWORK rounds: <n>` (digits first: `2 - one builder round, one accepted inline`)
+  - `- First-pass ACCEPT: <n> of <n> tasks`
+  - `- SPEC VS INTENT entries: <n>`
+  - `- Escaped defects: <n | none | not yet known>` — defects found after the loop accepted. `none` means the second review and the in-game check ran and found nothing; `not yet known` means they have not run yet (say which after ` - `), and the cost log writer replaces it once they have. Below it, one sub-bullet per defect: `  - found by <codex second review | review panel | later refuter | orchestrator | user in game | other>; lane <lane or none>: <what>; missed because <why>`.
+  - `costlog` counts `REWORK rounds` and `First-pass ACCEPT` from the refuters' verdict lines on the cards (`board.md`, "Verdict lines"); the other lines come from the reports.
 - **Spec misses** — anything the orchestrator's marching orders got wrong that cost a dispatch or a rework round. These are the source material for tightening the marching orders in the rulebook (`core/AGENTS.md`).
 
 ## First review (2026-09-15, 13 records)
@@ -53,7 +60,7 @@ Run a review every 10 records or so (the same cadence as re-testing single-incid
 
 1. **Did the orchestrator's share stay under target?** Sum the `Orchestrator context` deltas and compare to subagent tokens per task. Target: the orchestrator under 20% of the task total. A record missing the line failed the format.
 2. **Did any dispatch die on a rate or session limit?** Target: zero. If any, was the cap of three high-tier agents in flight broken, or is the cap too high?
-3. **Did defects escape the loop?** Count the Escaped defects lines. For each, did the marching orders carry the data precondition and the intent? If they did, the refuter missed it; if not, the spec did.
+3. **Did defects escape the loop?** Count the Escaped defects sub-bullets. For each, did the marching orders carry the data precondition and the intent? If they did, the refuter missed it; if not, the spec did.
 4. **Are scouts worth keeping?** Value column for scouts. If half or more are `marginal`, replace scouts with the orchestrator's own grep.
 5. **Is the researcher still earning?** If every researcher row is `earned`, look for builder work that was really research (reading before editing) and move it down a tier.
 6. **Refuter precision.** Must-fixes confirmed vs. rejected, and REWORK rounds per task. If a second REWORK round ever changed nothing, drop to one round.
