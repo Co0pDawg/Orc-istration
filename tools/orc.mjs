@@ -20,6 +20,7 @@ import { pollUntil } from './lib/poll.mjs';
 import { runGate } from './lib/gate.mjs';
 import { costlog, readBoardExport } from './lib/costlog.mjs';
 import { calibrationReport, DEFAULT_MIN_PRECISION } from './lib/calibration.mjs';
+import { statsReport } from './lib/stats.mjs';
 import { listCases, scoreReport } from './lib/corpus.mjs';
 import { listBenchCases, runBench, loadBenchResults, benchReport, BENCH_USAGE } from './lib/bench.mjs';
 import { runQueue, QUEUE_USAGE } from './lib/queue.mjs';
@@ -748,7 +749,7 @@ function stamp(d = new Date()) {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
-const VALUE_OPTIONS = ['home', 'tool', 'out', 'board', 'board-repo', 'repo', 'profile', 'role', 'base', 'repo-dir', 'session', 'board-export', 'brief', 'timeout', 'logs', 'min-precision', 'workflow', 'transcript', 'log', 'mode', 'version', 'dir', 'prices', 'stack', 'from', 'case', 'report', 'variant', 'models', 'budget-usd', 'runs', 'label', 'author', 'max', 'until', 'model', 'allow', 'state', 'issue', 'family', 'prefer', 'head', 'sensitive', 'max-words', 'max-bytes', 'every', 'shell', 'via', 'new-worktree', 'date', 'base-changelog', 'pr', 'refuter', 'method'];
+const VALUE_OPTIONS = ['home', 'tool', 'out', 'board', 'board-repo', 'repo', 'profile', 'role', 'base', 'repo-dir', 'session', 'board-export', 'brief', 'timeout', 'logs', 'min-precision', 'workflow', 'transcript', 'log', 'mode', 'version', 'dir', 'prices', 'stack', 'from', 'case', 'report', 'variant', 'models', 'budget-usd', 'runs', 'label', 'author', 'max', 'until', 'model', 'allow', 'state', 'issue', 'family', 'prefer', 'head', 'sensitive', 'max-words', 'max-bytes', 'every', 'shell', 'via', 'new-worktree', 'date', 'base-changelog', 'pr', 'refuter', 'method', 'metrics', 'reviews', 'since', 'include', 'exclude'];
 
 // Value options that may repeat; each value may also be comma-separated.
 const LIST_OPTIONS = ['profile', 'stack'];
@@ -1101,7 +1102,9 @@ export async function main(argv, io = { out: console.log, err: console.error, st
   }
   const queueOnly = ['label', 'author', 'max', 'allow', 'state', 'issue'].filter((k) => opt[k] !== undefined);
   if (queueOnly.length && cmd !== 'queue') return fail(`${queueOnly.map((k) => `--${k}`).join(', ')} apply to queue only`);
-  if (opt.until !== undefined && !['queue', 'poll'].includes(cmd)) return fail('--until applies to queue and poll only');
+  if (opt.until !== undefined && !['queue', 'poll', 'stats'].includes(cmd)) return fail('--until applies to queue and poll only (and to stats, as a date)');
+  const statsOnly = ['metrics', 'reviews', 'since', 'include', 'exclude'].filter((k) => opt[k] !== undefined);
+  if (statsOnly.length && cmd !== 'stats') return fail(`${statsOnly.map((k) => `--${k}`).join(', ')} apply to stats only`);
   if (opt.every !== undefined && cmd !== 'poll') return fail('--every applies to poll only');
   if (opt.date !== undefined && cmd !== 'release') return fail('--date applies to release only');
   if (opt['base-changelog'] !== undefined && (cmd !== 'release' || opt._[1] !== 'check')) return fail('--base-changelog applies to release check only');
@@ -2183,6 +2186,44 @@ export async function main(argv, io = { out: console.log, err: console.error, st
       return 0;
     } catch (e) {
       return fail(e.message);
+    }
+  }
+
+  if (cmd === 'stats') {
+    if (opt._.length !== 1) return fail('usage: stats [--logs <dir>] [--board-export <file> | --board <url>] [--metrics <dir>] [--reviews <dir>] [--since <yyyy-mm-dd>] [--until <yyyy-mm-dd>] [--include <regex>] [--exclude <regex>] [--out <file>] [--force]');
+    for (const k of ['since', 'until']) if (opt[k] !== undefined && !isValidDate(opt[k])) return fail(`stats: invalid --${k} "${opt[k]}"; expected YYYY-MM-DD`);
+    if (opt.since && opt.until && opt.since > opt.until) return fail('stats: --since is after --until');
+    if (opt['board-export'] && opt.board) return fail('stats: pass --board-export or --board, not both');
+    if (opt['board-repo']) return fail('stats: --board-repo does not apply (the board repo comes from board.repo in config.json)');
+    // The board: --board-export, else --board or config.json's board.url, exported through config.json's board.repo.
+    const statsBoard = () => {
+      if (opt['board-export']) return { file: path.resolve(opt['board-export']) };
+      let rule = null;
+      try {
+        const cfg = loadConfig({ tools: knownTools(repo), roles: loadRoles(repo).map((r) => r.name) });
+        rule = boardDefault(cfg.config, cfg.file, isArtifactBoard);
+      } catch {
+        if (!opt.board) return { skip: 'no --board-export, and config.json could not be read' };
+      }
+      const board = opt.board ?? rule?.board;
+      if (!board) return { skip: 'no --board-export, and no board in config.json' };
+      if (isArtifactBoard(board)) return { skip: 'an artifact board cannot be exported here; pass --board-export <file>' };
+      if (!rule?.boardRepo) return { skip: 'no board.repo in config.json to export the board with; pass --board-export <file>' };
+      return { board, boardRepo: rule.boardRepo };
+    };
+    try {
+      const top = repoTop(process.cwd()) ?? process.cwd();
+      const sources = {
+        logs: path.resolve(opt.logs ?? path.join(orcHome(), 'log')),
+        board: statsBoard(),
+        metrics: path.resolve(opt.metrics ?? path.join(top, '.orc', 'metrics')),
+        reviews: path.resolve(opt.reviews ?? path.join(top, '.orc', 'reviews')),
+      };
+      emit(statsReport(sources, { include: opt.include, exclude: opt.exclude, since: opt.since, until: opt.until }));
+      return 0;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      return fail(msg.startsWith('stats:') ? msg : `stats: ${msg}`);
     }
   }
 
