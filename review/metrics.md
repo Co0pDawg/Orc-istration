@@ -28,6 +28,8 @@ node <orc checkout>/tools/orc.mjs metrics capture --workflow pre-pr-review [--se
 
 A run captured over a window that contains an earlier report for the same session (for example a `session` capture after a review) lists that report under `childRuns`. The agents it already counted are tagged with its `runId` in `childRunId`. The outer run's `totals` still cover everything; `ownTokens` leave the tagged agents out. The aggregate counts a nested run once: global and per-developer totals use top-level runs only, and the agent table takes tagged agents from the child's report.
 
+Two reports of one session can also overlap without either listing the other (captures whose windows cross). The agent table counts each agent once, keyed on `sessionId` and `agentId` (ids are unique only within a session), from the report with the largest `tokens.context`; an agent with no `sessionId` or `agentId` is never merged. The Build loop line still sums each run's `outcomes`, so overlapping windows can count a verdict twice there.
+
 ## Privacy
 
 Reports may be committed and read by anyone with repository access.
