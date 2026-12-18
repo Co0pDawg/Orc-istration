@@ -211,7 +211,7 @@ export const HELP = {
       '--board <url>': 'export this local board through board.repo in ~/.orc/config.json',
       '--metrics <dir>': 'the metrics reports (default <repo top>/.orc/metrics; a missing folder is skipped)',
       '--reviews <dir>': 'the review run logs (default <repo top>/.orc/reviews; a missing folder is skipped)',
-      '--since <yyyy-mm-dd>': 'keep names whose leading date is on or after this day (a name with no leading date is left out and counted)',
+      '--since <yyyy-mm-dd>': 'keep names whose leading date is on or after this day (a name with no leading yyyy-mm-dd, or `<project>--yyyy-mm-dd`, is left out and counted)',
       '--until <yyyy-mm-dd>': 'keep names whose leading date is on or before this day',
       '--include <regex>': 'keep only cost logs (name without .md), board sessions and review logs whose name matches (case-insensitive)',
       '--exclude <regex>': 'leave out cost logs, board sessions and review logs whose name matches (case-insensitive)',
