@@ -140,6 +140,23 @@ function firstPrompt(file) {
   return { card: null, at: null };
 }
 
+// Everything the orchestrator passed to a tool. A board session it wrote to is named here; one it only saw in a listing
+// is in a tool's result, which is left out.
+function toolInputs(transcript) {
+  const out = [];
+  for (const line of fs.readFileSync(transcript, 'utf8').split('\n')) {
+    if (!line.includes('"tool_use"')) continue;
+    try {
+      const o = JSON.parse(line);
+      if (o.type !== 'assistant' || !Array.isArray(o.message?.content)) continue;
+      for (const b of o.message.content) if (b?.type === 'tool_use') out.push(JSON.stringify(b.input ?? ''));
+    } catch {
+      // a line cut off mid-write
+    }
+  }
+  return out.join('\n');
+}
+
 function agentType(file) {
   try {
     const meta = JSON.parse(readText(file.replace(/\.jsonl$/, '.meta.json')));
@@ -155,13 +172,18 @@ function agentType(file) {
 // notice, so it compares with older logs. `cost` is in US dollars at API list prices, or null.
 //
 // One Claude Code session can run several tasks at once, so each agent goes to one of them, whole: to the task whose
-// card its brief names, else to the task in whose window it started. `shared` counts the agents of other tasks active in
+// card its brief names, else to the task in whose window it started. When that start also falls in the window of another
+// board session (`others`: [{id, since, until}]) that this transcript's commands name, nothing on disk says which task it was: the
+// row's `alsoFits` lists those sessions, and the draft asks. `shared` counts the agents of other tasks active in
 // this window; the orchestrator's own turns cannot be split between them.
-export function taskUsage(transcript, { since, until, cards = [], prices = DEFAULT_PRICES, env = process.env }) {
+export function taskUsage(transcript, { since, until, cards = [], others = [], prices = DEFAULT_PRICES, env = process.env }) {
   const rows = [];
   const warnings = [];
   let shared = 0;
   let orchestrator = null;
+  const commands = transcript && others.length ? toolInputs(transcript) : '';
+  const rivals = others.filter((o) => commands.includes(o.id));
+  const alsoFits = (card, start) => (card ? [] : rivals.filter((o) => Date.parse(start) >= o.since && Date.parse(start) <= o.until).map((o) => o.id));
   const sessionId = transcript ? path.basename(transcript, '.jsonl') : env.CLAUDE_CODE_SESSION_ID ?? null;
   if (transcript) {
     const o = measureAgent(readTranscript(transcript), since, until, [], 'orchestrator');
@@ -192,6 +214,7 @@ export function taskUsage(transcript, { since, until, cards = [], prices = DEFAU
         minutes: minutesBetween(start, a.endedUtc),
         cost: cost(a.tokensByModel, prices),
         routed: false,
+        alsoFits: alsoFits(prompt.card, start),
       });
     }
   }
@@ -210,6 +233,7 @@ export function taskUsage(transcript, { since, until, cards = [], prices = DEFAU
       cost: null,
       routed: true,
       exit: e.exit ?? null,
+      alsoFits: alsoFits(e.card, e.startedUtc),
     });
   }
   if (ledger.bad) warnings.push(`${ledger.bad} line(s) of ${path.basename(ledgerFile(env))} are not dispatch records`);

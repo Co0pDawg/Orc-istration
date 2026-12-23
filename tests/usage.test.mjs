@@ -263,6 +263,8 @@ test('Small review tier: little product code, no prompt or sensitive path', () =
   assert.equal(small(['src/app.js', 'tests/payment.test.js']), true, 'a test path is not a risk');
   for (const p of ['core/roles/builder.md', 'AGENTS.md', 'db/001.sql', 'src/PaymentService.cs', 'src/passwordReset.js', 'src/auth/index.js', 'src/JWTToken.cs', 'package.json', 'src/appSettings.js', '.github/workflows/x.yml', 'src/user_roles.py', 'package-lock.json', 'vendor/x.js', 'src/a.min.js', 'tools/guard.mjs', 'src/authz.js', 'src/sso/x.js', 'infra/main.tf']) assert.equal(small([p]), false, p);
   for (const p of ['src/Author.cs', 'src/tokenizer.js', 'src/controller.js']) assert.equal(isRiskPath(p), false, p);
+  assert.equal(smallReason(['bin/Core.dll'], '-\t-\tbin/Core.dll').small, false, 'a binary has no line count');
+  assert.equal(smallReason(['src/a.js', 'docs/x.png'], '1\t0\tsrc/a.js\n-\t-\tdocs/x.png').small, true);
   assert.equal(small(['src/ledger.js'], 5, 'ledger'), false, 'the repo\'s own sensitive paths');
 });
 
@@ -319,6 +321,13 @@ test('rows and board dispatches pair by the brief\'s own card first, then by the
   // The card in the brief beats the clock.
   assert.deepEqual(cellsOf(draft(two, sessionWith([{ id: 'x', type: 'builder', card: 'c2', from: 5, to: 20, tokens: 100 }, { id: 'y', type: 'builder', card: 'c1', from: 8, to: 20, tokens: 200 }]))),
     [['x', 'c2', '100', 'B done'], ['y', 'c1', '200', 'A done']]);
+  // One row between two dispatches takes the nearer, not the first.
+  assert.deepEqual(cellsOf(draft(two, sessionWith([{ id: 'x', type: 'builder', from: 8.1, to: 20, tokens: 100 }]))).find((c) => c[0] === 'x'), ['x', 'c2', '100', 'B done']);
+  // A row that knows its card beats a nearer row that does not.
+  const one = cellsOf(draft(board([[5, 'builder dispatched on #1', 'c1'], [6, 'A done', 'c1']]), sessionWith([{ id: 'x', type: 'builder', from: 5.1, to: 20, tokens: 100 }, { id: 'y', type: 'builder', card: 'c1', from: 7, to: 20, tokens: 200 }])));
+  assert.deepEqual(one, [['x', '-', '100', 'TODO'], ['y', 'c1', '200', 'A done']]);
+  // Nine minutes apart still matches.
+  assert.equal(cellsOf(draft(board([[5, 'builder dispatched on #1', 'c1']]), sessionWith([{ id: 'x', type: 'builder', from: 14, to: 20, tokens: 100 }]))).find((c) => c[0] === 'x')[1], 'c1');
   // Another role, or a dispatch more than ten minutes away, is not a match.
   const far = cellsOf(draft(board([[5, 'builder dispatched on #1', 'c1'], [6, 'A done', 'c1']]), sessionWith([{ id: 'r', type: 'refuter', from: 5, to: 9, tokens: 100 }, { id: 'late', type: 'builder', from: 16, to: 20, tokens: 100 }])));
   assert.deepEqual(far.map((r) => r[1]), ['-', 'c1', '-']);
@@ -345,6 +354,53 @@ test('a resumed agent is one row with its last result; a second agent on the car
   const md = draft(data, sessionWith([{ id: 'a', type: 'builder', from: 5, to: 50, tokens: 100 }, { id: 'b', type: 'builder', from: 70, to: 80, tokens: 200 }]));
   assert.deepEqual(cellsOf(md), [['a (resumed 1x)', 'c1', '100', 'builder rework DONE'], ['b', 'c1', '200', 'second DONE']]);
   assert.match(md, /- Wall clock: 55 min across 2 dispatch\(es\)/);
+});
+
+test('only a dispatch of the same role and card, made while the agent was in use, is a resume', () => {
+  const refuter = { id: 'r1', type: 'refuter', from: 20, to: 30, tokens: 100 };
+  const first = [[20, 'refuter dispatched on #1', 'c1'], [30, 'refuter REWORK', 'c1']];
+  const rows = (min, text, card, agent = refuter) => cellsOf(draft(board([...first, [min, text, card], [min + 1, 'other result', card]].sort((a, b) => a[0] - b[0])), sessionWith([agent])));
+  for (const [why, ...event] of [
+    ['after it ended', 34, 'refuter dispatched on #1', 'c1'],
+    ['another role', 25, 'builder dispatched on #1', 'c1'],
+    ['another card', 25, 'refuter dispatched on #2', 'c2'],
+    ['before it started', 5, 'refuter dispatched on #1', 'c1'],
+  ]) {
+    const got = rows(...event);
+    assert.equal(got.length, 2, why);
+    assert.equal(got.filter((r) => /TODO \(no transcript/.test(r[2])).length, 1, why);
+    assert.notEqual(got.find((r) => r[0] === 'r1')[3], 'other result', why);
+  }
+  // A resume with no end event has no result yet: the earlier one is not repeated as if it were.
+  const open = cellsOf(draft(board([...first, [31, 'refuter dispatched on #1', 'c1']]), sessionWith([{ ...refuter, to: 40 }])));
+  assert.deepEqual(open, [['r1 (resumed 1x)', 'c1', '100', 'TODO']]);
+  // A routed run is never resumed.
+  const env = { ORC_DATA_DIR: tempDir('routed') };
+  appendLedger({ startedUtc: at(20), endedUtc: at(30), sessionId: null, card: 'c1', role: 'refuter', tool: 'codex', model: 'm', tokens: 5, exit: 0, brief: 'b' }, env);
+  const data = board([...first, [25, 'refuter dispatched on #1', 'c1']].sort((a, b) => a[0] - b[0]));
+  assert.equal(cellsOf(costlog(data, 's', taskUsage(null, { ...sessionWindow(data, 's'), env }))).length, 2);
+});
+
+test('an agent with no card that fits two open board sessions is flagged in both drafts, only when this session wrote to the other', () => {
+  const data = board([]);
+  data.sessions['other-session'] = { started: at(30), completed: at(60), events: [] };
+  const file = sessionWith([
+    { id: 'plain', type: 'builder', from: 40, to: 50, tokens: 100 },
+    { id: 'carded', type: 'builder', card: 'c1', from: 40, to: 50, tokens: 100 },
+    { id: 'outside', type: 'builder', from: 70, to: 80, tokens: 100 },
+    { id: 'later', type: 'builder', from: 130, to: 140, tokens: 100 },
+  ]);
+  const flagged = (md) => cellsOf(md).filter((r) => /TODO: its brief names no card and other-session was open too/.test(r[0])).length;
+  assert.equal(flagged(draft(data, file)), 0, 'another Claude session ran it');
+  const say = (type, block) => fs.appendFileSync(file, `\n${JSON.stringify({ type, timestamp: at(30), message: { content: [block] } })}`);
+  say('user', { type: 'tool_result', tool_use_id: 't', content: 'listed: other-session' });
+  assert.equal(flagged(draft(data, file)), 0, 'only seen in a listing');
+  say('assistant', { type: 'tool_use', id: 't2', name: 'Bash', input: { command: 'board.js session start other-session' } });
+  const md = draft(data, file);
+  assert.equal(flagged(md), 1);
+  assert.equal(cellsOf(md).length, 3, 'an agent that started after the window is not in it');
+  assert.equal(taskUsage(file, sessionWindow(data, 's')).shared, 0, 'nor counted as sharing it');
+  assert.match(checkCostLog(md).join(), /a TODO is left: .*plain TODO: its brief/);
 });
 
 test('with no transcript the ledger is still read, and the other dispatches point at their card', async () => {

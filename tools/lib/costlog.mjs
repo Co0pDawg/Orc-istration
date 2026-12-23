@@ -96,14 +96,19 @@ export function cardTokens(card) {
 // told from other work in the same Claude Code session, so it is left out and the draft says so. With no `completed` it
 // runs to now.
 export function sessionWindow(data, sessionId, now = Date.now()) {
-  const session = data.sessions?.[sessionId];
-  if (!session) throw new Error(`no session ${sessionId} in the board data`);
-  const times = [session.started, ...usableEvents(session).events.map((e) => e.at)].map((t) => Date.parse(t)).filter(Number.isFinite);
-  const done = Date.parse(session.completed);
+  if (!data.sessions?.[sessionId]) throw new Error(`no session ${sessionId} in the board data`);
+  const span = (session) => {
+    const times = [session.started, ...usableEvents(session).events.map((e) => e.at)].map((t) => Date.parse(t)).filter(Number.isFinite);
+    const done = Date.parse(session.completed);
+    return { since: times.length ? Math.min(...times) : -Infinity, until: Number.isFinite(done) ? done : now };
+  };
+  const own = span(data.sessions[sessionId]);
   return {
-    since: times.length ? Math.min(...times) : -Infinity,
-    until: Number.isFinite(done) ? done : now,
+    ...own,
     cards: Object.entries(data.cards ?? {}).filter(([, c]) => c?.session === sessionId).map(([id]) => id),
+    // The other board sessions open during this one: an agent with no card may be theirs (taskUsage).
+    others: Object.entries(data.sessions).filter(([id, x]) => id !== sessionId && x && typeof x === 'object')
+      .map(([id, x]) => ({ id, ...span(x) })).filter((o) => o.since <= own.until && o.until >= own.since),
   };
 }
 
@@ -131,11 +136,11 @@ function mergeUsage(boardRows, usageRows) {
   for (const b of [...free]) {
     const at = Date.parse(b.start);
     const u = rows.find((r) => !r.routed && r.agent === b.agent && r.card !== null && r.card === b.card
-      && at >= Date.parse(r.start) && at <= Date.parse(r.end) + MATCH_MS);
+      && at >= Date.parse(r.start) && at <= Date.parse(r.end));
     if (!u) continue;
     free.delete(b);
     u.resumed++;
-    if (b.result) u.result = b.result;
+    u.result = b.result;
   }
   return [...rows, ...[...free].map((b) => ({ ...b, noUsage: true }))].sort((a, b) => (Date.parse(a.start) || 0) - (Date.parse(b.start) || 0));
 }
@@ -237,7 +242,7 @@ export function costlog(data, sessionId, usage = null) {
     if (usage && !r.noUsage) {
       const tokens = r.tokens ?? `n/a (${r.routed ? 'the tool left no count for this run' : 'no usage in the transcript'})`;
       const result = r.result ?? (r.exit ? `TODO (exit ${r.exit})` : 'TODO');
-      out.push(`| ${i + 1} | ${cell(r.agent)} | ${cell(r.model ?? 'n/a')} | ${cell(`${r.purpose || title || 'TODO'}${r.resumed ? ` (resumed ${r.resumed}x)` : ''}`)} | ${cell(r.card ?? '-')} | ${cell(r.start)} | ${tokens} | ${r.tools ?? 'n/a'} | ${r.minutes ?? 'n/a'} | ${cell(result)} | TODO |`);
+      out.push(`| ${i + 1} | ${cell(r.agent)} | ${cell(r.model ?? 'n/a')} | ${cell(`${r.purpose || title || 'TODO'}${r.resumed ? ` (resumed ${r.resumed}x)` : ''}${r.alsoFits?.length ? ` TODO: its brief names no card and ${r.alsoFits.join(', ')} was open too; keep the row in one log only` : ''}`)} | ${cell(r.card ?? '-')} | ${cell(r.start)} | ${tokens} | ${r.tools ?? 'n/a'} | ${r.minutes ?? 'n/a'} | ${cell(result)} | TODO |`);
       return;
     }
     const purpose = title || `#${r.task}`;

@@ -55,6 +55,9 @@ export function smallReason(paths, numstatText, sensitive) {
   if (prompts.length) return { small: false, why: `prompt file ${prompts[0]}` };
   const risky = [...paths.filter((p) => !isLightPath(p) && isRiskPath(p)), ...(sensitive ? riskPaths(paths.join('\n'), sensitive) : [])];
   if (risky.length) return { small: false, why: `sensitive path ${risky[0]}` };
+  // A binary file has no line counts (`-`), so the score cannot see it.
+  const binary = numstatText.split('\n').map((l) => /^-\t-\t(.+)$/.exec(l)?.[1]).find((p) => p && !isLightPath(p));
+  if (binary) return { small: false, why: `binary file ${binary}` };
   const s = score(numstatText);
   if (s.score > SMALL_MAX_SCORE) return { small: false, why: `size score ${s.score} is over ${SMALL_MAX_SCORE}` };
   return { small: true, why: `size score ${s.score} (at most ${SMALL_MAX_SCORE}), no prompt or sensitive path` };
