@@ -7,6 +7,7 @@ Versions follow [Semantic Versioning](https://semver.org/): while the version is
 
 ### Fixed
 
+- `metrics report` counted an agent once for every run report that held it, so overlapping capture windows of one session inflated the Agents table (68 code explorers shown where 41 existed). It now counts each agent once, keyed on session and agent id, from the fullest report, and says which figures still sum run reports (`review/metrics.md`).
 - Antigravity headless runs default to `gemini-helium-low`, `-medium` and `-high`; `agy` no longer lists the `gemini-3.8-flash-*` slugs and refuses them. The docs pass `--family helium` to `orc models`, since the default Flash match finds nothing.
 - `metrics report` prices Fable 5.2, Opus 5.6 and Sonnet 5.6, which it listed as unpriced, and halves the Sonnet 5.5 cache-read price to the listed $0.10 per million tokens.
 - Routed roles were never dispatched to their tool from an orchestrator, because every instruction named the in-session agent; `brief lint`'s `next:` line now reads `routing` in `config.json` (using `--from <tool id>`, or `CLAUDECODE` in Claude Code) and names `orc dispatch` when another available tool comes first. The `/start` workflow and the `brief` skill follow that line. A `config.json` whose folder cannot be read is now an error, not "no config".
@@ -15,6 +16,8 @@ Versions follow [Semantic Versioning](https://semver.org/): while the version is
 
 ### Changed
 
+- Cost-log format v2 (`orchestration/log/TEMPLATE.md`, `orchestration/README.md`): the per-dispatch table is mandatory and gains a `Card` column, the Result cell starts with a status word, and the Loop signal lines start with a number (`First-pass ACCEPT: <n> of <n> tasks` is new; `Escaped defects` lists who caught each one and why it was missed). Refuters write a card progress line that begins `verdict ACCEPT` or `verdict REWORK` (`orchestration/board.md`, `core/roles/refuter.md`), and `costlog` fills REWORK rounds and first-pass ACCEPTs from those lines instead of writing a TODO, adding a `Verdicts` column to its per-card table.
+- Rulebook: a spec takes its constants and assumptions from the real system rather than from the preview, mock or fixture its tests use, and a refuter's brief names the surfaces beyond the diff (lifecycle, callers of a changed value, state that changes between read and apply).
 - A pull request in a repo under your own GitHub account is marked ready for review once its CI and reviews have passed, so "ready" means it is your turn. PRs still open as drafts, and stay drafts in any other repo. Ready is never permission to merge: that still takes one of the two merge routes.
 - Agents can merge pull requests again, by two routes (`orchestration/wrap-up.md` step 8): tests-and-docs changes through the opt-in `orc automerge`, and any other PR when the owner asks for it. The Claude Code example settings now prompt for `gh pr merge` and `gh api` merges instead of denying them, and deny only `gh pr merge --admin`.
 - Codex High-tier roles run `gpt-6.3-astra` instead of `gpt-6.2-astra`.
@@ -30,6 +33,7 @@ Versions follow [Semantic Versioning](https://semver.org/): while the version is
 
 ### Added
 
+- `stats` CLI command: run statistics across the projects you choose, from cost logs, a board export and the review panel's run logs and metrics, filtered by `--include`, `--exclude`, `--since` and `--until`. It reports dispatches by role and engine, refuter verdicts, loop signal with how many logs it could read, first-pass acceptance and REWORK rounds per task, panel leads, verification, escapes by who caught them and deduplicated panel agents; a line it cannot parse is counted as unparsed, never as zero.
 - Sprint mode questions a finished brief before building ("Grill the brief": one round of at most 4 questions that would change the code) and walks you through the result once the core is done (`WALKTHROUGH.md`, with an optional check that you can explain it). Before, a given brief allowed one question, and nothing taught the user what was built. It also says at the start which model builds and which reviews, and names any routed tool it is not using.
 - `sprint.reviewer` in `~/.orc/config.json` (`{ "tool", "model" }`): the tool and model that review in sprint mode, with the in-session refuter as the fallback.
 - Sprint mode's polish ladder gains three rungs for spare time: mutation testing, contract or end-to-end testing, and the review panel when 30 minutes or more are left and you agree.

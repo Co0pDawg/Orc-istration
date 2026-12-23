@@ -88,6 +88,7 @@ Spec → builder → refuter → orchestrator reads the diff.
 - A spec that adds a top-level path in a repo whose `.gitignore` is an allow-list names the ignore entry, and tests that read `git ls-files` run on intent-added (`git add -N`) files.
 - A tool that writes file paths into a report others may read keeps them repo-relative, or redacts them, when its output goes outside the repo.
 - Live-test new or changed agent definitions from a fresh session whose project has no agents of the same names: a project's own agents shadow user-level ones.
+- Take a spec's constants from the real system, not the fixture its tests use. A refuter's brief names what lies beyond the diff: lifecycle, each caller of a changed value, state that changes between read and apply.
 - A spec that writes through a shared save function reads what that function rewrites (whole-file normalising, assigned IDs, backups) before dispatch, and says what must stay untouched.
 - **Sprint mode:** when the user explicitly asks for a timeboxed build ("sprint mode", "a 45-minute sprint"; not an iteration name), follow `orchestration/sprint.md` in the setup checkout for that task; it lists what the timebox waives and what it never waives.
 - **Repo standards:** a repo's coding standards are `STANDARDS.md` at its root. Before the first build in a repo without one, run the standards setup (`orchestration/standards.md` in the setup checkout): detect the stacks, ask the user which to adopt in one several-picks question, then apply. Builder briefs name it under Known; refuters use its Review checklists.
