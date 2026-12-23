@@ -18,6 +18,7 @@ Sprint mode overrides the lite modes (`Orc orchestration: lite`, `Orc review: li
 4. Then restate the goal in one sentence and the demo you will show at the end. The sprint delivers a package, not only a build: the working app plus whatever polish the clock allows (see "Leftover time" below).
 5. Copy `<setup>/orchestration/sprint/theme/` into the project (for example `src/theme/`). The story page needs it, and so does any UI. Its README also describes a hidden look picker.
 6. Write the plan as at most 3 vertical slices, each runnable on its own and each naming the ACs it delivers. Slice 1 is the thinnest end-to-end path (a walking skeleton). Show it as the visible checklist.
+7. Say who does the work, in one or two lines with the plan: which model builds (the orchestrator inline, or a builder), which model reviews, and why. When `routing` in `~/.orc/config.json` puts another tool first for a role, name that tool and say the sprint is not using it, because sprint roles run in-session (see "Waived for the sprint"), so the user can ask for it. Say it again when a role changes hands mid-sprint.
 
 ## Discover (on the clock, before the slices)
 
