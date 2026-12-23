@@ -15,6 +15,7 @@ Versions follow [Semantic Versioning](https://semver.org/): while the version is
 
 ### Changed
 
+- A pull request in a repo under your own GitHub account is marked ready for review once its CI and reviews have passed, so "ready" means it is your turn. PRs still open as drafts, and stay drafts in any other repo. Ready is never permission to merge: that still takes one of the two merge routes.
 - Agents can merge pull requests again, by two routes (`orchestration/wrap-up.md` step 8): tests-and-docs changes through the opt-in `orc automerge`, and any other PR when the owner asks for it. The Claude Code example settings now prompt for `gh pr merge` and `gh api` merges instead of denying them, and deny only `gh pr merge --admin`.
 - Codex High-tier roles run `gpt-6.3-astra` instead of `gpt-6.2-astra`.
 - The Claude Code example settings and notes run the orchestrator on Opus 5.6 at medium effort, with subagents on Opus 5.6 at high effort and Sonnet 5.6 in place of 5.5. The example no longer enables the third-party ponytail plugin, its marketplace or its status line, and `docs/install.md` says to read a third-party skill or plugin before installing it.
