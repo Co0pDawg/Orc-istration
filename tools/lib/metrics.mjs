@@ -460,24 +460,29 @@ const git = (cwd, args) => {
 
 const repoTop = (cwd) => git(cwd, ['rev-parse', '--show-toplevel']);
 
+// One git answer for orcTop. A failure is an error, never an answer: guessing would read or write the logs of the wrong
+// checkout. The exception is a failure that is itself the answer, whose message `none` matches: that returns null.
+function askGit(cwd, args, none) {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', shell: false, windowsHide: true, maxBuffer: 1 << 28, env: { ...process.env, LC_ALL: 'C', LANGUAGE: '' } });
+  if (r.status === 0) return r.stdout.trim();
+  const why = (r.stderr || r.error?.message || 'no output').trim();
+  if (none?.test(why)) return null;
+  throw new Error(`cannot tell which checkout holds .orc/: git ${args.join(' ')} failed in ${cwd}: ${why}`);
+}
+
 // The checkout whose .orc/ holds the run logs, metrics and bench results (`cwd` itself outside a repo). For a linked
 // worktree it is the main checkout, so the logs outlive the worktree and leave nothing in it that blocks its cleanup.
-// A repo that tracks .orc/ keeps them in the worktree, to be committed with the branch; so does one whose main entry is
-// no work tree (a bare repo, or the git folder of a --separate-git-dir repo). A git query that fails is an error, never
-// an answer: guessing would read or write the logs of the wrong checkout.
+// A repo that tracks .orc/ keeps them in the worktree, to be committed with the branch; so does one with no main
+// checkout (a bare repo, the git folder of a --separate-git-dir repo, or a submodule whose checkout is gone).
 export function orcTop(cwd) {
-  const top = repoTop(cwd);
+  const topArgs = ['rev-parse', '--show-toplevel'];
+  const top = askGit(cwd, topArgs, /not a git repository \(or any|must be run in a work tree/);
   if (!top) return cwd;
-  const ask = (...args) => {
-    const r = spawnSync('git', args, { cwd: top, encoding: 'utf8', shell: false, windowsHide: true, maxBuffer: 1 << 28 });
-    if (r.status !== 0) throw new Error(`cannot tell which checkout holds .orc/: git ${args.join(' ')} failed in ${top}: ${(r.stderr || r.error?.message || 'no output').trim()}`);
-    return r.stdout.trim();
-  };
-  const [dir, common] = ask('rev-parse', '--git-dir', '--git-common-dir').split('\n');
+  const [dir, common] = askGit(top, ['rev-parse', '--git-dir', '--git-common-dir']).split('\n');
   if (path.resolve(top, dir) === path.resolve(top, common)) return top;
-  if (ask('ls-files', '--', '.orc')) return top;
-  const main = ask('worktree', 'list', '--porcelain').split('\n')[0].replace(/^worktree /, '');
-  return repoTop(main) ?? top;
+  if (askGit(top, ['ls-files', '--', '.orc'])) return top;
+  const main = askGit(top, ['worktree', 'list', '--porcelain']).split('\n')[0].replace(/^worktree /, '');
+  return askGit(main, topArgs, /must be run in a work tree|cannot chdir to/) ?? top;
 }
 
 // A default `.orc/<sub>` folder, unless the caller names one (then git is not asked).

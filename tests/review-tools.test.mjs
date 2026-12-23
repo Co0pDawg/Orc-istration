@@ -652,6 +652,7 @@ test('logs default to the main checkout from a linked worktree, unless the repo 
   fs.writeFileSync(path.join(wt, '.orc', 'log.md'), 'x');
   git(wt, 'add', '.orc');
   same(orcTop(wt), wt);
+  same(orcTop(path.join(wt, '.orc')), wt);
 
   const bare = path.join(root, 'bare.git');
   const fromBare = path.join(root, 'from-bare');
@@ -671,6 +672,51 @@ test('logs default to the main checkout from a linked worktree, unless the repo 
   git(repo, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', separate, 'module');
   git(sub, 'worktree', 'add', '-q', fromSub);
   same(orcTop(fromSub), sub);
+  try {
+    process.chdir(fromSub);
+    const r = await run(['metrics', 'capture', '--workflow', 'pre-pr-review', '--transcript', MAIN, '--print']);
+    assert.match(JSON.parse(r.out).file, /^\.orc\/metrics\//, 'relative to the submodule checkout, which `git worktree list` does not name');
+  } finally {
+    process.chdir(cwd);
+  }
+  fs.renameSync(sub, path.join(root, 'module-gone'));
+  same(orcTop(fromSub), fromSub);
+});
+
+test('a git failure while finding the .orc/ folder is an error and leaves nothing in the worktree', async () => {
+  const root = fs.realpathSync.native(tempDir('orctop-fail'));
+  const repo = path.join(root, 'main');
+  const wt = path.join(root, 'linked');
+  for (const args of [['init', '-q', repo], ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'one'], ['-C', repo, 'worktree', 'add', '-q', wt]]) {
+    const r = spawnSync('git', args, { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+  }
+  const cwd = process.cwd();
+  const env = { ...process.env };
+  const fails = async (why) => {
+    const r = await run(['metrics', 'capture', '--workflow', 'pre-pr-review', '--transcript', MAIN]);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.err, /^metrics: cannot tell which checkout holds \.orc\/: /);
+    assert.match(r.err, why);
+    assert.deepEqual(fs.readdirSync(wt), ['.git']);
+  };
+  try {
+    process.chdir(wt);
+    // Git refuses a checkout another user owns: first the main one only, then the worktree as well.
+    Object.assign(process.env, { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.directory', GIT_CONFIG_VALUE_0: wt.replace(/\\/g, '/') });
+    await fails(/failed in \S*main: .*dubious ownership/);
+    process.env.GIT_CONFIG_VALUE_0 = '';
+    await fails(/failed in \S*linked: .*dubious ownership/);
+    for (const k of Object.keys(process.env)) if (!(k in env)) delete process.env[k];
+    Object.assign(process.env, env);
+    // The main checkout was moved, so the worktree points at nothing.
+    fs.renameSync(repo, path.join(root, 'moved'));
+    await fails(/gitfile does not point to a valid repository|not a git repository: /);
+  } finally {
+    process.chdir(cwd);
+    for (const k of Object.keys(process.env)) if (!(k in env)) delete process.env[k];
+    Object.assign(process.env, env);
+  }
 });
 
 test('two sessions that start in the same second on one ticket keep separate metrics reports', async () => {
