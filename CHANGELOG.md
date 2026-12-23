@@ -33,6 +33,7 @@ Versions follow [Semantic Versioning](https://semver.org/): while the version is
 
 ### Added
 
+- Coding standards: a cross-stack `design-principles` archive entry (responsibilities, duplication, dependencies, simplicity) and a `general` kind for entries that apply to every project. `standards detect` lists general entries first with `always: true`, the setup recommends them everywhere, and builders and refuters apply every general section.
 - `stats` CLI command: run statistics across the projects you choose, from cost logs, a board export and the review panel's run logs and metrics, filtered by `--include`, `--exclude`, `--since` and `--until`. It reports dispatches by role and engine, refuter verdicts, loop signal with how many logs it could read, first-pass acceptance and REWORK rounds per task, panel leads, verification, escapes by who caught them and deduplicated panel agents; a line it cannot parse is counted as unparsed, never as zero.
 - Sprint mode questions a finished brief before building ("Grill the brief": one round of at most 4 questions that would change the code) and walks you through the result once the core is done (`WALKTHROUGH.md`, with an optional check that you can explain it). Before, a given brief allowed one question, and nothing taught the user what was built. It also says at the start which model builds and which reviews, and names any routed tool it is not using.
 - `sprint.reviewer` in `~/.orc/config.json` (`{ "tool", "model" }`): the tool and model that review in sprint mode, with the in-session refuter as the fallback.

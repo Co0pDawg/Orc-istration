@@ -18,6 +18,7 @@ description: Set up or refresh a repo's coding standards (STANDARDS.md at the pr
       "header": "Stacks",
       "multiSelect": true,
       "options": [
+        { "label": "design-principles (Recommended)", "description": "Applies to every project" },
         { "label": "csharp (Recommended)", "description": "Detected: 4 matches, e.g. src/App/App.csproj" },
         { "label": "sql (Recommended)", "description": "Detected: 2 matches, e.g. db/schema.sql" }
       ]
@@ -36,19 +37,19 @@ description: Set up or refresh a repo's coding standards (STANDARDS.md at the pr
 }
 ```
 
-When `STANDARDS.md` exists with a marker, its first two questions look like this (the third is the import question above):
+When `STANDARDS.md` exists with a marker that already records `design-principles`, its first two questions look like this (the third is the import question above):
 
 ```json
 {
   "questions": [
     {
-      "question": "STANDARDS.md exists (csharp, sql). What should happen to it?",
+      "question": "STANDARDS.md exists (design-principles, csharp, sql). What should happen to it?",
       "header": "Existing",
       "multiSelect": false,
       "options": [
         { "label": "Keep it", "description": "Change nothing" },
         { "label": "Re-apply as is", "description": "Rebuild the same stacks and imports from the archive" },
-        { "label": "Add stacks", "description": "Keep csharp and sql, and add the stacks picked next" }
+        { "label": "Add stacks", "description": "Keep design-principles, csharp and sql, and add the stacks picked next" }
       ]
     },
     {
