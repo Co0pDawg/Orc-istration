@@ -325,7 +325,7 @@ test('boardStats counts first-pass ACCEPT from the first verdict, and filters ca
   const all = boardStats(BOARD, statsFilter());
   assert.deepStrictEqual(all, { sessions: 4, keptSessions: 4, undated: 0, cards: 6, withVerdict: 5, unreadVerdict: 0, firstPass: 2, reworkLines: 3, reachedAccept: 4, tokens: 2506, noTokens: 2 });
   const since = boardStats(BOARD, statsFilter({ since: '2026-12-01' }));
-  assert.deepStrictEqual(since, { sessions: 4, keptSessions: 2, undated: 1, cards: 4, withVerdict: 3, firstPass: 1, reworkLines: 2, reachedAccept: 3, tokens: 1500, noTokens: 2 });
+  assert.deepStrictEqual(since, { sessions: 4, keptSessions: 2, undated: 1, cards: 4, withVerdict: 3, unreadVerdict: 0, firstPass: 1, reworkLines: 2, reachedAccept: 3, tokens: 1500, noTokens: 2 });
   assert.equal(boardStats({}, statsFilter()).cards, 0);
   const twice = { sessions: { 'acme-s': {} }, cards: { c1: { session: 'acme-s', progress: [{ text: 'verdict REWORK: a' }, { text: 'verdict REWORK: b' }, { text: 'verdict ACCEPT: c' }] } } };
   assert.equal(boardStats(twice, statsFilter()).reworkLines, 2, 'REWORK lines, not cards that have one');
