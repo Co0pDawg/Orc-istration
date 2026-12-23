@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { main } from '../tools/orc.mjs';
 import { classify } from '../tools/lib/reviewtier.mjs';
-import { validateArchive, validateEntry, demoteHeadings, stripFrontmatter, detect, withRequires } from '../tools/lib/standards.mjs';
+import { loadArchive, validateArchive, validateEntry, demoteHeadings, stripFrontmatter, detect, withRequires } from '../tools/lib/standards.mjs';
 
 // No test in this file can reach the real home folder: commands that default --home use this scratch one.
 isolateHome();
@@ -670,4 +670,13 @@ test('help: --repo is listed only for commands that read the checkout', async ()
   assert.doesNotMatch(global, /Every command takes --repo/);
   assert.match(global, /Commands that read this checkout take --repo <dir>/);
   for (const c of ['calibration', 'metrics']) assert.match((await run(['help', c])).out, /--force +(report: )?overwrite an existing --out file/, c);
+});
+
+test('the Claude Code repo-standards skill offers every general entry first in its example ask', () => {
+  const skill = fs.readFileSync(path.join(REPO, 'tests', 'golden', 'claude-code', '.claude', 'skills', 'repo-standards', 'SKILL.md'), 'utf8');
+  const [fresh, existing] = [...skill.matchAll(/```json\n([\s\S]*?)\n```/g)].map((m) => JSON.parse(m[1]).questions);
+  const general = loadArchive(path.join(REPO, 'standards')).filter((e) => e.kind === 'general').map((e) => e.id);
+  assert.ok(general.length > 0);
+  assert.deepEqual(fresh[0].options.slice(0, general.length).map((o) => o.label), general.map((id) => `${id} (Recommended)`));
+  for (const id of general) assert.ok(existing[0].question.includes(id), `the existing-file example records ${id}`);
 });
