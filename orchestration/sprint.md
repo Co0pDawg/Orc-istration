@@ -16,10 +16,11 @@ Sprint mode overrides the lite modes (`Orc orchestration: lite`, `Orc review: li
 
 Settle where the sprint lives before noting the start time, so the user sees its files and nothing else:
 
-- **A folder the user named or opened for the sprint** is the project folder, also when it is already a repo (an exercise folder on an interviewer's machine).
+- **A folder the user named or opened for the sprint** is the project folder, also when it is already a repo (an exercise folder on an interviewer's machine). This rule comes before the others.
 - **A new build started anywhere else,** such as from a session in an unrelated repo, gets a new folder with its own git repository, beside the user's other projects and outside that repo. Ask where when no place is obvious.
-- **Work on an existing code base** uses that repo; when it is the user's own, a separate checkout of it.
-- **When the user's app shows files per project,** add the folder there (in Orca, with its CLI: `repo add --path <folder>`) and ask the user to open a session in it. Give them the line to paste: the minutes, the task and any brief. That session runs the sprint and starts the clock; this one stops. When they would rather stay, or cannot move, run it from here with full paths and tell them where the files are.
+- **Work on an existing code base** uses that repo; when it is the user's own and they named no folder, a separate checkout of it.
+- **A project folder that is not a git repository yet** gets `git init` and a first commit of what is in it, so Start can branch.
+- **When the user's app shows files per project** and this session is not already open in the project folder, add the folder there (in Orca, with its CLI: `repo add --path <folder>`) and ask the user to open a session in it. Give them the line to paste: the minutes, the task and any brief. That session runs the sprint and starts the clock; this one stops. When they would rather stay, or cannot move, run it from here with full paths and tell them where the files are.
 
 ## Start (the first minutes)
 

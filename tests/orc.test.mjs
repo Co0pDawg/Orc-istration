@@ -592,6 +592,7 @@ test('procedure catalogue: fourteen entries; every source, section and extra is 
       assert.ok(ok, `${p.name}: extra ${e.path} is tracked`);
     }
   }
+  assert.ok(tracked.has('orchestration/sprint/bug-hunt.md'), 'the bug-hunt procedure the sprint skill names is tracked');
   assert.deepEqual(new Set(PROCEDURES.map((p) => p.name)).size, 14, 'names are unique');
 });
 
