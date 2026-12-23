@@ -40,11 +40,20 @@ The output is `REQUIREMENTS.md`:
 
 The user reads it back and the client agrees; record that agreement in the file. It is the sprint's first commit, with the subject "Requirements agreed".
 
-**When the user gives a finished brief instead,** skip discovery: copy the brief into `REQUIREMENTS.md` marked "as given", commit it with the subject "Requirements as given", and say so in the report. Never present a given brief as discovered. Ask at most one question, and only if the brief is ambiguous; otherwise pick sensible defaults, write them as assumptions, and say which.
+**When the user gives a finished brief instead,** skip discovery: copy the brief into `REQUIREMENTS.md` marked "as given", commit it with the subject "Requirements as given", then run "Grill the brief" below. Say in the report that the requirements were given; never present a given brief as discovered.
 
 **Traceability.** Each slice in the plan names the ACs it delivers. Test names or descriptions carry the AC id they prove (for example `AC-2: rejects an end time before the start`). The sprint report maps each AC to its code and test.
 
 **Change requests.** A new or changed requirement mid-sprint updates `REQUIREMENTS.md` with a note of when and why, is recorded as an event, and gets a decision: in scope or deferred.
+
+## Grill the brief (a given brief, before the slices)
+
+A finished brief still has gaps, and finding them before building is part of the work the user is judged on. Read it against how the domain normally works, not only for what it leaves out: look for a rule that contradicts usual practice, a field a rule needs but no entity has, a limit that several records could pass together, a state nothing sets, and a word with two readings.
+
+- **Ask one round of at most 4 questions**, through the tool's question prompt, before writing feature code. Ask only what would change the code, highest cost of a wrong guess first. Each question says what the brief says, what is unclear and what each answer changes, with your recommendation first. Fewer than 4 is fine; when nothing would change the code, say so and go on.
+- **Keep the clock moving.** While the questions are open, do only work no answer can change: the project skeleton, the install, the theme copy.
+- **Live:** mark the questions the user should put to the interviewer or client, worded so they can be read aloud. The user relays the answers.
+- **Record it.** Each answer goes into `REQUIREMENTS.md` as a settled decision with who settled it, and as an event. A smaller gap, or a question left unanswered at the timebox mark, becomes an open assumption with the default you chose.
 
 ## The events file
 
@@ -65,17 +74,41 @@ The user reads it back and the client agrees; record that agreement in the file.
 
 ## Timebox
 
-For the default 45 minutes, discovery ends by about minute 8 (about a sixth of the clock) and slice 1 by about minute 20 (about 45% of the clock); scale both for other clocks. When discovery is skipped for a given brief, slice 1 is due by about a third of the clock instead (minute 15 of 45).
+For the default 45 minutes, discovery ends by about minute 8 (about a sixth of the clock) and slice 1 by about minute 20 (about 45% of the clock); scale both for other clocks. When discovery is skipped for a given brief, the grill ends by about a ninth of the clock (minute 5 of 45) and slice 1 is due by about a third of it (minute 15 of 45).
 
 | By | State |
 |---|---|
-| ~8 min | `REQUIREMENTS.md` agreed (or copied as given) and committed; the slice plan written |
+| ~8 min | `REQUIREMENTS.md` agreed and committed (a given brief: copied and grilled by ~5 min); the slice plan written |
 | ~20 min | Slice 1 runs end to end and is committed |
-| Core done | The last slice is committed: note the time ("core complete at 32 min"), in practice mode reveal the hidden list and the score, then start the polish ladder |
+| Core done | The last slice is committed: note the time ("core complete at 32 min"), in practice mode reveal the hidden list and the score, then give the walkthrough and start the polish ladder |
 | T-10 | Feature freeze: no new slices or code rungs, only fixes to what exists |
 | T-5 | Final diff read done, app run once, committed |
 
 If a slice is not done at its mark, cut its scope rather than move the mark. At T-10, an unfinished slice or rung is reverted or left behind a clear "not done" note, never shipped half-wired.
+
+## Walkthrough: teach the user what was built
+
+The agents can finish long before the user understands the result, and the user is the one who has to explain it and vouch for it. So the build is followed by a walkthrough written for the user, not for the repo's next reader. Give it as soon as the core is complete and the last slice's must-fixes are applied, before anyone asks the user a question about the code. The polish ladder runs while the user reads.
+
+Write `WALKTHROUGH.md` from the code as committed, not from the plan or from memory, and show it in the chat in full; a path alone does not count. It takes about 5 minutes to read, in plain words, with every domain or technical term explained the first time it appears:
+
+1. **In one minute.** What it does, for whom, and the one rule that matters most, in 3 to 5 sentences the user could say aloud.
+2. **One run, start to finish.** The main flow followed with real values: each step, what the system stores or decides, and what comes back. Take the values from an actual run.
+3. **Focus points.** The 2 to 4 places where a mistake would cost the most (money, data, access, concurrency), most important first. For each: `file:line` and the function name, the question it answers, how it works step by step, and what would go wrong without it. Name the single most important line.
+4. **Catches.** What was wrong or unclear in the brief and how it was settled; each bug found along the way, and what caught it; what surprised you.
+5. **Decisions.** Each real choice, the alternative, and why.
+6. **Limits.** What it does not do, what is untested, and what you would do next.
+7. **See it yourself.** The commands to run it, with what to look for, and the order to read the files in.
+
+Then **check that it landed**, in the chat only. Offer it, and skip it when the user declines or is live with an interviewer:
+
+- Ask 3 questions, one at a time: a "what happens if" case with real values that has to be worked out, a "why is it built this way", and a "what does this not cover".
+- After each answer, say plainly what was right and what was missing, and point to the line that settles it. When the answer missed the point, explain it another way and ask again with different values.
+- A full answer has three parts: what it does, why, and what it does not cover.
+
+`WALKTHROUGH.md` holds only what anyone reading the repo may see. Practice questions, answers and coaching stay in the chat.
+
+At T-5, bring the file up to date with what the ladder changed, line numbers included, and tell the user in a few lines what is different since they read it.
 
 ## Leftover time: the polish ladder
 
@@ -94,7 +127,7 @@ Rules for the ladder:
 - Before rung 1, the last slice's refuter report is in and its must-fixes are applied (by the builder, resumed, or inline). A REWORK still pending for the last slice comes first: there is no next slice to queue it behind.
 - Each rung gets the same treatment as a slice: a commit, and a refuter when it changes code (rungs 1 to 4). Docs-only rungs get the orchestrator's read.
 - Builders for separate rungs (tests, a UI page, docs) own separate files, so parallel builders in their own worktrees can pay off here when 20 minutes or more are left; otherwise keep one builder.
-- The freeze and the T-5 mark still hold. Stop starting code rungs at T-10. The docs-only rungs (README, sprint report) may be written between T-10 and T-5, since they record what exists rather than add to it.
+- The freeze and the T-5 mark still hold. Stop starting code rungs at T-10. The docs-only rungs (README, sprint report) and the walkthrough update may be written between T-10 and T-5, since they record what exists rather than add to it.
 
 ## The loop, shrunk
 
@@ -127,6 +160,7 @@ Each of these is a standing rule that sprint mode turns off for this task only:
 ## Never waived
 
 - The orchestrator reads the final diff before calling it done.
+- The user gets the walkthrough, even when the core finishes late: cut polish rungs before cutting it. With under 10 minutes left, sections 1, 3 and 4 are enough.
 - The app is run once, for real, before the deadline.
 - No commits to `main` or `develop`; PRs are drafts.
 - Confirm anything destructive or outward-facing.
@@ -139,7 +173,7 @@ Normally, the sprint ends at T-5, not when the slices land; a sprint that is rec
 
 When every rung of the polish ladder is done before T-5, the sprint may end then rather than idle, and the report says so. The T-5 gates still come first: the final diff read, the one real run of the app and the commit.
 
-Report in under 10 lines: what works (the demo steps), the ACs met out of the total, in practice mode the score revealed at core complete (hidden criteria found out of the total), the polish rungs done, what was cut, known defects (the should-fixes not fixed), the branch and the last commit, when the core was complete and the total elapsed time. Point to the package: whichever of the README, the sprint report, the story page and a UI exist.
+Report in under 10 lines: what works (the demo steps), the ACs met out of the total, in practice mode the score revealed at core complete (hidden criteria found out of the total), the polish rungs done, what was cut, known defects (the should-fixes not fixed), the branch and the last commit, when the core was complete and the total elapsed time. Point to the package: the walkthrough and whichever of the README, the sprint report, the story page and a UI exist.
 
 ## Before the clock starts (optional prep)
 
