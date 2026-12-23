@@ -399,9 +399,22 @@ test('both example files wire the guard on PreToolUse for Bash and PowerShell; s
   const ps = JSON.parse(fs.readFileSync(path.join(REPO, 'adapters', 'claude-code', 'settings.example.json'), 'utf8')).hooks.PreToolUse.flatMap((g) => g.hooks).find((h) => /guard\.ps1/.test(h.command));
   assert.match(ps.command, /^powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "/);
   const example = JSON.parse(fs.readFileSync(path.join(REPO, 'adapters', 'claude-code', 'settings.example.json'), 'utf8'));
-  assert.deepEqual(example.permissions.deny, ['Read(.env)', 'Read(.env.*)', 'Read(**/.credentials.json)', 'Read(~/.claude/.credentials.json)', 'Bash(gh pr merge *--admin*)', 'PowerShell(gh pr merge *--admin*)']);
-  // A merge outside `orc automerge` always reaches the owner, by any of gh's routes.
-  assert.deepEqual(example.permissions.ask, ['Bash(gh pr merge *)', 'PowerShell(gh pr merge *)', 'Bash(gh api */merge*)', 'PowerShell(gh api */merge*)', 'Bash(gh api *mergePullRequest*)', 'PowerShell(gh api *mergePullRequest*)']);
+  const secrets = ['Read(.env)', 'Read(.env.*)', 'Read(**/.credentials.json)', 'Read(~/.claude/.credentials.json)'];
+  assert.deepEqual(example.permissions.deny.slice(0, 4), secrets);
+  // A merge outside `orc automerge` reaches the owner by any of gh's forms, and --admin never runs. Claude Code matches
+  // a rule against the whole command, `*` standing for any text.
+  const hits = (rules, shell, cmd) => rules.some((r) => {
+    const [, tool, pattern] = /^(\w+)\((.*)\)$/.exec(r);
+    return tool === shell && new RegExp(`^${pattern.split('*').map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`).test(cmd);
+  });
+  const merges = ['gh pr merge', 'gh pr merge 5 --merge', 'gh -R o/r pr merge 5', 'gh --repo o/r pr merge 5', 'gh pr -R o/r merge 5', 'gh pr --repo=o/r merge 5'];
+  const api = ['gh api -X PUT repos/o/r/pulls/5/merge', ...['mergePullRequest', 'enablePullRequestAutoMerge', 'enqueuePullRequest'].map((n) => `gh api graphql -f query=mutation{${n}(input:{})}`)];
+  const harmless = ['gh pr view 5', 'gh pr create --draft --title "Merge lanes"', 'gh pr ready 5', 'gh api repos/o/r/pulls/5'];
+  for (const shell of ['Bash', 'PowerShell']) {
+    for (const cmd of [...merges, ...api]) assert.ok(hits(example.permissions.ask, shell, cmd), `${shell} asks: ${cmd}`);
+    for (const cmd of merges) assert.ok(hits(example.permissions.deny, shell, `${cmd} --admin`), `${shell} denies: ${cmd} --admin`);
+    for (const cmd of harmless) assert.ok(!hits([...example.permissions.ask, ...example.permissions.deny], shell, cmd), `${shell} leaves alone: ${cmd}`);
+  }
 });
 
 // ---------- Antigravity PreToolUse payloads ----------
