@@ -35,7 +35,8 @@ Details per tool: [Supported Tools](https://github.com/Co0pDawg/Orc-istration/wi
 
 A rule a tool can hold should not rely on the model reading it. In Claude Code, three layers do that:
 
-- **Deny rules.** `adapters/claude-code/settings.example.json` denies credential reads and `gh pr merge`, since the rulebook allows draft PRs only. Deny rules run before auto mode's classifier. Bash and PowerShell rules match command text only, so the rule against migrating a non-local database stays a written rule.
+- **Deny rules.** `adapters/claude-code/settings.example.json` denies credential reads and `gh pr merge --admin`, which would skip a branch's required checks. Deny rules run before auto mode's classifier. Bash and PowerShell rules match command text only, so the rule against migrating a non-local database stays a written rule.
+- **Ask rules.** Any other `gh pr merge`, and a merge through `gh api`, prompts you each time, in bypass mode too; a `claude -p` run is refused instead. Tests-and-docs PRs can merge without a prompt through `orc automerge` once you set `autoMerge` ([`config.json`](cli.md#method-tooling)). These rules match command text, so they stop a routine merge, not a determined workaround: also require CI on the base branch in GitHub, with "Do not allow bypassing the above settings" on.
 - **The git guard.** `tools/guard.ps1`, a PreToolUse hook, blocks commits to protected branches and writing git verbs from read-only roles, and asks before a force-push.
 - **A Stop hook for a repo's checks.** This is per project, not in the shared example, because a global one would run tests in every repo. Put it in the project's `.claude/settings.json`. Exit 2 sends stderr back and keeps Claude working, exit 0 lets it stop, and any other code reads as a broken hook. Hooks are cancelled after ten minutes, so set a `timeout` or leave slow suites to CI. A script such as:
 
