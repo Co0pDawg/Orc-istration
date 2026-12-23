@@ -25,7 +25,7 @@ Settle where the sprint lives before noting the start time, so the user sees its
 ## Start (the first minutes)
 
 1. Note the start time and the deadline (12-hour clock). Every status line to the user carries the elapsed time, for example `[12/45 min]`.
-2. Create a branch (never `main` or `develop`). Start the sprint record with `node "<setup>/orchestration/sprint/sprint-log.mjs" start --title "<title>" --minutes <n> --branch <branch>` (writes `sprint-events.json` and `story-meta.json` in the project root by default; `--dir` puts them elsewhere). When a local board is set in `config.json`, tell the user the sprint is live on their board and give its address.
+2. Create a branch (never `main` or `develop`). Start the sprint record with `node "<setup>/orchestration/sprint/sprint-log.mjs" start --title "<title>" --minutes <n> --branch <branch>` (writes `sprint-events.json` and `story-meta.json` in the project root; when an earlier sprint's record is there, add `--dir sprints/<slug>`, here and on every later command). When a local board is set in `config.json`, tell the user the sprint is live on their board and give its address.
 3. Say who does the work, in one or two lines, before any question or build: which model builds (the orchestrator inline, or a builder), which model reviews, and why. When `routing` in the shared `config.json` puts another tool first for a role, name that tool and, unless it is the sprint's reviewer, say the sprint is not using it, because sprint roles run in-session (see "Waived for the sprint"), so the user can ask for it. Say it again when a role changes hands mid-sprint.
 4. Run Discover (below), or take the given brief.
 5. Then restate the goal in one sentence and the demo you will show at the end. The sprint delivers a package, not only a build: the working app plus whatever polish the clock allows (see "Leftover time" below).
@@ -78,15 +78,18 @@ node "<setup>/orchestration/sprint/sprint-log.mjs" acs --from REQUIREMENTS.md
 node "<setup>/orchestration/sprint/sprint-log.mjs" item slice-1 --title "<t>" --stage Build --state active
 node "<setup>/orchestration/sprint/sprint-log.mjs" met AC-1 AC-2
 node "<setup>/orchestration/sprint/sprint-log.mjs" tests 12 12
-node "<setup>/orchestration/sprint/sprint-log.mjs" event correction "<title>" --detail "<what>" --caught-by "<who>" --fix "<fix>" --guard "<test>" --ref AC-1
+node "<setup>/orchestration/sprint/sprint-log.mjs" event decision "<short plain title>" --detail "<why>"
+node "<setup>/orchestration/sprint/sprint-log.mjs" event correction --stdin <<'EOF'
+{"title": "<what broke>", "detail": "<what was wrong>", "caught-by": "<who>", "fix": "<fix>", "guard": "<test>", "ref": ["AC-1"]}
+EOF
 node "<setup>/orchestration/sprint/sprint-log.mjs" core
 node "<setup>/orchestration/sprint/sprint-log.mjs" finish --now "<closing line>"
 ```
 
-An event's kind is `requirement`, `decision`, `build`, `review`, `correction` or `milestone`. Move each slice's stages (`Build`, `Review`, `Commit`) as they happen. A record kept outside the current folder needs `--dir <folder>` on every command. Run `--help` on the script for the rest (`unmet`, `hidden`, `sync`, `--cut --note`, `--late`).
+An event's kind is `requirement`, `decision`, `build`, `review`, `correction` or `milestone`. Move each slice's stages (`Build`, `Review`, `Commit`) as they happen. A record kept outside the current folder needs `--dir <folder>` on every command. Use `--stdin` for any text with a backtick, a quote, a `$` or a leading `/`, which a shell would change without an error (in PowerShell, pipe a `@'...'@` string in). Run `--help` on the script for the rest (`unmet`, `hidden`, `sync`, `--cut --note`, `--late`).
 
 - **Orchestrator only.** Agents never call the logger. Run one logger command per moment; several facts of one moment can share one shell call.
-- **Board errors never hold up the sprint.** If the board is down or slow, the logger saves the local files, prints one line and exits 0. Never debug the board on the clock; the next command rebuilds the board from the local files.
+- **Board errors never hold up the sprint.** If the board is down or slow, the logger saves the local files, prints one line and exits 0. A board that hangs is left alone for two minutes. Never debug the board on the clock; the next command that reaches it rebuilds it from the local files.
 - **Honest times.** The logger stamps every entry from the clock when it runs (ISO with offset). An event noticed late takes `--late`; never back-date an event or reconstruct the log afterwards from memory or `git log`.
 - **Corrections.** Record what was wrong (`--detail`), what caught it (`--caught-by`: a test, a refuter, a builder's read, the orchestrator's diff read, the client), how it was fixed (`--fix`), and the guard added (`--guard`, such as a regression test and its commit). Name what actually caught it: if the tests missed it, say so; never credit the tests with a catch a review or a person made.
 - Commit `sprint-events.json` and `story-meta.json` with the next commit.
@@ -101,7 +104,7 @@ For the default 45 minutes, discovery ends by about minute 8 (about a sixth of t
 | ~20 min | Slice 1 runs end to end and is committed |
 | Core done | The last slice is committed: note the time ("core complete at 32 min"), in practice mode reveal the hidden list and the score, then give the walkthrough and start the polish ladder |
 | T-10 | Feature freeze: no new slices or code rungs, only fixes to what exists |
-| T-5 | Walkthrough up to date, final diff read done, app run once, committed |
+| T-5 | Walkthrough up to date, final diff read done, app run once, `finish` recorded, committed |
 
 If a slice is not done at its mark, cut its scope rather than move the mark. At T-10, an unfinished slice or rung is reverted or left behind a clear "not done" note, never shipped half-wired.
 
@@ -199,7 +202,7 @@ Each of these is a standing rule that sprint mode turns off for this task only:
 
 ## Finish (T-5)
 
-Normally, the sprint ends at T-5, not when the slices land; record it with `sprint-log.mjs finish --now "<summary>"`.
+Normally, the sprint ends at T-5, not when the slices land; run `sprint-log.mjs finish --now "<summary>"` before the last commit, so the commit holds the finished record (the logger takes no more entries after it). When it says the board was not updated, run `sprint-log.mjs sync` after the report.
 
 When every rung of the polish ladder is done before T-5, the sprint may end then rather than idle, and the report says so. The T-5 gates still come first: the final diff read, the one real run of the app and the commit.
 

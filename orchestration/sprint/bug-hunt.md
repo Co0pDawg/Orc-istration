@@ -12,7 +12,7 @@ Why it is separate: a normal sprint starts from an empty folder and is judged on
 | Slices and ACs | Bugs, worked one at a time in ranked order. Use the ticket's id, else `BUG-1`, `BUG-2` |
 | The Timebox table | The clock below |
 | The theme copy | Skipped |
-| `REQUIREMENTS.md`, `WALKTHROUGH.md`, the sprint report | One `NOTES.md` (below); the story page stays an option, exported from the external record folder with `make-story.mjs` |
+| `REQUIREMENTS.md`, `WALKTHROUGH.md`, the sprint report | One `NOTES.md` (below); the story page stays an option: run `make-story.mjs` with `--events`, `--meta` and `--out` all naming full paths in the record folder, never in the repo |
 | The sprint record (`sprint-log.mjs`) | Kept outside the repo, because that belongs to someone else: in `.orc/sprints/<yyyy-mm-dd>-<repo>` under the home folder. Start it with `--kind bug-hunt`, and pass `--dir` with that folder's full path (not `~`) on every command. One `item` per bug (stages: `Reproduce, Cause, Fix, Review`; `--cut --note` for parked or declined bugs); catches as `correction` events; `tests` after baseline and final runs; `finish` at T-5 |
 | The polish ladder | "Time left over" below |
 | The Walkthrough section, its timing included | The walkthrough under "NOTES.md" below. Only "check that it landed" carries over |

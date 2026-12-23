@@ -4,6 +4,7 @@
 // Usage: node orchestration/sprint/sprint-log.mjs <command> ... [--dir <folder>]
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +22,10 @@ export const STAGES_BY_KIND = {
   'bug-hunt': ['Reproduce', 'Cause', 'Fix', 'Review'],
 };
 export const BOARD_TIMEOUT_MS = 6000;
+// After a timeout the board is left alone this long, so a hung board costs one wait and not one per command.
+export const BOARD_BACKOFF_MS = 120_000;
+const LOCK_WAIT_MS = 5000;
+const LOCK_STALE_MS = 10_000;
 
 const BOARD_ID_RE = /^[A-Za-z0-9_.~:@+-]{1,200}$/;
 const LOCAL_BOARD_RE = /^http:\/\/(?:localhost|127\.0\.0\.1):(\d+)\/?$/i;
@@ -44,6 +49,10 @@ Commands:
   finish  [--now <text>]
   sync
 
+  start, event, item and finish also take --stdin: a JSON object on standard input whose keys are
+  the option names, plus "title" ({"title": "...", "caught-by": "...", "ref": ["AC-1"]}). Use it for
+  free text, which a shell can change on the way in (backticks, quotes, a leading /).
+
 Options:
   --dir <folder>   Record folder for sprint-events.json and story-meta.json (default: .)
   --help, -h       Show this help
@@ -54,20 +63,20 @@ const VALUE_FLAGS = new Set([
   '--detail', '--caught-by', '--fix', '--guard', '--ref',
   '--stage', '--state', '--commit', '--note', '--now',
 ]);
-const BOOL_FLAGS = new Set(['--late', '--cut']);
+const BOOL_FLAGS = new Set(['--late', '--cut', '--stdin']);
 const REPEAT_FLAGS = new Set(['--ref']);
 
 const COMMAND_FLAGS = {
-  start: new Set(['--dir', '--title', '--minutes', '--kind', '--branch']),
+  start: new Set(['--dir', '--stdin', '--title', '--minutes', '--kind', '--branch']),
   acs: new Set(['--dir', '--from']),
   met: new Set(['--dir']),
   unmet: new Set(['--dir']),
-  event: new Set(['--dir', '--detail', '--caught-by', '--fix', '--guard', '--ref', '--late']),
-  item: new Set(['--dir', '--title', '--stage', '--state', '--commit', '--note', '--cut']),
+  event: new Set(['--dir', '--stdin', '--detail', '--caught-by', '--fix', '--guard', '--ref', '--late']),
+  item: new Set(['--dir', '--stdin', '--title', '--stage', '--state', '--commit', '--note', '--cut']),
   tests: new Set(['--dir']),
   core: new Set(['--dir']),
   hidden: new Set(['--dir']),
-  finish: new Set(['--dir', '--now']),
+  finish: new Set(['--dir', '--stdin', '--now']),
   sync: new Set(['--dir']),
 };
 
@@ -237,33 +246,45 @@ function parseAcLine(line) {
 }
 
 // Extracts numbered AC-<n> requirements from a REQUIREMENTS.md string.
-// Returns { acs: [{id, text}], duplicates: [id] }.
+// Returns { acs: [{id, text}], duplicates: [id], skipped: [id] }; skipped ids begin a list item but no text could be read.
 export function parseAcs(markdown) {
   const lines = stripBom(markdown).replace(/\r\n/g, '\n').split('\n');
   let fence = null;
   const found = [];
   const byId = new Map();
   const duplicates = [];
+  const skipped = new Set();
+  let open = null; // the list item a wrapped line would continue
   for (const line of lines) {
     const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line);
     if (fenceMatch) {
       if (!fence) fence = fenceMatch[1][0];
       else if (fenceMatch[1][0] === fence) fence = null;
+      open = null;
       continue;
     }
     if (fence) continue;
     const parsed = parseAcLine(line);
-    if (!parsed) continue;
-    if (byId.has(parsed.id)) {
-      byId.get(parsed.id).text = parsed.text;
-      duplicates.push(parsed.id);
-    } else {
-      const entry = { id: parsed.id, text: parsed.text };
-      byId.set(parsed.id, entry);
-      found.push(entry);
+    if (!parsed) {
+      const wrapped = /^\s+(?![-*+]\s|\d+[.)]\s|[|#])(\S.*)$/.exec(line);
+      if (open && wrapped) open.text += ` ${wrapped[1].trim()}`;
+      else open = null;
+      const missed = /^\s*(?:[-*+]|\d+[.)])\s+(AC-\d+)\s/.exec(line);
+      if (missed) skipped.add(missed[1]);
+      continue;
     }
+    if (byId.has(parsed.id)) {
+      // A later mention is usually a note about the requirement (a change request), so the first text stands.
+      duplicates.push(parsed.id);
+      open = null;
+      continue;
+    }
+    const entry = { id: parsed.id, text: parsed.text };
+    byId.set(parsed.id, entry);
+    found.push(entry);
+    open = /^\s*(?:[-*+]|\d+[.)])\s/.test(line) ? entry : null;
   }
-  return { acs: found, duplicates };
+  return { acs: found, duplicates, skipped: [...skipped].filter((id) => !byId.has(id)) };
 }
 
 function parseNonNegInt(raw, label) {
@@ -277,9 +298,8 @@ function parseNonNegInt(raw, label) {
 
 function parseArgs(argv) {
   if (!argv.length) throw new CliError('a command is required (run with --help for usage)');
-  if (argv.includes('--help') || argv.includes('-h') || argv[0] === 'help') {
-    return { command: 'help', opts: {}, refs: [], pos: [] };
-  }
+  const help = { command: 'help', opts: {}, refs: [], pos: [] };
+  if (argv[0] === 'help') return help;
   const opts = {};
   const refs = [];
   const pos = [];
@@ -291,6 +311,7 @@ function parseArgs(argv) {
       stopFlags = true;
       continue;
     }
+    if (!stopFlags && (arg === '--help' || arg === '-h')) return help;
     if (!stopFlags && arg.startsWith('--')) {
       const eq = arg.indexOf('=');
       const flag = eq >= 0 ? arg.slice(0, eq) : arg;
@@ -341,11 +362,8 @@ function parseArgs(argv) {
 function sessionStatus(meta) {
   if (meta.completed) return 'Done';
   if (meta.coreComplete) return 'Polishing';
-  const items = Array.isArray(meta.items) ? meta.items : [];
-  if (items.some((it) => it.stages.some((s) => s.state === 'active' || s.state === 'rework'))) {
-    return 'In progress';
-  }
-  return 'Planning';
+  const begun = (meta.items || []).some((it) => it.stages.some((s) => s.state !== 'pending'));
+  return begun ? 'In progress' : 'Planning';
 }
 
 function sessionNow(meta, events) {
@@ -532,6 +550,10 @@ async function mirrorToBoard(meta, events, { isStart, command, nowIso, env, err,
     return;
   }
 
+  // `finish` and `sync` always try: nothing after them would bring the board up to date.
+  const backoffFile = path.join(os.tmpdir(), `orc-${meta.session}.board-backoff`);
+  if (!isStart && command !== 'finish' && command !== 'sync' && Date.now() - fileTime(backoffFile) < BOARD_BACKOFF_MS) return;
+
   const deadline = Date.now() + timeoutMs;
   const firstOp = isStart ? 'set' : 'update';
   const payload = JSON.stringify(buildBoardBatch(meta, events, { sessionOp: firstOp, nowIso }));
@@ -546,8 +568,80 @@ async function mirrorToBoard(meta, events, { isStart, command, nowIso, env, err,
     }
   }
 
+  try {
+    if (res.timedOut) fs.writeFileSync(backoffFile, '');
+    else fs.rmSync(backoffFile, { force: true });
+  } catch { /* only costs another wait */ }
   if (!res.ok) {
-    err(`sprint-log: board sync failed (${oneLine(res.stderr)})`);
+    const last = command === 'finish' ? '; run sync once the board is back' : '';
+    const pause = res.timedOut && !last ? `; not tried again for ${BOARD_BACKOFF_MS / 60_000} minutes` : '';
+    err(`sprint-log: record saved, board not updated (${oneLine(res.stderr)})${last}${pause}`);
+  }
+}
+
+// Last write time in ms, or 0 when there is no such file.
+function fileTime(file) {
+  try {
+    return fs.statSync(file).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+// Runs fn while holding a lock folder in dir, so two commands started together cannot drop each other's change.
+export function withLock(dir, fn, waitMs = LOCK_WAIT_MS) {
+  if (!fs.existsSync(dir)) return fn(); // the command names the missing folder, or creates it (start)
+  const lock = path.join(dir, '.sprint-log.lock');
+  const giveUp = Date.now() + waitMs;
+  for (;;) {
+    try {
+      fs.mkdirSync(lock);
+      break;
+    } catch (e) {
+      const code = e && typeof e === 'object' && 'code' in e ? e.code : '';
+      // Windows reports a lock folder that is just being removed as EPERM.
+      if (code !== 'EEXIST' && code !== 'EPERM') throw e;
+      const since = fileTime(lock);
+      if (since && Date.now() - since > LOCK_STALE_MS) fs.rmSync(lock, { recursive: true, force: true });
+      else if (Date.now() > giveUp) throw new CliError(`another sprint-log command holds ${lock}; nothing was saved, try again`);
+      else sleep(25);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    fs.rmSync(lock, { recursive: true, force: true });
+  }
+}
+
+// Reads the --stdin object into the parsed arguments, as if each key had been typed as an option.
+function applyStdin(parsed, text) {
+  let data;
+  try {
+    data = JSON.parse(stripBom(text));
+  } catch (e) {
+    throw new CliError(`--stdin: not valid JSON: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (!isObject(data)) throw new CliError('--stdin needs a JSON object');
+  const allowed = COMMAND_FLAGS[parsed.command];
+  for (const [key, value] of Object.entries(data)) {
+    const flag = `--${key}`;
+    if (parsed.command === 'event' && key === 'title') {
+      if (typeof value !== 'string') throw new CliError('--stdin: "title" must be text');
+      parsed.pos.push(value);
+    } else if (REPEAT_FLAGS.has(flag) && allowed.has(flag)) {
+      const list = Array.isArray(value) ? value : [value];
+      if (!list.every((v) => typeof v === 'string' && v.trim())) throw new CliError(`--stdin: "${key}" must be text or a list of text`);
+      parsed.refs.push(...list.map((v) => v.trim()));
+    } else if (!VALUE_FLAGS.has(flag) || !allowed.has(flag) || flag === '--dir') {
+      throw new CliError(`--stdin: "${key}" is not valid for "${parsed.command}"`);
+    } else if (Object.hasOwn(parsed.opts, flag)) {
+      throw new CliError(`${flag} was given twice`);
+    } else if (!['string', 'number'].includes(typeof value) || String(value).trim() === '') {
+      throw new CliError(`--stdin: "${key}" must be text`);
+    } else {
+      parsed.opts[flag] = String(value);
+    }
   }
 }
 
@@ -575,8 +669,9 @@ function handleStart(opts, pos, dir, nowDate) {
   }
   const metaPath = path.join(dir, 'story-meta.json');
   const eventsPath = path.join(dir, 'sprint-events.json');
+  const elsewhere = 'start this one with --dir <a new folder> and pass that --dir on every command';
   if (fs.existsSync(metaPath)) {
-    throw new CliError(`${metaPath} already exists; refusing to overwrite`);
+    throw new CliError(`${metaPath} already exists, from an earlier sprint; ${elsewhere}`);
   }
   if (fs.existsSync(eventsPath)) {
     let raw;
@@ -587,7 +682,7 @@ function handleStart(opts, pos, dir, nowDate) {
     }
     const clean = stripBom(raw).trim();
     if (!/^\[\s*\]$/.test(clean)) {
-      throw new CliError(`${eventsPath} already exists and is not empty []`);
+      throw new CliError(`${eventsPath} already exists and is not empty []; ${elsewhere}`);
     }
   }
 
@@ -629,11 +724,12 @@ function handleAcs(opts, pos, dir, err) {
   } catch (e) {
     throw new CliError(`cannot read ${from}: ${e instanceof Error ? e.message : String(e)}`);
   }
-  const { acs: parsed, duplicates } = parseAcs(markdown);
+  const { acs: parsed, duplicates, skipped } = parseAcs(markdown);
+  for (const id of skipped) err(`sprint-log: warning: ${id} in ${from} was not read; write it as "- ${id}: <text>"`);
   if (!parsed.length) throw new CliError(`no AC-<n> requirements found in ${from}`);
 
   const { metaPath, meta, events } = loadRecord(dir);
-  for (const id of duplicates) err(`sprint-log: warning: duplicate ${id} in ${from}; kept latest text`);
+  for (const id of duplicates) err(`sprint-log: warning: ${id} appears again in ${from}; kept its first text`);
 
   const existing = new Map((meta.acs || []).map((a) => [a.id, a]));
   const parsedIds = new Set(parsed.map((a) => a.id));
@@ -794,13 +890,10 @@ function handleItem(opts, pos, dir, nowIso) {
 
   const nextMeta = { ...meta, items };
   writeJsonAtomic(metaPath, nextMeta);
-  const action = opts['--cut']
-    ? 'cut'
-    : updatedStageLabel
-      ? `${updatedStageLabel} -> ${opts['--state']}`
-      : opts['--commit']
-        ? `commit ${item.commit}`
-        : 'updated';
+  let action = 'updated';
+  if (opts['--cut']) action = 'cut';
+  else if (updatedStageLabel) action = `${updatedStageLabel} -> ${opts['--state']}`;
+  else if (opts['--commit']) action = `commit ${item.commit}`;
   return {
     meta: nextMeta,
     events,
@@ -829,14 +922,17 @@ function handleCore(pos, dir, nowIso) {
   if (meta.coreComplete !== undefined) {
     throw new CliError(`core is already complete (${meta.coreComplete})`);
   }
-  const nextEvents = [...events, { at: nowIso, kind: 'milestone', title: 'Core complete' }];
-  const nextMeta = { ...meta, coreComplete: nowIso };
+  // A first try that saved the event but not the meta leaves the event last: take its time, do not add a second one.
+  const last = events.at(-1);
+  const at = last?.kind === 'milestone' && last.title === 'Core complete' ? last.at : null;
+  const nextEvents = at ? events : [...events, { at: nowIso, kind: 'milestone', title: 'Core complete' }];
+  const nextMeta = { ...meta, coreComplete: at ?? nowIso };
   writeJsonAtomic(eventsPath, nextEvents);
   writeJsonAtomic(metaPath, nextMeta);
   return {
     meta: nextMeta,
     events: nextEvents,
-    summary: `sprint-log: core complete at ${nowIso}`,
+    summary: `sprint-log: core complete at ${nextMeta.coreComplete}`,
   };
 }
 
@@ -863,7 +959,8 @@ function handleFinish(opts, pos, dir, nowIso) {
   const { eventsPath, metaPath, meta, events } = loadRecord(dir);
   const nowText = opts['--now']?.trim();
   const title = nowText ? `Sprint finished: ${nowText}` : 'Sprint finished';
-  const nextEvents = [...events, { at: nowIso, kind: 'milestone', title }];
+  const kept = events.at(-1)?.title.startsWith('Sprint finished') ? events.slice(0, -1) : events;
+  const nextEvents = [...kept, { at: nowIso, kind: 'milestone', title }];
   const nextMeta = { ...meta, completed: nowIso, ...(nowText ? { now: nowText } : {}) };
   writeJsonAtomic(eventsPath, nextEvents);
   writeJsonAtomic(metaPath, nextMeta);
@@ -872,6 +969,14 @@ function handleFinish(opts, pos, dir, nowIso) {
     events: nextEvents,
     summary: `sprint-log: finished sprint at ${nowIso}`,
   };
+}
+
+// Without this, a new sprint in the same folder would quietly write into the last one's record.
+function refuseFinished(dir) {
+  const { meta } = loadRecord(dir);
+  if (meta.completed) {
+    throw new CliError(`the sprint in ${dir} finished at ${meta.completed}; start a new one with --dir <a new folder>`);
+  }
 }
 
 function handleSync(pos, dir) {
@@ -903,9 +1008,12 @@ export async function run(argv, {
   out = (s) => process.stdout.write(`${s}\n`),
   err = (s) => process.stderr.write(`${s}\n`),
   timeoutMs = BOARD_TIMEOUT_MS,
+  readStdin = () => fs.readFileSync(0, 'utf8'),
 } = {}) {
   try {
-    const { command, opts, refs, pos } = parseArgs(argv);
+    const parsed = parseArgs(argv);
+    if (parsed.opts['--stdin']) applyStdin(parsed, readStdin());
+    const { command, opts, refs, pos } = parsed;
     if (command === 'help') {
       out(HELP.trimEnd());
       return 0;
@@ -914,21 +1022,23 @@ export async function run(argv, {
     const nowDate = now();
     const nowIso = formatIso(nowDate);
 
-    let result;
-    switch (command) {
-      case 'start': result = handleStart(opts, pos, dir, nowDate); break;
-      case 'acs': result = handleAcs(opts, pos, dir, err); break;
-      case 'met': result = handleAcStatus('met', pos, dir); break;
-      case 'unmet': result = handleAcStatus('not met', pos, dir); break;
-      case 'event': result = handleEvent(opts, refs, pos, dir, nowIso, err); break;
-      case 'item': result = handleItem(opts, pos, dir, nowIso); break;
-      case 'tests': result = handleTests(pos, dir); break;
-      case 'core': result = handleCore(pos, dir, nowIso); break;
-      case 'hidden': result = handleHidden(pos, dir); break;
-      case 'finish': result = handleFinish(opts, pos, dir, nowIso); break;
-      case 'sync': result = handleSync(pos, dir); break;
-      default: throw new CliError(`unknown command "${command}"`);
-    }
+    const handlers = {
+      start: () => handleStart(opts, pos, dir, nowDate),
+      acs: () => handleAcs(opts, pos, dir, err),
+      met: () => handleAcStatus('met', pos, dir),
+      unmet: () => handleAcStatus('not met', pos, dir),
+      event: () => handleEvent(opts, refs, pos, dir, nowIso, err),
+      item: () => handleItem(opts, pos, dir, nowIso),
+      tests: () => handleTests(pos, dir),
+      core: () => handleCore(pos, dir, nowIso),
+      hidden: () => handleHidden(pos, dir),
+      finish: () => handleFinish(opts, pos, dir, nowIso),
+      sync: () => handleSync(pos, dir),
+    };
+    const result = withLock(dir, () => {
+      if (command !== 'start' && command !== 'sync') refuseFinished(dir);
+      return handlers[command]();
+    });
 
     await mirrorToBoard(result.meta, result.events, {
       isStart: Boolean(result.isStart),

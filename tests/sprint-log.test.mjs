@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { run, parseAcs, makeSessionId, buildBoardBatch } from '../orchestration/sprint/sprint-log.mjs';
+import { run, parseAcs, makeSessionId, buildBoardBatch, withLock, writeJsonAtomic } from '../orchestration/sprint/sprint-log.mjs';
 import { checkEvents, checkMeta } from '../orchestration/sprint/make-story.mjs';
 
 isolateHome();
@@ -32,7 +32,7 @@ function makeTemp(t, prefix = 'orc-sprint-') {
   return dir;
 }
 
-async function runLog(argv, { dir, env, now, timeoutMs } = {}) {
+async function runLog(argv, { dir, env, now, timeoutMs, stdin } = {}) {
   const out = [];
   const err = [];
   const fullArgv = dir ? [...argv, '--dir', dir] : argv;
@@ -43,9 +43,12 @@ async function runLog(argv, { dir, env, now, timeoutMs } = {}) {
     out: (s) => out.push(s),
     err: (s) => err.push(s),
     timeoutMs,
+    readStdin: () => stdin ?? '',
   });
   return { code, out: out.join('\n'), err: err.join('\n') };
 }
+
+const readJsonSafe = (dir) => { try { return readJson(dir, 'story-meta.json').session; } catch { return 'none'; } };
 
 function readJson(dir, name) {
   return JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
@@ -455,7 +458,7 @@ test('sprint-log board resilience: failing, missing, unsupported and hanging (wi
   });
   const rFail = await runLog(['start', '--title', 'Fail Board', '--minutes', '30'], { dir: dirFail, env: failBoard.env });
   assert.strictEqual(rFail.code, 0);
-  assert.match(rFail.err, /board sync failed \(ECONNREFUSED\)/);
+  assert.match(rFail.err, /record saved, board not updated \(ECONNREFUSED\)/);
   assert.strictEqual(readJson(dirFail, 'story-meta.json').title, 'Fail Board');
 
   // 2. Missing board CLI -> one stderr line, exit 0, record stays saved.
@@ -531,6 +534,131 @@ test('sprint-log CLI: --help and running through a directory junction', (t) => {
 
 test('sprint-log parseAcs unit check: handles BOM, CRLF and duplicate warnings', () => {
   const { acs, duplicates } = parseAcs('\ufeff- AC-1: First\r\n- AC-1: Updated\r\n');
-  assert.deepStrictEqual(acs, [{ id: 'AC-1', text: 'Updated' }]);
+  assert.deepStrictEqual(acs, [{ id: 'AC-1', text: 'First' }]);
   assert.deepStrictEqual(duplicates, ['AC-1']);
+});
+
+test('sprint-log after finish: every write is refused, sync still works, and a second sprint is pointed to a new folder', async (t) => {
+  const dir = makeTemp(t);
+  assert.strictEqual((await runLog(['start', '--title', 'First', '--minutes', '45'], { dir })).code, 0);
+  assert.strictEqual((await runLog(['item', 'S1', '--title', 'One'], { dir })).code, 0);
+  assert.strictEqual((await runLog(['finish'], { dir })).code, 0);
+  const before = ['story-meta.json', 'sprint-events.json'].map((f) => fs.readFileSync(path.join(dir, f), 'utf8'));
+  for (const argv of [['event', 'decision', 'Late'], ['item', 'S2', '--title', 'Two'], ['tests', '1', '1'], ['core'], ['met', 'AC-1'], ['finish']]) {
+    const r = await runLog(argv, { dir });
+    assert.strictEqual(r.code, 1, argv.join(' '));
+    assert.match(r.err, /finished at .*--dir <a new folder>/);
+  }
+  const again = await runLog(['start', '--title', 'Second', '--minutes', '45'], { dir });
+  assert.strictEqual(again.code, 1);
+  assert.match(again.err, /earlier sprint; start this one with --dir/);
+  assert.deepStrictEqual(['story-meta.json', 'sprint-events.json'].map((f) => fs.readFileSync(path.join(dir, f), 'utf8')), before);
+  assert.strictEqual((await runLog(['sync'], { dir })).code, 0);
+  assert.strictEqual((await runLog(['start', '--title', 'Second', '--minutes', '45'], { dir: path.join(dir, 'sprints', 'second') })).code, 0);
+});
+
+test('sprint-log board status: Planning, In progress between stages, Polishing, Done', () => {
+  const status = (extra, states = ['pending', 'pending']) => buildBoardBatch(
+    { title: 'T', clock: 45, session: 's', items: [{ id: 'S1', title: 'One', stages: states.map((state, i) => ({ label: `L${i}`, state })) }], ...extra },
+    [], { nowIso: '2026-12-23T10:00:00-05:00' },
+  ).writes[0].data.status;
+  assert.strictEqual(status({}), 'Planning');
+  assert.strictEqual(status({}, ['active', 'pending']), 'In progress');
+  assert.strictEqual(status({}, ['done', 'pending']), 'In progress', 'nothing active between two stages');
+  assert.strictEqual(status({}, ['done', 'done']), 'In progress', 'the last bug is fixed, the sprint is not over');
+  assert.strictEqual(status({ coreComplete: '2026-12-23T10:00:00-05:00' }, ['done', 'done']), 'Polishing');
+  assert.strictEqual(status({ coreComplete: '2026-12-23T10:00:00-05:00', completed: '2026-12-23T10:30:00-05:00' }), 'Done');
+});
+
+test('sprint-log --stdin: text a shell would change arrives as written; bad input saves nothing', async (t) => {
+  const dir = makeTemp(t);
+  assert.strictEqual((await runLog(['start', '--minutes', '45', '--stdin'], { dir, stdin: '{"title": "The `items` API"}' })).code, 0);
+  assert.strictEqual(readJson(dir, 'story-meta.json').title, 'The `items` API');
+  const entry = { title: '/api/items returned "500"', detail: 'a `b` $HOME', 'caught-by': 'the refuter', fix: '--help', guard: 'test_x', ref: ['AC-1', '/src/a.js'] };
+  const r = await runLog(['event', 'correction', '--stdin'], { dir, stdin: JSON.stringify(entry) });
+  assert.strictEqual(r.code, 0, r.err);
+  const { at, ...saved } = readJson(dir, 'sprint-events.json')[0];
+  assert.ok(at);
+  assert.deepStrictEqual(saved, { kind: 'correction', title: entry.title, detail: entry.detail, caughtBy: 'the refuter', fix: '--help', guard: 'test_x', refs: entry.ref });
+  for (const [stdin, want] of [['{nope', /not valid JSON/], ['[]', /JSON object/], ['{"title":"x","at":"2026-01-01"}', /"at" is not valid/], ['{"title":"x","dir":"/tmp"}', /"dir" is not valid/], ['{"title":5}', /must be text/], ['{"detail":"x"}', /requires <kind>/]]) {
+    const bad = await runLog(['event', 'decision', '--stdin'], { dir, stdin });
+    assert.strictEqual(bad.code, 1, stdin);
+    assert.match(bad.err, want);
+  }
+  assert.strictEqual(readJson(dir, 'sprint-events.json').length, 1);
+  // An option's value is never read as a request for help.
+  assert.strictEqual((await runLog(['event', 'decision', 'x', '--detail', '--help'], { dir })).code, 0);
+  assert.strictEqual(readJson(dir, 'sprint-events.json').length, 2);
+});
+
+test('sprint-log: commands started together all land; a stale lock is taken over, a held one is refused', async (t) => {
+  const dir = makeTemp(t);
+  assert.strictEqual((await runLog(['start', '--title', 'Together', '--minutes', '45'], { dir })).code, 0);
+  const jobs = [['tests', '3', '3'], ...[1, 2, 3, 4, 5].map((n) => ['event', 'decision', `d${n}`]), ['item', 'S1', '--title', 'One'], ['item', 'S2', '--title', 'Two']];
+  const codes = await Promise.all(jobs.map((argv) => new Promise((resolve) => {
+    spawn(process.execPath, [SCRIPT, ...argv, '--dir', dir], { stdio: 'ignore', windowsHide: true }).on('exit', resolve);
+  })));
+  assert.deepStrictEqual(codes, jobs.map(() => 0));
+  const meta = readJson(dir, 'story-meta.json');
+  assert.deepStrictEqual(meta.tests, { passed: 3, total: 3 });
+  assert.strictEqual(meta.items.length, 2);
+  assert.strictEqual(readJson(dir, 'sprint-events.json').length, 5);
+  assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['sprint-events.json', 'story-meta.json'], 'no lock or temp file left');
+
+  const lock = path.join(dir, '.sprint-log.lock');
+  fs.mkdirSync(lock);
+  assert.throws(() => withLock(dir, () => 1, 60), /another sprint-log command holds/);
+  const old = new Date(Date.now() - 60_000);
+  fs.utimesSync(lock, old, old);
+  assert.strictEqual(withLock(dir, () => 1, 60), 1);
+});
+
+test('sprint-log: a rename that fails keeps the target and leaves no temp file; a half-saved core adds no second event', async (t) => {
+  const dir = makeTemp(t);
+  const target = path.join(dir, 'story-meta.json');
+  fs.mkdirSync(path.join(target, 'inside'), { recursive: true });
+  assert.throws(() => writeJsonAtomic(target, { a: 1 }));
+  assert.deepStrictEqual(fs.readdirSync(dir), ['story-meta.json']);
+  assert.ok(fs.existsSync(path.join(target, 'inside')));
+
+  const half = makeTemp(t);
+  assert.strictEqual((await runLog(['start', '--title', 'Half', '--minutes', '45'], { dir: half })).code, 0);
+  const at = '2026-12-23T10:00:00-05:00';
+  fs.writeFileSync(path.join(half, 'sprint-events.json'), JSON.stringify([{ at, kind: 'milestone', title: 'Core complete' }]));
+  assert.strictEqual((await runLog(['core'], { dir: half })).code, 0);
+  assert.strictEqual(readJson(half, 'sprint-events.json').length, 1);
+  assert.strictEqual(readJson(half, 'story-meta.json').coreComplete, at);
+});
+
+test('sprint-log hung board: one wait, then left alone, but finish and sync still try', async (t) => {
+  const dir = makeTemp(t);
+  const calls = path.join(makeTemp(t), 'calls.log');
+  const hung = setupStubBoard(t, { body: `import fs from 'node:fs'; fs.appendFileSync(${JSON.stringify(calls)}, 'x'); setTimeout(() => {}, 30000);` });
+  const count = () => fs.readFileSync(calls, 'utf8').length;
+  const go = (argv) => runLog(argv, { dir, env: hung.env, timeoutMs: 1500 });
+  const first = await go(['start', '--title', 'Hung', '--minutes', '45']);
+  t.after(() => fs.rmSync(path.join(os.tmpdir(), `orc-${readJsonSafe(dir)}.board-backoff`), { force: true }));
+  assert.match(first.err, /not tried again for 2 minutes/);
+  for (const argv of [['event', 'decision', 'a'], ['tests', '1', '1']]) assert.strictEqual((await go(argv)).err, '');
+  assert.strictEqual(count(), 1, 'no second wait');
+  assert.match((await go(['finish'])).err, /run sync once the board is back/);
+  assert.strictEqual(count(), 2);
+  await go(['sync']);
+  assert.strictEqual(count(), 3);
+});
+
+test('parseAcs: joins wrapped lines, keeps the first text of a repeated id and names what it could not read', () => {
+  const { acs, duplicates, skipped } = parseAcs([
+    '- AC-1: Reject an order',
+    '  over the limit',
+    '  - a nested note',
+    '- AC-2: Plain',
+    '',
+    'Prose after a blank line',
+    '- AC-3 has no separator',
+    '- AC-1: changed at 10:20, now in scope',
+  ].join('\n'));
+  assert.deepStrictEqual(acs, [{ id: 'AC-1', text: 'Reject an order over the limit' }, { id: 'AC-2', text: 'Plain' }]);
+  assert.deepStrictEqual(duplicates, ['AC-1']);
+  assert.deepStrictEqual(skipped, ['AC-3']);
 });
