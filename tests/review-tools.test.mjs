@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { main } from '../tools/orc.mjs';
 import { parseRunLog, verdictOf, sourceOf, calibrationReport, aggregate, precision } from '../tools/lib/calibration.mjs';
 import { parseExpected } from '../tools/lib/corpus.mjs';
-import { readTranscript, measureAgent, redactPath, agentResult, loopOutcomes, findingsFromLog, routedAgentsFromLog, runReport, findTranscript, cost, metricsReport, loadRuns, isoWeek } from '../tools/lib/metrics.mjs';
+import { DEFAULT_PRICES, readTranscript, measureAgent, redactPath, agentResult, loopOutcomes, findingsFromLog, routedAgentsFromLog, runReport, findTranscript, cost, metricsReport, loadRuns, isoWeek } from '../tools/lib/metrics.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FIX = path.join(REPO, 'tests', 'fixtures');
@@ -835,4 +835,25 @@ test('metricsReport leaves partial runs out of cost figures and says how many', 
   assert.match(onlyPartial, /API-equivalent cost of top-level runs: \$0\.00\./);
   assert.match(onlyPartial, /^\| pre-pr-review \| 1 \|[^|]+\|[^|]+\|[^|]+\|[^|]+\| n\/a \| \$0\.00 \|/m);
   assert.match(onlyPartial, /1 partial run\(s\) had routed agents/);
+});
+
+test('the default price table covers every model the Claude Code example settings name', () => {
+  const example = JSON.parse(fs.readFileSync(new URL('../adapters/claude-code/settings.example.json', import.meta.url), 'utf8'));
+  const ids = [example.model.replace(/\[1m\]$/, ''), example.env.CLAUDE_CODE_SUBAGENT_MODEL, ...Object.keys(example.modelSettings)];
+  for (const id of ids) assert.ok(DEFAULT_PRICES.models[id], `${id} has no price`);
+});
+
+// From platform.claude.com/docs/en/about-claude/pricing, read 2026-12-22.
+test('the default prices of the current Claude models match the published list', () => {
+  const { models } = DEFAULT_PRICES;
+  assert.deepEqual(models['claude-fable-5-2'], { input: 8, output: 40, cacheRead: 0.2 });
+  assert.deepEqual(models['claude-opus-5-6'], { input: 4, output: 20, cacheRead: 0.2 });
+  assert.deepEqual(models['claude-sonnet-5-6'], { input: 2, output: 10, cacheRead: 0.1 });
+  assert.deepEqual(models['claude-sonnet-5-5'], { input: 2, output: 10, cacheRead: 0.1 });
+});
+
+test('the Claude Code example settings enable only official-marketplace plugins', () => {
+  const example = JSON.parse(fs.readFileSync(new URL('../adapters/claude-code/settings.example.json', import.meta.url), 'utf8'));
+  assert.equal(example.extraKnownMarketplaces, undefined);
+  for (const id of Object.keys(example.enabledPlugins)) assert.match(id, /@claude-plugins-official$/);
 });

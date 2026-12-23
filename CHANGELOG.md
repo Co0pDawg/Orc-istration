@@ -7,12 +7,16 @@ Versions follow [Semantic Versioning](https://semver.org/): while the version is
 
 ### Fixed
 
+- Antigravity headless runs default to `gemini-helium-low`, `-medium` and `-high`; `agy` no longer lists the `gemini-3.8-flash-*` slugs and refuses them. The docs pass `--family helium` to `orc models`, since the default Flash match finds nothing.
+- `metrics report` prices Fable 5.2, Opus 5.6 and Sonnet 5.6, which it listed as unpriced, and halves the Sonnet 5.5 cache-read price to the listed $0.10 per million tokens.
 - Routed roles were never dispatched to their tool from an orchestrator, because every instruction named the in-session agent; `brief lint`'s `next:` line now reads `routing` in `config.json` (using `--from <tool id>`, or `CLAUDECODE` in Claude Code) and names `orc dispatch` when another available tool comes first. The `/start` workflow and the `brief` skill follow that line. A `config.json` whose folder cannot be read is now an error, not "no config".
 - `queue` usage-limit detection now also matches the `5-hour` limit message and the other plan-window and model names (`usage`, `daily`, `monthly`, `<n>-hour`, `<n>-day`, `Haiku`, `Fable`, alone or in pairs such as `Opus weekly`), so an unattended run stops and retries instead of marking the issue failed.
 - `brief lint` no longer reads the `BOARD:` and `Worktree:` lines of a report carried inside a code fence as the brief's own, so a rework brief that carries the earlier report passes; `orchestration/brief.md` says to carry it as `> ` quoted lines or in a fence.
 
 ### Changed
 
+- Codex High-tier roles run `gpt-6.3-astra` instead of `gpt-6.2-astra`.
+- The Claude Code example settings and notes run the orchestrator on Opus 5.6 at medium effort, with subagents on Opus 5.6 at high effort and Sonnet 5.6 in place of 5.5. The example no longer enables the third-party ponytail plugin, its marketplace or its status line, and `docs/install.md` says to read a third-party skill or plugin before installing it.
 - Rulebook rules state what to do rather than what not to do where that reads as clearly (one writer per file, migrations against a local database only, a builder round needs a must-fix beyond nits). The Claude Code notes drop their copy of the no-model-in-skills rule, which the rulebook already states.
 - The rulebook follows the Dec 2026 Claude Code best-practices advice. Past-incident stories in `core/AGENTS.md` and the Claude Code notes move to `docs/rulebook-notes.md`, leaving each rule with a one-clause reason. The sprint-mode bullet now only points to `orchestration/sprint.md`. The anomaly log promotes a repeat to a deny rule, hook or CI check before a written rule. The Claude Code example settings deny `gh pr merge`, and `docs/tools-and-limits.md` gains an "Enforcement in Claude Code" section with deny rules, the guard, a per-project Stop-hook example and auto-mode pointers.
 - Redundant tests are now checked for: the builder extends an existing test before adding one (`core/roles/builder.md`), and the refuter (SHOULD-FIX) and the `pr-test-analyzer` lane (`suggestion:`) flag a new test that repeats another, only when they can name the overlapping test.

@@ -174,7 +174,7 @@ Built and run daily on Claude Code. The same rulebook and roles are generated fo
 | Tool | Verified how | Main gap |
 |---|---|---|
 | Claude Code | Live: sessions run on the generated files since 2026-11-18 | Builder and debugger keep MCP tools (no allowlist) |
-| Antigravity CLI | One headless live builder run on a throwaway project (2026-11-24) | Models only `flash` or `pro`; no per-agent effort |
+| Antigravity CLI | One headless live builder run on a throwaway project (2026-11-24) | Subagent models only `flash` or `pro` (headless runs use Gemini Helium); no per-agent effort |
 | Codex CLI | Golden-file tests, a live practice build, and [named-role and sandbox trials on Windows](docs/example-prompts.md#native-windows-execution-checks) | No per-role tool allowlist |
 | Gemini CLI | Golden-file tests against documented formats | No nested or documented parallel subagents |
 | Cursor | Golden-file tests against documented formats | No global rulebook; model ids must be set |

@@ -11,7 +11,7 @@ What is generated for each tool, how each was verified, and what does not work y
 | Tool | What gets generated | Verified how | Main gap |
 |---|---|---|---|
 | Claude Code | `CLAUDE.md` + `agents/*.md` + `commands/*.md` (6 workflow + 3 review) + `skills/` (5 routine + `orc-permissions`) + hook scripts in `~/.claude` | Live: sessions run on the generated files since 2026-11-18 | Builder and debugger keep MCP tools (no allowlist) |
-| Antigravity CLI | `~/.gemini/AGENTS.md` + `config/agents/` + `config/skills/` (14 routine, workflow and review skills) + `tools/guard.mjs` | One headless live builder run on a throwaway project (agy 1.5.16, 2026-11-24) | Models only `flash` or `pro`; no per-agent effort |
+| Antigravity CLI | `~/.gemini/AGENTS.md` + `config/agents/` + `config/skills/` (14 routine, workflow and review skills) + `tools/guard.mjs` | One headless live builder run on a throwaway project (agy 1.5.16, 2026-11-24) | Subagent models only `flash` or `pro` (headless runs use Gemini Helium); no per-agent effort |
 | Gemini CLI | `~/.gemini/GEMINI.md` + `agents/` | Golden-file tests against documented formats | No nested or documented parallel subagents |
 | Codex CLI | `~/.codex/AGENTS.md` + `agents/*.toml` | Golden-file tests, a live practice build, and [named-role and MXC workspace-write trials](example-prompts.md#native-windows-execution-checks) | No per-role tool allowlist. Windows results cover the MXC configuration tested. |
 | Cursor | Project `AGENTS.md` + `~/.cursor/agents/` | Golden-file tests against documented formats | No global rulebook; model ids must be set |
