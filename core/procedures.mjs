@@ -46,10 +46,10 @@ export const PROCEDURES = [
     name: 'sprint',
     kind: 'routine',
     title: 'Sprint',
-    description: 'Timeboxed build mode (default 45 minutes) for a live AI-assisted build such as an interview exercise or a spike. Use when the user explicitly asks for a timeboxed build ("sprint mode", "a 45-minute sprint", "sprint 45 min", /sprint). Not for a sprint as an iteration or backlog period ("put this in sprint 45").',
+    description: 'Timeboxed build mode (default 45 minutes) for a live AI-assisted build such as an interview exercise or a spike, or for a timed bug hunt in an existing code base. Use when the user explicitly asks for a timeboxed build ("sprint mode", "a 45-minute sprint", "sprint 45 min", "a bug hunt sprint", /sprint). Not for a sprint as an iteration or backlog period ("put this in sprint 45").',
     source: { file: 'orchestration/sprint.md' },
-    argumentHint: '[minutes]',
-    extras: [{ path: 'orchestration/sprint/', about: 'the story page template `story-template.html`, its filler `make-story.mjs` and the shared `theme/` to copy into the project; read them from the checkout, not from a copy' }],
+    argumentHint: '[minutes] [bug hunt]',
+    extras: [{ path: 'orchestration/sprint/', about: 'the bug-hunt procedure `bug-hunt.md`, the story page template `story-template.html`, its filler `make-story.mjs` and the shared `theme/` to copy into the project; read them from the checkout, not from a copy' }],
   },
   {
     name: 'repo-standards',
