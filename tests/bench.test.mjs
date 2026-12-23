@@ -392,6 +392,27 @@ test('an error that names a path is written with the path redacted', () => {
   assertNoPaths(r.results['test-asserts-nothing.json']);
 });
 
+test('bench run from a linked worktree writes its results to the main checkout', async () => {
+  const root = fs.realpathSync.native(tempDir('bench-linked'));
+  const repo = path.join(root, 'main');
+  const wt = path.join(root, 'linked');
+  for (const args of [['init', '-q', repo], ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'one'], ['-C', repo, 'worktree', 'add', '-q', wt]]) {
+    const r = spawnSync('git', args, { encoding: 'utf8' });
+    assert.strictEqual(r.status, 0, r.stderr);
+  }
+  const saved = process.env.ORC_TOOL_BIN_CLAUDE_CODE;
+  process.env.ORC_TOOL_BIN_CLAUDE_CODE = stub(tempDir('bench-linked-stub'));
+  try {
+    await main(['bench', 'run', '--case', 'test-asserts-nothing'], { out: () => {}, err: () => {}, cwd: () => wt });
+  } finally {
+    if (saved === undefined) delete process.env.ORC_TOOL_BIN_CLAUDE_CODE;
+    else process.env.ORC_TOOL_BIN_CLAUDE_CODE = saved;
+  }
+  const [runDir] = fs.readdirSync(path.join(repo, '.orc', 'bench'));
+  assert.ok(fs.existsSync(path.join(repo, '.orc', 'bench', runDir, 'test-asserts-nothing.json')));
+  assert.deepStrictEqual(fs.readdirSync(wt), ['.git']);
+});
+
 test('a signal stops the run early: the next case does not start, the tally says so, exit 1', async () => {
   const dir = tempDir('bench-signal');
   const out = path.join(dir, 'out');

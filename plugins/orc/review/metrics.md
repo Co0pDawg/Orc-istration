@@ -45,7 +45,7 @@ Reports may be committed and read by anyone with repository access.
 
 | Field | Meaning |
 |---|---|
-| `runId` | `<start yyyyMMddTHHmmssZ>-<workflow>-<ticket or branch>-<developer hash prefix>`; names never collide across developers |
+| `runId` | `<start yyyyMMddTHHmmssZ>-<workflow>-<ticket or branch>-<developer hash prefix>-<session hash prefix>`; names never collide across developers or sessions |
 | `file` | The report's path relative to the repo root; `<out>/<yyyy-MM>/<runId>.json` when `--out` is outside the repo, so no home or scratchpad path is stored |
 | `ticket`, `branch` | `branch` is the transcript's recorded branch when `--transcript` is given, else the checked-out branch; `ticket` is the first 4 to 6 digit number in it |
 | `skillVersion`, `mode` | `--version` and `--mode` as passed |

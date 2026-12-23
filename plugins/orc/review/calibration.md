@@ -8,7 +8,7 @@ This file is the single source for the run-log format, the verdict values, how v
 
 **Location.** `.orc/reviews/<YYYY-MM-DD>-<branch-slug>.md` in the reviewed repo's main checkout, where the slug is the branch name with `/` replaced by `-`. When the file exists, append `-2`, `-3` and so on. A project whose review rules name another folder uses that one and passes it to `calibration --logs <dir>`. The repo decides whether `.orc/` is committed; most keep it untracked.
 
-In a linked worktree the main checkout is the first path `git worktree list` prints. Write there, not in the worktree: the log outlives the worktree, and a leftover file would stop the worktree from being cleaned up. Use the worktree's own `.orc/` only when the repo commits it (`git ls-files .orc` prints something) or the first entry is `(bare)`. Every `.orc/` path in this file means that folder.
+In a linked worktree, run `git -C "<the first path git worktree list prints>" rev-parse --show-toplevel`: the folder it prints is the main checkout. Write there, not in the worktree: the log outlives the worktree, and a leftover file would stop the worktree from being cleaned up. Use the worktree's own `.orc/` only when the repo commits it (`git ls-files ":/.orc"` prints something) or the repo has no main checkout: that command fails with `must be run in a work tree` (a bare repo or a separate git folder) or `cannot chdir to` (a submodule whose checkout is gone). On any other git error, stop and tell the user; do not fall back to the worktree. Every `.orc/` path in this file means that folder.
 
 **Format.** Write the log after the report:
 
@@ -64,9 +64,9 @@ Searched: <secondary-artifacts' Searched: line, verbatim>   <!-- only when secon
 - Number the rows from 1 within the table. The same pipe rule applies.
 - `calibration` reads a row only under this exact header, with a whole-number `#` and every cell. A row it cannot read is dropped and listed under **Parser warnings** in its report (how many and why), as is an `## Escaped defects` section with no rows.
 
-**Carry-forward.** Before writing, look for earlier logs of the same branch (`.orc/reviews/*<branch-slug>*.md`). When a new finding matches a row in the most recent earlier log (same file and substantially the same finding), copy that row's verdict instead of `_pending_`. A re-run must not reopen findings the developer already resolved. Only new findings start `_pending_`.
+**Carry-forward.** Before writing, look for earlier logs of the same branch: files in `.orc/reviews/` named exactly `<YYYY-MM-DD>-<branch-slug>.md` or `<YYYY-MM-DD>-<branch-slug>-<n>.md`, with `n` a number, whose `# Review Log:` header does not name another branch. When a new finding matches a row in the most recent earlier log (same file and substantially the same finding), copy that row's verdict instead of `_pending_`. A re-run must not reopen findings the developer already resolved. Only new findings start `_pending_`.
 
-**Metrics.** Then capture the run's metrics (see [metrics.md](metrics.md)): `node <orc checkout>/tools/orc.mjs metrics capture --workflow pre-pr-review --log <the log file> --mode <lite|full> --version <procedure version>`. It prints the report's path. Outside Claude Code it prints `metrics: skipped (...)` and exits 0, and the review goes on. When it exits 1, put its error line under the report and carry on: metrics never block a review.
+**Metrics.** Then capture the run's metrics (see [metrics.md](metrics.md)): `node <orc checkout>/tools/orc.mjs metrics capture --workflow pre-pr-review --log <absolute path of the log file> --mode <lite|full> --version <procedure version>`. It prints the report's path. Outside Claude Code it prints `metrics: skipped (...)` and exits 0, and the review goes on. When it exits 1, put its error line under the report and carry on: metrics never block a review.
 
 ## Verdicts
 
@@ -107,7 +107,7 @@ When it trips, close with one line offering to run the calibration report. Do no
 
 For leftovers, corrections and older logs (the `review-verdict` command or skill runs these steps; your tool notes name it):
 
-1. **Find the log.** Use the branch or file name given, otherwise the most recently modified file in the log folder. If the folder is empty, say so and stop.
+1. **Find the log.** Use the branch or file name given, otherwise the current branch's latest log (the names and header check under **Carry-forward**). All worktrees share the folder, so when the current branch has none, name the most recently modified log and ask before using it. If the folder is empty, say so and stop.
 2. **Show what is open.** List every `_pending_` row by its number, every row with a non-canonical verdict, offering to normalize it, and every `(agent)` verdict, offering the developer to confirm or overrule it. With nothing open, summarize the recorded verdicts; stop there unless the developer reports a defect the review missed, which goes to step 5.
 3. **Collect verdicts.** Map the developer's words to the four values above, with the same shorthand, aliases and reason rule. Rows the developer did not address stay `_pending_`.
 4. **Edit the Verdict cells in place.** Change no other column.

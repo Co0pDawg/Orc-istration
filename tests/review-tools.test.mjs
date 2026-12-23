@@ -560,7 +560,7 @@ test('metrics capture --print writes nothing; without it, one report under <out>
   assert.equal(report.ticket, '4242');
   assert.equal(report.mode, 'lite');
   assert.equal(report.skillVersion, '1.2.3');
-  assert.match(report.runId, /^20260109T123000Z-pre-pr-review-4242-([0-9a-f]{6}|unknow)$/);
+  assert.match(report.runId, /^20260109T123000Z-pre-pr-review-4242-([0-9a-f]{6}|unknow)-[0-9a-f]{6}$/);
   assert.equal(report.outcomes.findings.byVerdict.confirmed, 1);
   const written = await run(['metrics', 'capture', '--workflow', 'pre-pr-review', '--transcript', MAIN, '--out', out]);
   assert.equal(written.code, 0, written.err);
@@ -603,30 +603,136 @@ test('logs default to the main checkout from a linked worktree, unless the repo 
   fs.mkdirSync(path.join(repo, 'sub'));
   same(orcTop(path.join(repo, 'sub')), repo);
   same(orcTop(wt), repo);
-  assert.equal(orcTop(root), null, 'outside a repo');
+  assert.equal(orcTop(root), root, 'outside a repo');
 
   const cwd = process.cwd();
+  const dataDir = process.env.ORC_DATA_DIR;
   try {
     process.chdir(wt);
     const r = await run(['metrics', 'capture', '--workflow', 'pre-pr-review', '--transcript', MAIN]);
     assert.equal(r.code, 0, r.err);
     assert.ok(path.resolve(r.out).startsWith(path.join(repo, '.orc', 'metrics')), r.out);
     assert.match(JSON.parse(fs.readFileSync(r.out, 'utf8')).file, /^\.orc\/metrics\//);
+    // Every command that reads the logs finds them in the main checkout, with no folder flag.
+    const reviews = path.join(repo, '.orc', 'reviews');
+    fs.mkdirSync(reviews);
+    fs.copyFileSync(path.join(REVIEWS, '2026-01-05-feature-101-login.md'), path.join(reviews, '2026-01-05-feature-101-login.md'));
+    const benchRun = path.join(repo, '.orc', 'bench', '20260109T000000Z-from-main');
+    fs.mkdirSync(benchRun, { recursive: true });
+    fs.writeFileSync(path.join(benchRun, 'a.json'), JSON.stringify({ schemaVersion: 1, runId: '20260109T000000Z-from-main', variant: 'from-main', case: 'a', kind: 'build', outcome: 'pass' }));
+    const calibration = await run(['calibration']);
+    assert.match(calibration.out, /1 run log\(s\) parsed/, calibration.err);
+    const metrics = await run(['metrics', 'report']);
+    assert.match(metrics.out, /^\| pre-pr-review \| 1 \|/m, metrics.err);
+    const bench = await run(['bench', 'report']);
+    assert.match(bench.out, /^\| from-main \| 1 \|/m, bench.err);
+    process.env.ORC_DATA_DIR = path.join(root, 'data');
+    const stats = await run(['stats']);
+    assert.equal(stats.code, 0, stats.err);
+    assert.match(stats.out, /^\| Review run logs \| 1 \| 0 \|$/m);
+    assert.match(stats.out, /^\| Metrics reports \| 1 \| 0 \|$/m);
     assert.deepEqual(fs.readdirSync(wt), ['.git'], 'nothing is left in the worktree');
+
+    // An unreadable index is an error, not "the repo does not track .orc/"; naming the folder needs no answer from git.
+    const index = path.join(repo, '.git', 'worktrees', 'linked', 'index');
+    const saved = fs.readFileSync(index);
+    fs.writeFileSync(index, 'garbage');
+    const broken = await run(['calibration']);
+    assert.equal(broken.code, 1);
+    assert.match(broken.err, /cannot tell which checkout holds \.orc\/: git ls-files -- \.orc failed/);
+    assert.equal((await run(['calibration', '--logs', reviews])).code, 0);
+    fs.writeFileSync(index, saved);
   } finally {
     process.chdir(cwd);
+    if (dataDir === undefined) delete process.env.ORC_DATA_DIR;
+    else process.env.ORC_DATA_DIR = dataDir;
   }
 
   fs.mkdirSync(path.join(wt, '.orc'));
   fs.writeFileSync(path.join(wt, '.orc', 'log.md'), 'x');
   git(wt, 'add', '.orc');
   same(orcTop(wt), wt);
+  same(orcTop(path.join(wt, '.orc')), wt);
 
   const bare = path.join(root, 'bare.git');
   const fromBare = path.join(root, 'from-bare');
   git(root, 'clone', '-q', '--bare', repo, bare);
   git(bare, 'worktree', 'add', '-q', '-b', 'b', fromBare);
   same(orcTop(fromBare), fromBare);
+
+  // The first `git worktree list` entry of these two is the git folder, not a checkout.
+  const separate = path.join(root, 'separate');
+  const fromSeparate = path.join(root, 'from-separate');
+  git(root, 'init', '-q', '--separate-git-dir', path.join(root, 'gitdir'), separate);
+  git(separate, 'commit', '-q', '--allow-empty', '-m', 'one');
+  git(separate, 'worktree', 'add', '-q', fromSeparate);
+  same(orcTop(fromSeparate), fromSeparate);
+  const sub = path.join(repo, 'module');
+  const fromSub = path.join(root, 'from-sub');
+  git(repo, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', separate, 'module');
+  git(sub, 'worktree', 'add', '-q', fromSub);
+  same(orcTop(fromSub), sub);
+  try {
+    process.chdir(fromSub);
+    const r = await run(['metrics', 'capture', '--workflow', 'pre-pr-review', '--transcript', MAIN, '--print']);
+    assert.match(JSON.parse(r.out).file, /^\.orc\/metrics\//, 'relative to the submodule checkout, which `git worktree list` does not name');
+  } finally {
+    process.chdir(cwd);
+  }
+  fs.renameSync(sub, path.join(root, 'module-gone'));
+  same(orcTop(fromSub), fromSub);
+});
+
+test('a git failure while finding the .orc/ folder is an error and leaves nothing in the worktree', async () => {
+  const root = fs.realpathSync.native(tempDir('orctop-fail'));
+  const repo = path.join(root, 'main');
+  const wt = path.join(root, 'linked');
+  for (const args of [['init', '-q', repo], ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'one'], ['-C', repo, 'worktree', 'add', '-q', wt]]) {
+    const r = spawnSync('git', args, { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+  }
+  const cwd = process.cwd();
+  const env = { ...process.env };
+  const fails = async (why) => {
+    const r = await run(['metrics', 'capture', '--workflow', 'pre-pr-review', '--transcript', MAIN]);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.err, /^metrics: cannot tell which checkout holds \.orc\/: /);
+    assert.match(r.err, why);
+    assert.deepEqual(fs.readdirSync(wt), ['.git']);
+  };
+  try {
+    process.chdir(wt);
+    // Git refuses a checkout another user owns: first the main one only, then the worktree as well.
+    // The empty entry clears any safe.directory the machine sets (CI runners trust every folder).
+    Object.assign(process.env, { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1', GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'safe.directory', GIT_CONFIG_VALUE_0: '', GIT_CONFIG_KEY_1: 'safe.directory', GIT_CONFIG_VALUE_1: wt.replace(/\\/g, '/') });
+    await fails(/failed in \S*main: .*dubious ownership/);
+    process.env.GIT_CONFIG_VALUE_1 = '';
+    await fails(/failed in \S*linked: .*dubious ownership/);
+    for (const k of Object.keys(process.env)) if (!(k in env)) delete process.env[k];
+    Object.assign(process.env, env);
+    // The main checkout was moved, so the worktree points at nothing.
+    fs.renameSync(repo, path.join(root, 'moved'));
+    await fails(/gitfile does not point to a valid repository|not a git repository: /);
+  } finally {
+    process.chdir(cwd);
+    for (const k of Object.keys(process.env)) if (!(k in env)) delete process.env[k];
+    Object.assign(process.env, env);
+  }
+});
+
+test('two sessions that start in the same second on one ticket keep separate metrics reports', async () => {
+  const dir = tempDir('two-sessions');
+  const out = path.join(dir, 'out');
+  const other = path.join(dir, 'sess-2.jsonl');
+  fs.writeFileSync(other, fs.readFileSync(MAIN, 'utf8').replaceAll('sess-1', 'sess-2'));
+  const files = [];
+  for (const t of [MAIN, other]) {
+    const r = await run(['metrics', 'capture', '--workflow', 'pre-pr-review', '--transcript', t, '--out', out]);
+    assert.equal(r.code, 0, r.err);
+    files.push(r.out);
+  }
+  assert.notEqual(files[0], files[1]);
+  assert.equal(fs.readdirSync(path.dirname(files[0])).length, 2);
 });
 
 test('metrics capture warns when the workflow was never invoked or a Leads: count is missing', async () => {

@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { parse } from './frontmatter.mjs';
 import { readText } from './text.mjs';
 import { parseExpected, scoreCase, locationsIn } from './corpus.mjs';
-import { orcTop } from './metrics.mjs';
+import { orcDir } from './metrics.mjs';
 import { resolveExecutable, runTool, formatCommand, binEnv, ARGV_LIMIT } from './dispatch.mjs';
 
 export const SCHEMA_VERSION = 1;
@@ -303,7 +303,7 @@ const wholeNumber = (v, name, min, max) => {
 };
 
 // The run options, validated, with their defaults.
-export function runOptions(opt, cwd, top) {
+export function runOptions(opt, cwd) {
   const variant = opt.variant ?? 'baseline';
   if (!VARIANT.test(variant)) throw new Error(`bench: --variant must be letters, digits, '.', '_' or '-' (up to 64), got ${variant}`);
   const budget = opt['budget-usd'] === undefined ? 2 : Number(opt['budget-usd']);
@@ -313,7 +313,7 @@ export function runOptions(opt, cwd, top) {
     budgetUsd: budget,
     timeoutSec: opt.timeout === undefined ? 900 : wholeNumber(opt.timeout, 'timeout', 1, 86400),
     runs: opt.runs === undefined ? 1 : wholeNumber(opt.runs, 'runs', 1, 100),
-    out: path.resolve(cwd, opt.out ?? path.join(top ?? cwd, '.orc', 'bench')),
+    out: orcDir(cwd, 'bench', opt.out),
     cases: opt.case ?? [],
     keep: Boolean(opt.keep),
     keepOutput: Boolean(opt['keep-output']),
@@ -395,7 +395,7 @@ async function runOne(c, plan, o, ctx, io) {
 // `bench run`: every selected case (default all), `runs` times each, into <out>/<runId>/. Exits 1 when a case is
 // malformed or unknown (nothing started) or when any run errored.
 export async function runBench({ repo, root, adapter, roles, models, opt, cwd, binaries = null, configFile = null }, io) {
-  const o = runOptions(opt, cwd, orcTop(cwd));
+  const o = runOptions(opt, cwd);
   const all = listBenchCases(root, []);
   const unknown = o.cases.filter((id) => !all.some((c) => c.id === id));
   if (unknown.length) throw new Error(`bench: no case ${unknown.join(', ')} (known: ${all.map((c) => c.id).join(', ')})`);
