@@ -1,5 +1,5 @@
 // What a task used: the transcript and ledger readers, costlog's usage columns, costlog check, dispatch's record and
-// --tier, the brief's lighter tier and the Small review tier.
+// --tier, the card a brief names and the Small review tier.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { isolateHome } from './helpers.mjs';
 import { main } from '../tools/orc.mjs';
-import { briefCard, lighterTier } from '../tools/lib/brief.mjs';
+import { briefCard } from '../tools/lib/brief.mjs';
 import { cardTokens, checkCostLog, costlog, sessionWindow } from '../tools/lib/costlog.mjs';
 import { score } from '../tools/lib/prsize.mjs';
 import { smallReason, isLightPath, isRiskPath } from '../tools/lib/reviewtier.mjs';
@@ -190,33 +190,12 @@ test('headless tokens: Antigravity\'s result, Codex\'s and Claude Code\'s sessio
   assert.equal(headlessTokens({ ...base, toolId: 'claude-code' }), null);
 });
 
-const BRIEF = (scope) => ['1. Goal: g', `2. Scope: ${scope}`, '   Worktree: C:/x/src on b @ abcdef1, fresh', '3. May change: src/other.js'].join('\n');
-const role = (name, tier = 'high') => ({ name, tier });
-
-test('lighterTier: docs-only builders and tests-and-docs refuters; anything unclear keeps the tier', () => {
-  assert.equal(lighterTier(BRIEF('`README.md`, docs/guide.md'), role('builder'))?.tier, 'mid');
-  assert.equal(lighterTier(BRIEF('tests/a.test.js and docs/guide.md'), role('refuter'))?.tier, 'mid');
-  for (const [scope, r] of [
-    ['tests/a.test.js', role('builder')],
-    ['docs/guide.md, src/app.js', role('refuter')],
-    ['docs/guide.md, src/', role('builder')],
-    ['core/AGENTS.md', role('builder')],
-    ['C:/repos/docs/app.js', role('refuter')],
-    ['https://example.com/docs/x.md', role('builder')],
-    ['the relevant files', role('builder')],
-    ['README.md, Dockerfile', role('builder')],
-    ['README.md', role('debugger')],
-    ['README.md', role('builder', 'mid')],
-  ]) assert.equal(lighterTier(BRIEF(scope), r), null, `${r.name}: ${scope}`);
+test('briefCard reads the card from the brief\'s own BOARD line only', () => {
   assert.equal(briefCard('11. Board:\n   BOARD: http://localhost:1 card cards/c-1 stage Build\n'), 'c-1');
   assert.equal(briefCard('> BOARD: x card cards/quoted stage Build\nBOARD: none'), null);
   for (const l of ['11. **Board** (builders): `BOARD: http://localhost:1 card cards/c-1 stage Build`', '   - BOARD: http://localhost:1 card cards/c-1 stage Build', '`BOARD: http://localhost:1 card cards/c-1 stage Build`']) assert.equal(briefCard(l), 'c-1', l);
   assert.equal(briefCard('7. Known: the last round used BOARD: http://localhost:1 card cards/other stage Build'), null, 'prose');
   assert.equal(briefCard('BOARD: <board address> card cards/<card id> stage <label>'), null);
-  assert.equal(lighterTier(BRIEF('`README.md` and everything in the `tools` folder'), role('builder')), null, 'a bare folder name');
-  for (const scope of ['./core/roles/builder.md', 'README.md, src/café.js', 'README.md, docs/../src/app.js', 'README.md, src/a#b.js']) assert.equal(lighterTier(BRIEF(scope), role('builder')), null, scope);
-  assert.equal(lighterTier(BRIEF('./docs/guide.md'), role('builder'))?.tier, 'mid');
-  assert.equal(lighterTier(BRIEF('README.md, e.g. the intro'), role('builder'))?.tier, 'mid');
 });
 
 const FULL_BRIEF = (scope, board = 'BOARD: http://localhost:1 card cards/c9 stage Build') => ['1. Goal: g', `2. Scope: ${scope}`, '   Worktree: here on b @ abcdef1, fresh', '3. May change / must not change: only that', '4. Must verify: `node --test`', '5. Do not: guess', '6. Output format and cap: 40 lines', '7. Known: nothing', '8. Scratch path: s/x.md', '9. Intent: n/a', '10. Data precondition: none needed', `11. Board: below`, `   ${board}`, ''].join('\n');
@@ -225,14 +204,6 @@ function briefFile(text) {
   fs.writeFileSync(f, text);
   return f;
 }
-
-test('brief lint prints the lighter tier before next:, only when there is one', async () => {
-  const light = await run(['brief', 'lint', briefFile(FULL_BRIEF('README.md')), '--role', 'builder']);
-  assert.equal(light.code, 0, light.err);
-  assert.match(light.err, /^tier: mid is enough for this builder \(every Scope path is documentation\): add `--tier mid` to orc dispatch, .*keep high when/);
-  assert.match(light.err, /\nnext: dispatch the builder/);
-  assert.doesNotMatch((await run(['brief', 'lint', briefFile(FULL_BRIEF('src/a.js')), '--role', 'builder'])).err, /tier:/);
-});
 
 test('dispatch: --tier picks that tier\'s model; the run is recorded, and a dry run is not', async () => {
   const dir = tempDir('stub');

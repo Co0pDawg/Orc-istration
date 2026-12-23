@@ -19,11 +19,9 @@ The template is the numbered "Marching orders" list in the rulebook (`core/AGENT
 
 6. When a report asks a question (a builder's `STATUS: QUESTION`, or a debugger's `QUESTION:` line other than `none`): answer it yourself when the answer follows from the spec, the ticket or the user's decisions; otherwise ask the user first. Resume the same agent with the answer, as the tool notes say, so it keeps the work in its context. A headless `orc dispatch` run cannot be resumed (Routed dispatch below). An answer that changes the scope is a new spec, not a resume. A QUESTION round is not a REWORK round.
 
-## Lighter tier
+## Lite mode
 
-When `brief lint` prints a `tier:` line before `next:`, the Scope's paths allow a lower tier than the role's own: a builder that edits documentation only, or a refuter of a change to tests and docs only. It is advice for sparing the High-tier model's usage limit, not a saving in tokens or price: on the replay benchmark Mid did the work as well as High, used 70% more tokens and cost 9% more (`docs/rulebook-notes.md`, "Lighter tier"). To take it, use `orc dispatch --tier mid`, or the tool notes' per-dispatch model override in-session; do not when the brief has the agent run tests and then commit, or you know the change is riskier than its paths say. No line means the role keeps its tier. What uses fewer tokens is fewer or narrower rounds.
-
-**Lite mode in a plain build loop.** The line `Orc orchestration: lite` in the developer's rulebook also applies when no workflow is running: builders run on the Mid tier and one refuter covers the whole diff after the last task. A change in an extra-scrutiny area the repo's rules name (payment, security, tenant data) runs full.
+The line `Orc orchestration: lite` in the developer's rulebook also applies when no workflow is running: builders run on the Mid tier and one refuter covers the whole diff after the last task. A change in an extra-scrutiny area the repo's rules name (payment, security, tenant data) runs full.
 
 ## Repeat refuters
 

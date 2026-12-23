@@ -39,7 +39,7 @@ Versions follow [Semantic Versioning](https://semver.org/): while the version is
 ### Added
 
 - A **Small** pre-PR review tier between Light and Full: `review-tier` prints `Small-eligible` for product code with a `pr-size` score of at most 400 and no prompt or sensitive path (`--sensitive <regex>` adds a repo's own). It runs the panel's code, errors and comments lanes and no second reviewer; the orchestrator checks the acceptance criteria. The lanes and limit come from replaying past reviews (`docs/rulebook-notes.md`).
-- `brief lint` prints a `tier:` line when the Scope's paths allow a lower tier (a documentation-only builder, a refuter of tests and docs only; it spares the High-tier model's limit, not tokens or price), and `dispatch --tier low|mid|high` runs a role on another tier on whichever tool routing picks.
+- `dispatch --tier low|mid|high` runs a role on another tier on whichever tool routing picks.
 - Repeat refuters review what changed since the last reviewed commit instead of the whole diff (trial, issue 65; `orchestration/brief.md`). `Orc orchestration: lite` now also covers a build loop run outside a workflow.
 - Sprint mode has a bug hunt for existing code (`orchestration/sprint/bug-hunt.md`): baseline, map, bugs ranked by harm, then one at a time from a reproduced failure to a root-cause fix with its test, end-to-end tests for what a user sees, and one `NOTES.md`. Before, it only covered building something new. The `debugger` role can now return a static lead (a likely cause from reading only) when its orders ask for one.
 - Sprint mode gives each sprint its own project folder, and a new build its own repository, so your editor shows the sprint's files instead of those of the repo you started from.

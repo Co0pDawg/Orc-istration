@@ -32,12 +32,10 @@ export const PRODUCT_PATTERNS = [
 // Light.
 const DEPENDENCY_FILE = /\.(lock|lockb|lockfile|resolved)$|(^|\/)(package-lock|packages\.lock|npm-shrinkwrap)\.json$|(^|\/)go\.sum$|(^|\/)(vendor(s|ed)?|third[-_]?party|node_modules)\//i;
 
-const lightKind = (p, kinds) => {
+export const isLightPath = (p) => {
   const n = p.replace(/\\/g, '/');
-  return !DEPENDENCY_FILE.test(n) && !PRODUCT_PATTERNS.some((re) => re.test(n)) && LIGHT_PATTERNS.some(({ kind, re }) => kinds.includes(kind) && re.test(n));
+  return !DEPENDENCY_FILE.test(n) && !PRODUCT_PATTERNS.some((re) => re.test(n)) && LIGHT_PATTERNS.some(({ re }) => re.test(n));
 };
-export const isLightPath = (p) => lightKind(p, ['test', 'doc']);
-export const isDocPath = (p) => lightKind(p, ['doc']);
 
 // Small: product code, but little of it (the `pr-size` score, tiers S and M) and none in a prompt file or a path that
 // names money, security, data schema or configuration. The limit and the lanes a Small review runs come from replaying

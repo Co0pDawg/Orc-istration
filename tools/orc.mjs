@@ -10,7 +10,7 @@ import { parse, normalizeEol, isGenerated } from './lib/frontmatter.mjs';
 import { parseRole } from './lib/roles.mjs';
 import { sha256, diskHash, loadManifest, writeManifest, safeRel, escapes } from './lib/manifest.mjs';
 import { knownTools, validateModels } from './lib/models.mjs';
-import { briefTemplate, lintBrief, lighterTier, briefCard, parseMarchingOrders, WRITER_ROLES } from './lib/brief.mjs';
+import { briefTemplate, lintBrief, briefCard, parseMarchingOrders, WRITER_ROLES } from './lib/brief.mjs';
 import { reviewTier } from './lib/reviewtier.mjs';
 import { runAutomerge, AUTOMERGE_USAGE, METHODS as AUTOMERGE_METHODS, MAX_SETTLE_MS, sanitizeRefuter, parseSettleMs } from './lib/automerge.mjs';
 import { runStackCheck, formatProblem, stackCheckNext, STACKCHECK_USAGE, PR_LIST_LIMIT } from './lib/stackcheck.mjs';
@@ -1998,8 +1998,6 @@ export async function main(argv, io = { out: console.log, err: console.error, st
         const routing = !problems.length && role
           ? briefRouting(repo, adapters ?? await loadAdapters(repo), role, briefText, opt._[2], fromOpt, io)
           : null;
-        const lighter = !problems.length && role ? lighterTier(briefText, role) : null;
-        if (lighter) io.err(`tier: ${lighter.tier} is enough for this ${role.name} (${lighter.reason}): add \`--tier ${lighter.tier}\` to orc dispatch, or the ${lighter.tier === 'mid' ? 'Mid' : lighter.tier}-tier model override in-session; this spares the ${role.tier}-tier model's limit, not tokens; keep ${role.tier} when the brief has it run tests and then commit`);
         io.err(`next: ${briefNext(problems.length, opt.role, routing)}`);
         return problems.length ? 1 : 0;
       }

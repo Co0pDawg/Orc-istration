@@ -1,6 +1,5 @@
 // Marching-orders briefs: the template and the lint both read the numbered list under the rulebook's
 // "Marching orders" heading, so neither can drift from core/AGENTS.md.
-import { isDocPath, isLightPath } from './reviewtier.mjs';
 
 export const WRITER_ROLES = ['builder', 'refuter', 'debugger'];
 
@@ -143,38 +142,5 @@ export function briefCard(text) {
     const m = /^\s*(?:(?:[-*]|\d+\.)\s+)?(?:\*{0,2}Board:?\*{0,2}(?:\s*\([^)]*\))?:?\s*)?`?BOARD:\s.*?\bcard cards\/([\w.:@+~-]+)/.exec(l);
     if (m) return m[1];
   }
-  return null;
-}
-
-// A path in a Scope item: a code span or a bare word that has a slash or a file extension.
-const PATH_WORD = /^[\p{L}\p{N}_.@~*+/:-]*(?:\/[\p{L}\p{N}_.@~*+/:-]*|\.[A-Za-z][A-Za-z0-9]{0,7})$/u;
-// File names with neither, which rule a lower tier out.
-const BARE_FILE = /^(?:Dockerfile|Makefile|Jenkinsfile|Gemfile|Rakefile|Procfile|Vagrantfile|Justfile)$/i;
-// Prose abbreviations that look like a file name.
-const NOT_PATH = /^(?:e\.g|i\.e|etc)$/i;
-
-// Whether the paths in the brief's Scope allow a lower tier than the role's own: {tier, reason} or null. Scope alone is
-// read, since it is the brief's list of files. Only two cases count, by
-// judgment (docs/rulebook-notes.md, "Lighter tier"): a builder that edits documentation only, and a refuter of a change
-// to tests and docs only. Anything else, a path that cannot be classed included, is null: the role keeps its tier.
-export function lighterTier(text, role) {
-  if (role.tier !== 'high' || !['builder', 'refuter'].includes(role.name)) return null;
-  const lines = ownLines(text.replace(/\r\n?/g, '\n').split('\n'));
-  const at = lines.findIndex((l) => /^\d+\.\s+\**scope\b/i.test(l));
-  if (at < 0) return null;
-  const end = lines.findIndex((l, i) => i > at && /^\d+\.\s/.test(l));
-  const scope = lines.slice(at, end < 0 ? undefined : end).filter((l) => !WORKTREE_LINE.test(l));
-  // The template's own label text ("exact files or URLs; ...") names no path.
-  const words = scope.join('\n').split(/[\s`"'(),;<>[\]]+/).map((w) => w.replace(/^\*\*|[.:*]+$/g, '').replace(/\\/g, '/').replace(/^(?:\.\/)+/, ''));
-  const paths = [...new Set(words.filter((w) => (PATH_WORD.test(w) || BARE_FILE.test(w)) && !NOT_PATH.test(w)))];
-  if (!paths.length) return null;
-  // Something that looks like a path but cannot be classed: no advice.
-  if (words.some((w) => !paths.includes(w) && !NOT_PATH.test(w) && /\/|\w\.[A-Za-z]/.test(w)) || paths.some((p) => /(^|\/)\.\.\//.test(p))) return null;
-  // A name in backticks that is no path (`tools`) may be a folder.
-  if ([...scope.join('\n').matchAll(/`([^`\s]+)`/g)].some(([, w]) => !paths.includes(w.replace(/[.:*]+$/, '').replace(/\\/g, '/').replace(/^(?:\.\/)+/, '')))) return null;
-  // An absolute path or a URL may sit under a folder named docs or tests that says nothing about the file.
-  if (paths.some((p) => /^(?:[A-Za-z]:|\/|~|\w+:\/\/)/.test(p))) return null;
-  if (role.name === 'builder' && paths.every(isDocPath)) return { tier: 'mid', reason: 'every Scope path is documentation' };
-  if (role.name === 'refuter' && paths.every(isLightPath)) return { tier: 'mid', reason: 'every Scope path is a test or documentation' };
   return null;
 }
