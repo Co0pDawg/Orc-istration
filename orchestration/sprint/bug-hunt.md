@@ -32,14 +32,14 @@ The repo belongs to someone else. Follow its conventions for code, tests and com
 
 The user goes over each fix as it lands, not only at the end. The walkthrough starts at the freeze, while the orchestrator does the T-5 work, and may use the last five minutes, when nothing is edited any more.
 
-The marks do not move: cut the lowest-ranked bug instead. After the freeze the only code change allowed is a must-fix from a late review, followed by a fresh run of the tests that cover it. When there is no time for both, revert that bug's commit instead, with any later commit that builds on it, run those tests on the result, and mark the bug parked. Stop waiting for reviews two minutes before T-5: the orchestrator reads that fix itself, and `NOTES.md` says it had no second review. A must-fix that comes later still is reported, not fixed.
+The marks do not move: cut the lowest-ranked bug instead. After the freeze the only code change allowed is a must-fix from a late review, followed by a fresh run of the tests that cover it. When there is no time for both, revert that bug's commit instead, with any later commit that builds on it, run those tests on the result, and mark the bug parked. Stop waiting for reviews two minutes before T-5: the orchestrator reads that fix itself, and `NOTES.md` says it had no second review. A must-fix that comes later still is reported, not fixed. A defect the orchestrator finds in the final diff read follows the same rule: fix and rerun, or revert.
 
 ## 1. Baseline
 
 Before changing anything:
 
 1. Read the repo's README, its contributor or agent instructions, and the tickets.
-2. **Check what it connects to, before running anything.** Read the configuration of the app and of the tests: databases, queues, mail, payments, any outside service. Point each at a local or throwaway one. When something names a shared one, stop and ask, because a test run or an app start can write to it or migrate it.
+2. **Check what it connects to, before running anything.** Read the configuration of the app and of the tests: databases, queues, mail, payments, any outside service. Point each at a local or throwaway one. When something names a shared one, stop and ask, because a test run or an app start can write to it or migrate it. Repoint with environment variables or an untracked override, never an edit to a tracked file that could reach a commit. **Every other checkout** (a reviewer's, a throwaway one) starts from the committed configuration: apply the same override there and check it before anything runs, and put it in each reviewer's brief.
 3. Build it. When it does not build, that is the first bug, and the failed build is its failing test: find the cause, have the user confirm it, fix it, commit, then go on with this list.
 4. Run the existing tests and start the app once. Record what was already red, skipped or flaky, so nobody mistakes it for your change later, and so a green run at the end means something. Run a slow suite in the background while you write the map; when it will not finish by the first mark, run the areas the tickets touch (with no tickets, those that cover the main flow) and record what was not run.
 
@@ -49,7 +49,7 @@ Before changing anything:
 - **When nobody lists the bugs,** look for them first: walk the main flows in the running app, then read the skipped tests, the error handling, the code that writes data and the code that checks access. Mark each one "suspected" until it is reproduced.
 - List the bugs with the harm each does, worst first: lost or wrong data, money, access to someone else's data, a crash, a wrong display. The user confirms the order.
 - Ask one round of at most 4 questions, as "Grill the brief" describes, about behaviour that could be intended. Old code often does something odd on purpose.
-- **When the repo has no end-to-end tests,** use one of those questions to ask whether to add a framework (Playwright is a good default). With a yes, install it in its own test project in the background now, with one test that opens the app, so it is ready when the first fix needs it.
+- **When the repo has no unit tests or no end-to-end tests,** use one of those questions to ask whether to add what is missing (the stack's usual unit test framework; Playwright for end-to-end). With a yes, install each in its own test project in the background now, with one opening test, and commit it on its own before the first fix. With a no, prove each fix by hand as section 4 describes.
 
 ## 3. One bug at a time
 
@@ -70,7 +70,7 @@ Rules for every fix:
 ## 4. End-to-end tests
 
 - Write one with each fix whose bug a user would see in the interface, and none for the rest: the unit test already guards those.
-- Use the framework the repo has, or the one approved in section 2. With neither, check each such bug by hand in the running app before and after the fix, and write the steps and both results in `NOTES.md`.
+- Use the framework the repo has, or the one approved in section 2. With neither, check each bug by hand in the running app before and after the fix, and write the steps and both results in `NOTES.md`.
 - Wait for a visible state, never a fixed time. Each test makes its own data and does not depend on another test having run.
 - Confirm each one can fail: write it before the fix and watch it fail. When the fix came first, run it with the fix taken out, in a throwaway checkout.
 - Before the freeze, run the full unit suite and the end-to-end suite on the last code commit, and compare with the baseline. When the full run will not fit the clock, run what covers the changed code and say what was not run.
@@ -80,7 +80,7 @@ Rules for every fix:
 - **Investigate in parallel, fix one at a time.** While you reproduce the first bug, up to 3 `debugger` agents can each trace another. Their brief says: read only, edit nothing, do not start the app or a test run. It asks for a **static lead** (the role's name for this): the likely cause as `file:line`, the evidence, the callers, what was ruled out, and the test that would prove it. It stays a lead until you have reproduced it.
 - **Check a lead yourself.** Read the lines it names before you show it to the user.
 - **One writer.** Fixes are usually small enough to do inline; otherwise one builder, resumed for each bug.
-- **Review each fix** as `sprint.md` describes for a slice, from its commit. The brief asks for three things on top: is this the cause or only the symptom, does the test fail without the fix, and which caller does the change break.
+- **Review each fix** as `sprint.md` describes for a slice, from its commit. The brief asks for three things on top: is this the cause or only the symptom, does the test fail without the fix, and which caller does the change break. A fix of only the symptom, a test that passes without the fix, and a broken caller are each a must-fix here.
 
 ## NOTES.md
 
@@ -101,6 +101,8 @@ Before the 70% mark, the next bug on the list comes first. Between that mark and
 1. The reviewers' logged should-fixes, each with a test.
 2. Edge cases beside each fix: empty, zero, duplicate, two at once, another tenant's record.
 3. Mutation testing on the changed lines only, as the ladder in `sprint.md` describes.
+
+A change to product code here is reviewed like a fix, so start one only when its review can be back before the freeze. Changes that touch only tests get the orchestrator's own read.
 
 ## Report
 
