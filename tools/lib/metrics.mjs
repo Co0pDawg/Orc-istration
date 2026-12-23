@@ -458,21 +458,30 @@ const git = (cwd, args) => {
   return r.status === 0 ? r.stdout.trim() : null;
 };
 
-export const repoTop = (cwd) => git(cwd, ['rev-parse', '--show-toplevel']);
+const repoTop = (cwd) => git(cwd, ['rev-parse', '--show-toplevel']);
 
-// The checkout whose .orc/ holds the run logs, metrics and bench results. For a linked worktree it is the main checkout,
-// so the logs outlive the worktree and leave nothing in it that blocks its cleanup. A repo that tracks .orc/ keeps them
-// in the worktree, to be committed with the branch; so does a bare repo, which has no main checkout.
+// The checkout whose .orc/ holds the run logs, metrics and bench results (`cwd` itself outside a repo). For a linked
+// worktree it is the main checkout, so the logs outlive the worktree and leave nothing in it that blocks its cleanup.
+// A repo that tracks .orc/ keeps them in the worktree, to be committed with the branch; so does one whose main entry is
+// no work tree (a bare repo, or the git folder of a --separate-git-dir repo). A git query that fails is an error, never
+// an answer: guessing would read or write the logs of the wrong checkout.
 export function orcTop(cwd) {
   const top = repoTop(cwd);
-  if (!top) return null;
-  const [dir, common] = (git(top, ['rev-parse', '--git-dir', '--git-common-dir']) ?? '').split('\n');
-  if (!common || path.resolve(top, dir) === path.resolve(top, common)) return top;
-  if (git(top, ['ls-files', '--', '.orc'])) return top;
-  const [first, ...rest] = (git(top, ['worktree', 'list', '--porcelain']) ?? '').split('\n\n')[0].split('\n');
-  const main = first.replace(/^worktree /, '');
-  return rest.includes('bare') || !fs.existsSync(main) ? top : main;
+  if (!top) return cwd;
+  const ask = (...args) => {
+    const r = spawnSync('git', args, { cwd: top, encoding: 'utf8', shell: false, windowsHide: true, maxBuffer: 1 << 28 });
+    if (r.status !== 0) throw new Error(`cannot tell which checkout holds .orc/: git ${args.join(' ')} failed in ${top}: ${(r.stderr || r.error?.message || 'no output').trim()}`);
+    return r.stdout.trim();
+  };
+  const [dir, common] = ask('rev-parse', '--git-dir', '--git-common-dir').split('\n');
+  if (path.resolve(top, dir) === path.resolve(top, common)) return top;
+  if (ask('ls-files', '--', '.orc')) return top;
+  const main = ask('worktree', 'list', '--porcelain').split('\n')[0].replace(/^worktree /, '');
+  return repoTop(main) ?? top;
 }
+
+// A default `.orc/<sub>` folder, unless the caller names one (then git is not asked).
+export const orcDir = (cwd, sub, given) => path.resolve(cwd, given ?? path.join(orcTop(cwd), '.orc', sub));
 
 export function findTranscript(id, projectsDir = path.join(os.homedir(), '.claude', 'projects')) {
   if (!id) throw new Error('metrics: no session id. Run inside Claude Code (CLAUDE_CODE_SESSION_ID) or pass --session / --transcript.');
@@ -514,8 +523,7 @@ export function capture({ cwd, workflow, session, transcript, log, mode, version
   if (!fs.existsSync(mainPath)) throw new Error(`metrics: transcript not found: ${mainPath}`);
   if (log && !fs.existsSync(path.resolve(cwd, log))) throw new Error(`metrics: run log not found: ${path.resolve(cwd, log)}`);
   const top = repoTop(cwd) ?? cwd;
-  const logTop = orcTop(cwd) ?? cwd;
-  const outDir = path.resolve(cwd, out ?? path.join(logTop, '.orc', 'metrics'));
+  const outDir = orcDir(cwd, 'metrics', out);
   const roots = [top];
   for (const l of (git(cwd, ['worktree', 'list', '--porcelain']) ?? '').split('\n')) {
     const m = /^worktree (.+)$/.exec(l);
@@ -531,10 +539,12 @@ export function capture({ cwd, workflow, session, transcript, log, mode, version
   const started = new Date(report.startedUtc);
   const stamp = started.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
   const slug = ticket ?? (branch ?? 'no-branch').replace(/[^\w-]/g, '-');
-  const runId = `${stamp}-${workflow.replace(/:/g, '-')}-${slug}-${developer.slice(0, 6)}`;
+  // The session part keeps two sessions apart in the shared folder; a recapture of the same one keeps its name.
+  const sessionHash = crypto.createHash('sha256').update(String(report.sessionId)).digest('hex').slice(0, 6);
+  const runId = `${stamp}-${workflow.replace(/:/g, '-')}-${slug}-${developer.slice(0, 6)}-${sessionHash}`;
   const file = path.join(outDir, started.toISOString().slice(0, 7), `${runId}.json`);
   // Repo-relative only when the file sits inside the repo; anything else would carry a home or scratchpad path.
-  const rel = [top, logTop]
+  const rel = [top, ...(out ? [] : [path.resolve(outDir, '..', '..')]), ...roots]
     .map((t) => path.relative(t, file).replace(/\\/g, '/'))
     .find((r) => r && !r.startsWith('../') && r !== '..' && !path.isAbsolute(r) && !path.win32.isAbsolute(r));
   const full = {

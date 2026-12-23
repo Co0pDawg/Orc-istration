@@ -29,7 +29,7 @@ A step that needs a setting it still lacks stops, names the setting, and points 
 
 ## Files
 
-Generated files (ticket dumps, descriptions, comment bodies, downloads) go in the session's scratch folder by absolute path, never in the working tree. Run logs and metrics go in the target repo's `.orc/` folder, which the review panel already uses and keeps out of its diffs; they stay uncommitted unless the repo commits `.orc/`.
+Generated files (ticket dumps, descriptions, comment bodies, downloads) go in the session's scratch folder by absolute path, never in the working tree. Run logs and metrics go in the `.orc/` folder of the target repo's main checkout, also from a linked worktree (`review/calibration.md`, "Location"), which the review panel already uses and keeps out of its diffs; they stay uncommitted unless the repo commits `.orc/`.
 
 ## Orchestration
 

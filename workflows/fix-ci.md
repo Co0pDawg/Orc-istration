@@ -81,4 +81,4 @@ node <checkout>/tools/orc.mjs poll --every 300 --timeout 14400 --until '\x22stat
 
 ## Report
 
-End every invocation, and each loop exit, with: each run examined (number, build id, result); each failure with its class, cause and outcome (fixed in `<commit>`, confirmed green, pending, or handed back with the reason); what was verified locally and what was not; and anything left uncommitted. Capture metrics first when the tool supports it (`metrics capture --workflow fix-ci`); the report stays uncommitted under `.orc/`.
+End every invocation, and each loop exit, with: each run examined (number, build id, result); each failure with its class, cause and outcome (fixed in `<commit>`, confirmed green, pending, or handed back with the reason); what was verified locally and what was not; and anything left uncommitted. Capture metrics first when the tool supports it (`metrics capture --workflow fix-ci`); the report stays uncommitted under the main checkout's `.orc/metrics/`.
