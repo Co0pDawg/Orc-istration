@@ -37,7 +37,7 @@ The rulebook (`core/AGENTS.md` in this checkout) governs every dispatch: marchin
 
 **Lite mode** saves usage on a tight plan: `--lite`, or the line `Orc orchestration: lite` in the developer's rulebook (`--full` overrides it). Each workflow says what it changes. A change in an extra-scrutiny area the target repo's rulebook or review rules name always runs full.
 
-**Metrics** (Claude Code only): `node <checkout>/tools/orc.mjs metrics capture --workflow <name> [--mode lite|full]` writes a report under `.orc/metrics/` (`review/metrics.md`). Outside Claude Code it prints `metrics: skipped` and exits 0, and the run goes on. A capture that exits 1 is noted in the summary and never stops the run.
+**Metrics** (Claude Code only): `node <checkout>/tools/orc.mjs metrics capture --workflow <name> [--mode lite|full]` writes a report under the main checkout's `.orc/metrics/` (`review/metrics.md`). Outside Claude Code it prints `metrics: skipped` and exits 0, and the run goes on. A capture that exits 1 is noted in the summary and never stops the run.
 
 **Commands, not shell snippets:** a step that computes something runs an `orc` command (`pr-size`, `text-check`, `poll`, `now`; `node <checkout>/tools/orc.mjs help <command>`) or plain `git`, so it runs the same in any shell.
 

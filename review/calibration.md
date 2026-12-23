@@ -6,7 +6,9 @@ This file is the single source for the run-log format, the verdict values, how v
 
 ## Run log
 
-**Location.** `.orc/reviews/<YYYY-MM-DD>-<branch-slug>.md` in the reviewed repo, where the slug is the branch name with `/` replaced by `-`. When the file exists, append `-2`, `-3` and so on. A project whose review rules name another folder uses that one and passes it to `calibration --logs <dir>`. The repo decides whether `.orc/` is committed; most keep it untracked.
+**Location.** `.orc/reviews/<YYYY-MM-DD>-<branch-slug>.md` in the reviewed repo's main checkout, where the slug is the branch name with `/` replaced by `-`. When the file exists, append `-2`, `-3` and so on. A project whose review rules name another folder uses that one and passes it to `calibration --logs <dir>`. The repo decides whether `.orc/` is committed; most keep it untracked.
+
+In a linked worktree the main checkout is the first path `git worktree list` prints. Write there, not in the worktree: the log outlives the worktree, and a leftover file would stop the worktree from being cleaned up. Use the worktree's own `.orc/` only when the repo commits it (`git ls-files .orc` prints something) or the first entry is `(bare)`. Every `.orc/` path in this file means that folder.
 
 **Format.** Write the log after the report:
 
@@ -120,7 +122,7 @@ For leftovers, corrections and older logs (the `review-verdict` command or skill
 node <orc checkout>/tools/orc.mjs calibration [--logs <dir>] [--min-precision <0-1>]
 ```
 
-`--logs` defaults to `.orc/reviews/` under the current repo. The command counts; never hand-count table rows. It prints:
+`--logs` defaults to that same `.orc/reviews/` folder ("Location" above). The command counts; never hand-count table rows. It prints:
 
 - a summary line: logs parsed and skipped, findings, the triaged-verdict count the trigger uses (developer verdicts only), agent verdicts and escaped defects;
 - a **Lanes** table: findings, confirmed, false positive, wont fix, not actioned, unverdicted (pending plus non-canonical), precision, flag, agent verdicts, escaped and recall. Confirmed, false positive and wont fix hold developer verdicts only, so the verdict columns add up to findings. Precision is `confirmed / (confirmed + false-positive)` and shows only from 5 such verdicts. Recall is `confirmed / (confirmed + escaped)` and shows only when the lane has at least one escaped defect and 5 or more such rows; with no escape recorded it is `n/a`, since nobody has yet looked for what the lane missed. A lane is flagged when its precision is below `--min-precision` (default 0.6), when it has 3 or more false positives, or when it has 2 or more escaped defects;

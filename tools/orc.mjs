@@ -24,7 +24,7 @@ import { statsReport } from './lib/stats.mjs';
 import { listCases, scoreReport } from './lib/corpus.mjs';
 import { listBenchCases, runBench, loadBenchResults, benchReport, BENCH_USAGE } from './lib/bench.mjs';
 import { runQueue, QUEUE_USAGE } from './lib/queue.mjs';
-import { capture, loadRuns, metricsReport, repoTop, DEFAULT_PRICES } from './lib/metrics.mjs';
+import { capture, loadRuns, metricsReport, orcTop, DEFAULT_PRICES } from './lib/metrics.mjs';
 import { dispatchPlan, runDispatch, formatCommand, argvProblem, binEnv, unavailable } from './lib/dispatch.mjs';
 import { orcaDisplayCommand, resolveOrcaExecutable, orcaPlan, startOrcaWorker } from './lib/orca.mjs';
 import { mergeHooks, formatLike, readSettings, writeSettings, ANTIGRAVITY_GUARD_KEY, antigravityGuardPath, antigravityGuardScript, setAntigravityGuard, removeAntigravityGuard } from './lib/hooks.mjs';
@@ -2181,7 +2181,7 @@ export async function main(argv, io = { out: console.log, err: console.error, st
     const min = opt['min-precision'] === undefined ? DEFAULT_MIN_PRECISION : Number(opt['min-precision']);
     if (!(min >= 0 && min <= 1)) return fail(`calibration: --min-precision must be a number from 0 to 1, got ${opt['min-precision']}`);
     try {
-      const logs = path.resolve(opt.logs ?? path.join(repoTop(process.cwd()) ?? process.cwd(), '.orc', 'reviews'));
+      const logs = path.resolve(opt.logs ?? path.join(orcTop(process.cwd()) ?? process.cwd(), '.orc', 'reviews'));
       emit(calibrationReport(logs, min));
       return 0;
     } catch (e) {
@@ -2212,7 +2212,7 @@ export async function main(argv, io = { out: console.log, err: console.error, st
       return { board, boardRepo: rule.boardRepo };
     };
     try {
-      const top = repoTop(process.cwd()) ?? process.cwd();
+      const top = orcTop(process.cwd()) ?? process.cwd();
       const sources = {
         logs: path.resolve(opt.logs ?? path.join(orcHome(), 'log')),
         board: statsBoard(),
@@ -2280,7 +2280,7 @@ export async function main(argv, io = { out: console.log, err: console.error, st
         return await runBench({ repo, root, adapter, roles, models, opt, cwd: io.cwd ? io.cwd() : process.cwd(), binaries: cfg.config?.binaries ?? null, configFile: cfg.file }, io);
       }
       if (sub === 'report' && opt._.length === 2) {
-        const dir = path.resolve(opt.dir ?? path.join(repoTop(process.cwd()) ?? process.cwd(), '.orc', 'bench'));
+        const dir = path.resolve(opt.dir ?? path.join(orcTop(process.cwd()) ?? process.cwd(), '.orc', 'bench'));
         const { results, skipped } = loadBenchResults(dir);
         emit(benchReport(results, skipped));
         return 0;
@@ -2345,7 +2345,7 @@ export async function main(argv, io = { out: console.log, err: console.error, st
       }
       if (sub === 'report' && opt._.length === 2) {
         const prices = opt.prices ? JSON.parse(read(path.resolve(opt.prices))) : DEFAULT_PRICES;
-        const dir = path.resolve(opt.dir ?? path.join(repoTop(process.cwd()) ?? process.cwd(), '.orc', 'metrics'));
+        const dir = path.resolve(opt.dir ?? path.join(orcTop(process.cwd()) ?? process.cwd(), '.orc', 'metrics'));
         emit(metricsReport(loadRuns(dir), prices));
         return 0;
       }

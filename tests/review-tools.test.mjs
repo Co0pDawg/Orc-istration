@@ -6,11 +6,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { main } from '../tools/orc.mjs';
 import { parseRunLog, verdictOf, sourceOf, calibrationReport, aggregate, precision } from '../tools/lib/calibration.mjs';
 import { parseExpected } from '../tools/lib/corpus.mjs';
-import { DEFAULT_PRICES, readTranscript, measureAgent, redactPath, agentResult, loopOutcomes, findingsFromLog, routedAgentsFromLog, runReport, findTranscript, cost, metricsReport, loadRuns, isoWeek, uniqueAgents } from '../tools/lib/metrics.mjs';
+import { DEFAULT_PRICES, readTranscript, measureAgent, redactPath, agentResult, loopOutcomes, findingsFromLog, routedAgentsFromLog, runReport, findTranscript, cost, metricsReport, loadRuns, isoWeek, uniqueAgents, orcTop } from '../tools/lib/metrics.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FIX = path.join(REPO, 'tests', 'fixtures');
@@ -587,6 +588,47 @@ test('metrics capture --print writes nothing; without it, one report under <out>
   assert.equal(JSON.parse(inRepo.out).file, `.orc/metrics/2026-01/${runId}.json`);
 });
 
+test('logs default to the main checkout from a linked worktree, unless the repo tracks .orc/ or is bare', async () => {
+  const root = fs.realpathSync.native(tempDir('orctop'));
+  const git = (cwd, ...args) => {
+    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  const same = (a, b) => assert.equal(path.resolve(a), path.resolve(b));
+  const repo = path.join(root, 'main');
+  const wt = path.join(root, 'linked');
+  git(root, 'init', '-q', repo);
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'one');
+  git(repo, 'worktree', 'add', '-q', wt);
+  fs.mkdirSync(path.join(repo, 'sub'));
+  same(orcTop(path.join(repo, 'sub')), repo);
+  same(orcTop(wt), repo);
+  assert.equal(orcTop(root), null, 'outside a repo');
+
+  const cwd = process.cwd();
+  try {
+    process.chdir(wt);
+    const r = await run(['metrics', 'capture', '--workflow', 'pre-pr-review', '--transcript', MAIN]);
+    assert.equal(r.code, 0, r.err);
+    assert.ok(path.resolve(r.out).startsWith(path.join(repo, '.orc', 'metrics')), r.out);
+    assert.match(JSON.parse(fs.readFileSync(r.out, 'utf8')).file, /^\.orc\/metrics\//);
+    assert.deepEqual(fs.readdirSync(wt), ['.git'], 'nothing is left in the worktree');
+  } finally {
+    process.chdir(cwd);
+  }
+
+  fs.mkdirSync(path.join(wt, '.orc'));
+  fs.writeFileSync(path.join(wt, '.orc', 'log.md'), 'x');
+  git(wt, 'add', '.orc');
+  same(orcTop(wt), wt);
+
+  const bare = path.join(root, 'bare.git');
+  const fromBare = path.join(root, 'from-bare');
+  git(root, 'clone', '-q', '--bare', repo, bare);
+  git(bare, 'worktree', 'add', '-q', '-b', 'b', fromBare);
+  same(orcTop(fromBare), fromBare);
+});
+
 test('metrics capture warns when the workflow was never invoked or a Leads: count is missing', async () => {
   const none = await run(['metrics', 'capture', '--workflow', 'release', '--transcript', MAIN, '--print']);
   assert.equal(none.code, 0, none.err);
@@ -640,7 +682,7 @@ test('metrics capture outside Claude Code: no session, no transcript, no CLAUDE_
   const never = path.join(out, 'never');
   assert.strictEqual((await run(['metrics', 'capture', '--workflow', 'pre-pr-review', '--out', never])).code, 0);
   assert.strictEqual(fs.existsSync(never), false, 'the --out folder is not created');
-  const defaultDir = path.join(REPO, '.orc', 'metrics');
+  const defaultDir = path.join(orcTop(REPO), '.orc', 'metrics');
   const snapshot = () => (fs.existsSync(defaultDir) ? fs.readdirSync(defaultDir, { recursive: true }).sort() : null);
   const before = snapshot();
   assert.strictEqual((await run(['metrics', 'capture', '--workflow', 'pre-pr-review'])).code, 0);

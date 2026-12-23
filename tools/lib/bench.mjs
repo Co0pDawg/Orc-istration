@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { parse } from './frontmatter.mjs';
 import { readText } from './text.mjs';
 import { parseExpected, scoreCase, locationsIn } from './corpus.mjs';
+import { orcTop } from './metrics.mjs';
 import { resolveExecutable, runTool, formatCommand, binEnv, ARGV_LIMIT } from './dispatch.mjs';
 
 export const SCHEMA_VERSION = 1;
@@ -394,8 +395,7 @@ async function runOne(c, plan, o, ctx, io) {
 // `bench run`: every selected case (default all), `runs` times each, into <out>/<runId>/. Exits 1 when a case is
 // malformed or unknown (nothing started) or when any run errored.
 export async function runBench({ repo, root, adapter, roles, models, opt, cwd, binaries = null, configFile = null }, io) {
-  const top = spawnSync('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', shell: false, windowsHide: true });
-  const o = runOptions(opt, cwd, top.status === 0 ? top.stdout.trim() : null);
+  const o = runOptions(opt, cwd, orcTop(cwd));
   const all = listBenchCases(root, []);
   const unknown = o.cases.filter((id) => !all.some((c) => c.id === id));
   if (unknown.length) throw new Error(`bench: no case ${unknown.join(', ')} (known: ${all.map((c) => c.id).join(', ')})`);
