@@ -22,8 +22,10 @@ export const STAGES_BY_KIND = {
   'bug-hunt': ['Reproduce', 'Cause', 'Fix', 'Review'],
 };
 export const BOARD_TIMEOUT_MS = 6000;
-// After a timeout the board is left alone this long, so a hung board costs one wait and not one per command.
+// After a slow failure the board is left alone this long, so a hung board costs one wait and not one per command.
+// The board CLI has its own, shorter limits, so a failure is slow by the time it took, not by who gave up.
 export const BOARD_BACKOFF_MS = 120_000;
+const SLOW_FAILURE_MS = 1000;
 const LOCK_WAIT_MS = 5000;
 const LOCK_STALE_MS = 10_000;
 
@@ -205,7 +207,7 @@ function matchAcPrefix(raw) {
   const innerPunct = m[3] || '';
   let rest = s.slice(m[0].length);
   if (delim) {
-    if (!rest.startsWith(delim)) return null;
+    if (!rest.startsWith(delim)) return matchBoldTitle(s);
     rest = rest.slice(delim.length);
   }
   let text;
@@ -221,6 +223,17 @@ function matchAcPrefix(raw) {
     text = rest.slice(sep[0].length).trim();
   }
   return text ? { id, text } : null;
+}
+
+// Bold that covers a title as well as the id: **AC-2: Title.** text
+function matchBoldTitle(s) {
+  const m = /^(\*\*|__)(AC-\d+)(?:\s*[:—–]\s*|\s*-\s+|\.\s+|\s+)(\S.*?)\1(.*)$/.exec(s);
+  if (!m) return null;
+  const title = m[3].trim();
+  const rest = m[4].trim();
+  if (!rest) return { id: m[2], text: title };
+  if (rest.startsWith(':')) return { id: m[2], text: `${title}${rest}` };
+  return { id: m[2], text: `${title}${/[.:!?]$/.test(title) || /^[-–—]/.test(rest) ? '' : ':'} ${rest}` };
 }
 
 function parseAcLine(line) {
@@ -246,7 +259,7 @@ function parseAcLine(line) {
 }
 
 // Extracts numbered AC-<n> requirements from a REQUIREMENTS.md string.
-// Returns { acs: [{id, text}], duplicates: [id], skipped: [id] }; skipped ids begin a list item but no text could be read.
+// Returns { acs: [{id, text}], duplicates: [id], skipped: [id] }; skipped ids begin a line but no text could be read.
 export function parseAcs(markdown) {
   const lines = stripBom(markdown).replace(/\r\n/g, '\n').split('\n');
   let fence = null;
@@ -266,10 +279,10 @@ export function parseAcs(markdown) {
     if (fence) continue;
     const parsed = parseAcLine(line);
     if (!parsed) {
-      const wrapped = /^\s+(?![-*+]\s|\d+[.)]\s|[|#])(\S.*)$/.exec(line);
+      const missed = /^\s*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+|\|\s*)?(?:\[[ xX]\]\s+)?(?:\*\*|__|`)?(AC-\d+)(?!\w|-\w)/.exec(line);
+      const wrapped = !missed && /^\s*(?![-*+]\s|\d+[.)]\s|[|#>]|[-=*_]{3,}\s*$)(\S.*)$/.exec(line);
       if (open && wrapped) open.text += ` ${wrapped[1].trim()}`;
       else open = null;
-      const missed = /^\s*(?:[-*+]|\d+[.)])\s+(AC-\d+)\s/.exec(line);
       if (missed) skipped.add(missed[1]);
       continue;
     }
@@ -535,7 +548,7 @@ function runBoardBatch(cli, payload, port, timeoutMs, env) {
 
 const oneLine = (text) => String(text || '').replace(/\s+/g, ' ').trim().slice(0, 200);
 
-async function mirrorToBoard(meta, events, { isStart, command, nowIso, env, err, timeoutMs }) {
+async function mirrorToBoard(meta, events, { dir, isStart, command, now, env, err, timeoutMs }) {
   if (!meta.session) return;
   const target = resolveBoardTarget(env);
   if (target.kind === 'none') return;
@@ -554,27 +567,41 @@ async function mirrorToBoard(meta, events, { isStart, command, nowIso, env, err,
   const backoffFile = path.join(os.tmpdir(), `orc-${meta.session}.board-backoff`);
   if (!isStart && command !== 'finish' && command !== 'sync' && Date.now() - fileTime(backoffFile) < BOARD_BACKOFF_MS) return;
 
-  const deadline = Date.now() + timeoutMs;
-  const firstOp = isStart ? 'set' : 'update';
-  const payload = JSON.stringify(buildBoardBatch(meta, events, { sessionOp: firstOp, nowIso }));
-  let res = await runBoardBatch(target.cli, payload, target.port, timeoutMs, env);
+  const began = Date.now();
+  const left = () => timeoutMs - (Date.now() - began);
+  const send = async (rec, sessionOp) => {
+    const payload = JSON.stringify(buildBoardBatch(rec.meta, rec.events, { sessionOp, nowIso: formatIso(now()) }));
+    return runBoardBatch(target.cli, payload, target.port, left(), env);
+  };
 
-  // If update failed because the session doc was not yet on the board (404 / not found), retry once with set.
-  if (!res.ok && !res.timedOut && firstOp === 'update' && /\b404\b|not\s*found/i.test(res.stderr)) {
-    const remaining = deadline - Date.now();
-    if (remaining > 150) {
-      const fallback = JSON.stringify(buildBoardBatch(meta, events, { sessionOp: 'set', nowIso }));
-      res = await runBoardBatch(target.cli, fallback, target.port, remaining, env);
+  // The board write runs outside the record's lock, so another command's older write can land after a newer one.
+  // Whoever writes last therefore checks that the record is still what it sent, and sends it again when it is not.
+  let sent = { meta, events };
+  let res = await send(sent, isStart ? 'set' : 'update');
+  for (;;) {
+    // An update fails when the session doc is not on the board yet (404 / not found): create it.
+    if (!res.ok && !res.timedOut && /\b404\b|not\s*found/i.test(res.stderr) && left() > 150) res = await send(sent, 'set');
+    if (!res.ok) break;
+    let latest;
+    try {
+      latest = withLock(dir, () => loadRecord(dir), Math.max(0, left()));
+    } catch (e) {
+      res = { ok: false, stderr: `could not check it is up to date: ${e instanceof Error ? e.message : String(e)}` };
+      break;
     }
+    if (JSON.stringify([latest.meta, latest.events]) === JSON.stringify([sent.meta, sent.events])) break;
+    sent = latest;
+    res = left() > 150 ? await send(sent, 'update') : { ok: false, stderr: 'the record changed meanwhile and there was no time to send it again' };
   }
 
+  const slow = !res.ok && (res.timedOut || Date.now() - began > SLOW_FAILURE_MS);
   try {
-    if (res.timedOut) fs.writeFileSync(backoffFile, '');
+    if (slow) fs.writeFileSync(backoffFile, '');
     else fs.rmSync(backoffFile, { force: true });
   } catch { /* only costs another wait */ }
   if (!res.ok) {
-    const last = command === 'finish' ? '; run sync once the board is back' : '';
-    const pause = res.timedOut && !last ? `; not tried again for ${BOARD_BACKOFF_MS / 60_000} minutes` : '';
+    const last = sent.meta.completed ? '; run sync once the board is back' : '';
+    const pause = slow && !last ? `; not tried again for ${BOARD_BACKOFF_MS / 60_000} minutes` : '';
     err(`sprint-log: record saved, board not updated (${oneLine(res.stderr)})${last}${pause}`);
   }
 }
@@ -591,6 +618,7 @@ function fileTime(file) {
 // Runs fn while holding a lock folder in dir, so two commands started together cannot drop each other's change.
 export function withLock(dir, fn, waitMs = LOCK_WAIT_MS) {
   if (!fs.existsSync(dir)) return fn(); // the command names the missing folder, or creates it (start)
+  if (!fs.statSync(dir).isDirectory()) throw new CliError(`--dir ${dir} exists and is not a folder`);
   const lock = path.join(dir, '.sprint-log.lock');
   const giveUp = Date.now() + waitMs;
   for (;;) {
@@ -633,6 +661,9 @@ function applyStdin(parsed, text) {
       const list = Array.isArray(value) ? value : [value];
       if (!list.every((v) => typeof v === 'string' && v.trim())) throw new CliError(`--stdin: "${key}" must be text or a list of text`);
       parsed.refs.push(...list.map((v) => v.trim()));
+    } else if (BOOL_FLAGS.has(flag) && allowed.has(flag) && flag !== '--stdin') {
+      if (typeof value !== 'boolean') throw new CliError(`--stdin: "${key}" must be true or false`);
+      if (value) parsed.opts[flag] = true;
     } else if (!VALUE_FLAGS.has(flag) || !allowed.has(flag) || flag === '--dir') {
       throw new CliError(`--stdin: "${key}" is not valid for "${parsed.command}"`);
     } else if (Object.hasOwn(parsed.opts, flag)) {
@@ -959,7 +990,10 @@ function handleFinish(opts, pos, dir, nowIso) {
   const { eventsPath, metaPath, meta, events } = loadRecord(dir);
   const nowText = opts['--now']?.trim();
   const title = nowText ? `Sprint finished: ${nowText}` : 'Sprint finished';
-  const kept = events.at(-1)?.title.startsWith('Sprint finished') ? events.slice(0, -1) : events;
+  // A first try that saved the event but not the meta leaves its milestone last: replace that one only.
+  const last = events.at(-1);
+  const halfSaved = last?.kind === 'milestone' && /^Sprint finished(?:: |$)/.test(last.title);
+  const kept = halfSaved ? events.slice(0, -1) : events;
   const nextEvents = [...kept, { at: nowIso, kind: 'milestone', title }];
   const nextMeta = { ...meta, completed: nowIso, ...(nowText ? { now: nowText } : {}) };
   writeJsonAtomic(eventsPath, nextEvents);
@@ -1042,8 +1076,9 @@ export async function run(argv, {
 
     await mirrorToBoard(result.meta, result.events, {
       isStart: Boolean(result.isStart),
+      dir,
       command,
-      nowIso,
+      now,
       env,
       err,
       timeoutMs,

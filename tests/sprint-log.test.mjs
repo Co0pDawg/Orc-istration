@@ -23,6 +23,8 @@ process.on('exit', () => fs.rmSync(EMPTY_ORC_DATA, { recursive: true, force: tru
 function makeTemp(t, prefix = 'orc-sprint-') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   t.after(() => {
+    // A record's back-off file sits in the shared temp folder and is named after the session in it.
+    try { fs.rmSync(backoffFile(dir), { force: true }); } catch { /* no record in this folder */ }
     for (const name of fs.readdirSync(dir)) {
       const full = path.join(dir, name);
       if (fs.lstatSync(full).isSymbolicLink()) fs.rmSync(full, { recursive: false, force: true });
@@ -48,7 +50,7 @@ async function runLog(argv, { dir, env, now, timeoutMs, stdin } = {}) {
   return { code, out: out.join('\n'), err: err.join('\n') };
 }
 
-const readJsonSafe = (dir) => { try { return readJson(dir, 'story-meta.json').session; } catch { return 'none'; } };
+const backoffFile = (dir) => path.join(os.tmpdir(), `orc-${readJson(dir, 'story-meta.json').session}.board-backoff`);
 
 function readJson(dir, name) {
   return JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
@@ -504,6 +506,7 @@ setTimeout(() => {}, 30000);
   assert.match(rHang.err, /timed out/);
   assert.ok(elapsed < 2000, `logger must not wait on inherited pipe (took ${elapsed} ms)`);
   assert.strictEqual(readJson(dirHang, 'story-meta.json').title, 'Hang Board');
+  assert.ok(fs.existsSync(backoffFile(dirHang)));
 });
 
 test('sprint-log CLI: --help and running through a directory junction', (t) => {
@@ -637,7 +640,6 @@ test('sprint-log hung board: one wait, then left alone, but finish and sync stil
   const count = () => fs.readFileSync(calls, 'utf8').length;
   const go = (argv) => runLog(argv, { dir, env: hung.env, timeoutMs: 1500 });
   const first = await go(['start', '--title', 'Hung', '--minutes', '45']);
-  t.after(() => fs.rmSync(path.join(os.tmpdir(), `orc-${readJsonSafe(dir)}.board-backoff`), { force: true }));
   assert.match(first.err, /not tried again for 2 minutes/);
   for (const argv of [['event', 'decision', 'a'], ['tests', '1', '1']]) assert.strictEqual((await go(argv)).err, '');
   assert.strictEqual(count(), 1, 'no second wait');
@@ -661,4 +663,79 @@ test('parseAcs: joins wrapped lines, keeps the first text of a repeated id and n
   assert.deepStrictEqual(acs, [{ id: 'AC-1', text: 'Reject an order over the limit' }, { id: 'AC-2', text: 'Plain' }]);
   assert.deepStrictEqual(duplicates, ['AC-1']);
   assert.deepStrictEqual(skipped, ['AC-3']);
+});
+
+test('parseAcs: reads a bold title with its text, joins an unindented wrap, and names every id it could not read', () => {
+  const { acs, skipped } = parseAcs([
+    '- **AC-1: Limit.** Reject an order over it',
+    '- **AC-2 Totals** add up',
+    '- **AC-3: Whole line in bold**',
+    '- __AC-4: Name__: text',
+    '- **AC-5: Wrapped.** first',
+    'second',
+    '',
+    '### AC-6 Heading',
+    '**AC-7:** a paragraph',
+    '- AC-8, a comma',
+    '| AC-9 | |',
+    'As AC-10 says, mid-line',
+  ].join('\n'));
+  assert.deepStrictEqual(acs, [
+    { id: 'AC-1', text: 'Limit. Reject an order over it' },
+    { id: 'AC-2', text: 'Totals: add up' },
+    { id: 'AC-3', text: 'Whole line in bold' },
+    { id: 'AC-4', text: 'Name: text' },
+    { id: 'AC-5', text: 'Wrapped. first second' },
+  ]);
+  assert.deepStrictEqual(skipped, ['AC-6', 'AC-7', 'AC-8', 'AC-9']);
+});
+
+test('sprint-log board: a board that gives up by itself after a slow failure is left alone too; a quick failure is not', async (t) => {
+  for (const [delay, calls] of [[1300, 1], [0, 2]]) {
+    const dir = makeTemp(t);
+    const board = setupStubBoard(t, { body: (log) => `import fs from 'node:fs'; fs.appendFileSync(${JSON.stringify(log)}, 'x'); setTimeout(() => { console.error('port in use'); process.exit(1); }, ${delay});` });
+    const go = (argv) => runLog(argv, { dir, env: board.env });
+    assert.match((await go(['start', '--title', 'Slow', '--minutes', '45'])).err, /port in use/);
+    await go(['tests', '1', '1']);
+    assert.strictEqual(fs.readFileSync(board.logFile, 'utf8').length, calls, `delay ${delay}`);
+  }
+});
+
+test('sprint-log board: an older write that lands last is followed by the current record', async (t) => {
+  const dir = makeTemp(t);
+  const board = setupStubBoard(t, { body: (log) => `
+import fs from 'node:fs';
+const s = JSON.parse(fs.readFileSync(0, 'utf8')).writes[0].data;
+if (s.sprint.tests && s.status !== 'Done') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
+fs.appendFileSync(${JSON.stringify(log)}, s.status + '\\n');
+` });
+  const go = (argv) => runLog(argv, { dir, env: board.env });
+  await go(['start', '--title', 'Race', '--minutes', '45']);
+  const older = go(['tests', '3', '3']);
+  const newer = await go(['finish']);
+  assert.strictEqual(newer.err, '');
+  assert.strictEqual((await older).err, '');
+  assert.deepStrictEqual(fs.readFileSync(board.logFile, 'utf8').trim().split('\n'), ['Planning', 'Done', 'Planning', 'Done']);
+});
+
+test('sprint-log finish: replaces only its own half-saved milestone', async (t) => {
+  for (const [kind, title, kept] of [['correction', 'Sprint finished page showed 0 tests', 2], ['milestone', 'Sprint finished early on slice 1', 2], ['milestone', 'Sprint finished: first try', 1]]) {
+    const dir = makeTemp(t);
+    await runLog(['start', '--title', 'F', '--minutes', '45'], { dir });
+    assert.strictEqual((await runLog(['event', kind, title], { dir })).code, 0);
+    assert.strictEqual((await runLog(['finish'], { dir })).code, 0);
+    assert.strictEqual(readJson(dir, 'sprint-events.json').length, kept, title);
+  }
+});
+
+test('sprint-log --stdin takes true for late and cut; --dir naming a file is refused in words', async (t) => {
+  const dir = makeTemp(t);
+  await runLog(['start', '--title', 'B', '--minutes', '45'], { dir });
+  assert.strictEqual((await runLog(['event', 'decision', '--stdin'], { dir, stdin: '{"title":"x","late":true}' })).code, 0);
+  assert.strictEqual(readJson(dir, 'sprint-events.json')[0].late, true);
+  await runLog(['item', 'S1', '--title', 'One'], { dir });
+  assert.strictEqual((await runLog(['item', 'S1', '--stdin'], { dir, stdin: '{"cut":true,"note":"no time"}' })).code, 0);
+  assert.strictEqual(readJson(dir, 'story-meta.json').items[0].stages[0].state, 'skipped');
+  assert.match((await runLog(['event', 'decision', '--stdin'], { dir, stdin: '{"title":"x","late":"yes"}' })).err, /must be true or false/);
+  assert.match((await runLog(['core'], { dir: path.join(dir, 'story-meta.json') })).err, /is not a folder/);
 });
