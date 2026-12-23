@@ -399,7 +399,9 @@ test('both example files wire the guard on PreToolUse for Bash and PowerShell; s
   const ps = JSON.parse(fs.readFileSync(path.join(REPO, 'adapters', 'claude-code', 'settings.example.json'), 'utf8')).hooks.PreToolUse.flatMap((g) => g.hooks).find((h) => /guard\.ps1/.test(h.command));
   assert.match(ps.command, /^powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "/);
   const example = JSON.parse(fs.readFileSync(path.join(REPO, 'adapters', 'claude-code', 'settings.example.json'), 'utf8'));
-  assert.deepEqual(example.permissions.deny, ['Read(.env)', 'Read(.env.*)', 'Read(**/.credentials.json)', 'Read(~/.claude/.credentials.json)', 'Bash(gh pr merge *)', 'PowerShell(gh pr merge *)']);
+  assert.deepEqual(example.permissions.deny, ['Read(.env)', 'Read(.env.*)', 'Read(**/.credentials.json)', 'Read(~/.claude/.credentials.json)', 'Bash(gh pr merge *--admin*)', 'PowerShell(gh pr merge *--admin*)']);
+  // A merge outside `orc automerge` always reaches the owner, by any of gh's routes.
+  assert.deepEqual(example.permissions.ask, ['Bash(gh pr merge *)', 'PowerShell(gh pr merge *)', 'Bash(gh api */merge*)', 'PowerShell(gh api */merge*)', 'Bash(gh api *mergePullRequest*)', 'PowerShell(gh api *mergePullRequest*)']);
 });
 
 // ---------- Antigravity PreToolUse payloads ----------
