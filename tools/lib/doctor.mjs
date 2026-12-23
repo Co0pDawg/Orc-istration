@@ -128,6 +128,10 @@ export async function runDoctor({ repo, home, json, io, env = process.env, timeo
     const boardRule = boardDefault(config, cfg.file, isArtifactBoard);
     const configBoard = boardRule?.error ? null : boardRule;
     const quiet = { ...io, out: () => {}, err: () => {} };
+    const reviewer = config.sprint?.reviewer.tool;
+    if (reviewer && typeof adapters.find((a) => a.id === reviewer)?.headless !== 'function') {
+      add('WARN', 'sprint', `sprint.reviewer.tool: no headless recipe for ${reviewer}, so sprint reviews fall back to the in-session refuter`);
+    }
     for (const id of config.activeTools ?? []) {
       const adapter = adapters.find((a) => a.id === id);
       await guarded('headless', id, async () => {

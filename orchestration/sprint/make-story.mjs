@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Writes the sprint story page: the story template with its "sprint-events" JSON block filled from
-// sprint-events.json and a meta file (orchestration/sprint.md, polish ladder rung 6).
+// sprint-events.json and a meta file (orchestration/sprint.md, the polish ladder's Sprint report rung).
 // Usage: node make-story.mjs --events sprint-events.json --meta story-meta.json [--template <path>] --out docs/story.html
 import fs from 'node:fs';
 import path from 'node:path';
