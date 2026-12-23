@@ -18,7 +18,7 @@
   "codex": {
     "low": { "model": "gpt-6-luna" },
     "mid": { "model": "gpt-6.2-sol", "effort": "high" },
-    "high": { "model": "gpt-6.2-astra", "effort": "high" }
+    "high": { "model": "gpt-6.3-astra", "effort": "high" }
   },
   "cursor": {
     "low": { "model": "inherit" },
