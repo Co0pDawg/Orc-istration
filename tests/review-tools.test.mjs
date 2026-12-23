@@ -467,6 +467,8 @@ test('agentResult reads a resumed verifier: leads from its lead report, RAISE/KE
   assert.equal(b.leads, undefined);
   assert.deepEqual(b.severityReview, { raised: 0, kept: 2 });
   assert.deepEqual(agentResult('refuter', [{ text: 'VERDICT: ACCEPT | REWORK' }]), {}, 'a template line is not a verdict');
+  assert.deepEqual(agentResult('builder', [{ text: 'STATUS: QUESTION\nQUESTION: keep the old flag? (a) yes (b) no' }]), { statuses: ['QUESTION'] }, 'a QUESTION report is a status');
+  assert.deepEqual(agentResult('builder', [{ text: 'STATUS: DONE | BLOCKED | PARTIAL | QUESTION' }]), {}, 'the template line is not a status');
 });
 
 test('agentResult counts a verifier\'s lead verdicts and its findings-mode verdicts apart', () => {
@@ -504,10 +506,10 @@ test('loopOutcomes counts REWORK rounds and first-pass acceptance in dispatch or
   const o = loopOutcomes([
     { agentType: 'refuter', startedUtc: new Date(at(1)).toISOString(), result: { verdicts: ['REWORK', 'ACCEPT'] } },
     { agentType: 'refuter', startedUtc: new Date(at(2)).toISOString(), result: { verdicts: ['ACCEPT', 'REWORK'] } },
-    { agentType: 'builder', startedUtc: new Date(at(0)).toISOString(), result: { statuses: ['DONE', 'BLOCKED'] } },
+    { agentType: 'builder', startedUtc: new Date(at(0)).toISOString(), result: { statuses: ['DONE', 'BLOCKED', 'QUESTION'] } },
   ]);
   assert.deepEqual(o.refuter, { verdicts: 4, accept: 2, rework: 2, acceptedFirstPass: 1, openRework: 1 });
-  assert.deepEqual(o.builder, { done: 1, blocked: 1, partial: 0 });
+  assert.deepEqual(o.builder, { done: 1, blocked: 1, partial: 0, question: 1 });
 });
 
 test('findingsFromLog counts a non-canonical verdict as pending', () => {
@@ -531,7 +533,7 @@ test('a review run starts at its invocation; a later session capture links it as
   assert.deepEqual(parent.childRuns, [{ runId: 'child-run', workflow: 'pre-pr-review', file: 'x/child-run.json' }]);
   assert.equal(v.childRunId, 'child-run');
   assert.equal(parent.totals.tokens.context - parent.totals.ownTokens.context, v.tokens.context);
-  assert.deepEqual(parent.outcomes.builder, { done: 2, blocked: 0, partial: 0 });
+  assert.deepEqual(parent.outcomes.builder, { done: 2, blocked: 0, partial: 0, question: 0 });
   assert.equal(parent.outcomes.refuter.accept, 2);
   assert.equal(parent.outcomes.refuter.acceptedFirstPass, 1);
   assert.equal(parent.endedUtc, new Date(at(32)).toISOString());
@@ -796,6 +798,16 @@ test('routedAgentsFromLog and metrics capture mark routed runs partial and warn;
   assert.strictEqual(Object.hasOwn(normalReport, 'routed'), false);
 });
 
+test('metricsReport counts builder BLOCKED and QUESTION reports on the Build loop line', () => {
+  const rep = runReport(MAIN, 'pre-pr-review', { until: at(60), roots: ROOTS }).report;
+  Object.assign(rep, { runId: 'run-q', developer: 'abc123', branch: 'feature/q', schemaVersion: 1 });
+  rep.outcomes.refuter = { verdicts: 1, accept: 1, rework: 0, acceptedFirstPass: 1, openRework: 0 };
+  rep.outcomes.builder = { done: 1, blocked: 2, partial: 0, question: 3 };
+  assert.match(metricsReport([rep]), /2 builder BLOCKED and 3 QUESTION reports\./);
+  delete rep.outcomes.builder;
+  assert.match(metricsReport([rep]), /0 builder BLOCKED and 0 QUESTION reports\./, 'no builder outcomes count as 0');
+});
+
 test('metricsReport leaves partial runs out of cost figures and says how many', () => {
   const prices = { cacheWrite5mMultiplier: 1.25, cacheWrite1hMultiplier: 2, models: { 'claude-opus-5-5': { input: 4, output: 20, cacheRead: 0.2 } } };
   const makeRun = (id, inputTokens, extra = {}) => {
@@ -827,4 +839,25 @@ test('metricsReport leaves partial runs out of cost figures and says how many', 
   assert.match(onlyPartial, /API-equivalent cost of top-level runs: \$0\.00\./);
   assert.match(onlyPartial, /^\| pre-pr-review \| 1 \|[^|]+\|[^|]+\|[^|]+\|[^|]+\| n\/a \| \$0\.00 \|/m);
   assert.match(onlyPartial, /1 partial run\(s\) had routed agents/);
+});
+
+test('the default price table covers every model the Claude Code example settings name', () => {
+  const example = JSON.parse(fs.readFileSync(new URL('../adapters/claude-code/settings.example.json', import.meta.url), 'utf8'));
+  const ids = [example.model.replace(/\[1m\]$/, ''), example.env.CLAUDE_CODE_SUBAGENT_MODEL, ...Object.keys(example.modelSettings)];
+  for (const id of ids) assert.ok(DEFAULT_PRICES.models[id], `${id} has no price`);
+});
+
+// From platform.claude.com/docs/en/about-claude/pricing, read 2026-12-22.
+test('the default prices of the current Claude models match the published list', () => {
+  const { models } = DEFAULT_PRICES;
+  assert.deepEqual(models['claude-fable-5-2'], { input: 8, output: 40, cacheRead: 0.2 });
+  assert.deepEqual(models['claude-opus-5-6'], { input: 4, output: 20, cacheRead: 0.2 });
+  assert.deepEqual(models['claude-sonnet-5-6'], { input: 2, output: 10, cacheRead: 0.1 });
+  assert.deepEqual(models['claude-sonnet-5-5'], { input: 2, output: 10, cacheRead: 0.1 });
+});
+
+test('the Claude Code example settings enable only official-marketplace plugins', () => {
+  const example = JSON.parse(fs.readFileSync(new URL('../adapters/claude-code/settings.example.json', import.meta.url), 'utf8'));
+  assert.equal(example.extraKnownMarketplaces, undefined);
+  for (const id of Object.keys(example.enabledPlugins)) assert.match(id, /@claude-plugins-official$/);
 });

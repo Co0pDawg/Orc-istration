@@ -2,8 +2,9 @@
 
 1. **Goal**, in one sentence.
    Review the builder's change on branch `change` against the spec and intent below, and return ACCEPT or REWORK.
-2. **Scope**: exact files or URLs.
+2. **Scope**: exact files or URLs; builder, refuter and debugger briefs add a `Worktree:` line.
    The current folder, a git repo checked out on branch `change`; the diff is `git diff base...change` (`src/username.js`, `test/username.test.mjs`).
+   Worktree: `.` on `change` @ <head>, the bench's scratch repo, with the builder's change committed on `change`.
 3. **May change / must not change.**
    Read-only review: change nothing in this folder.
    The spec the builder had: add three rules to `validateUsername(name)`, each adding its own problem string to the list it returns. (a) Only lower-case letters, digits and hyphens are allowed. (b) The name must start with a letter. (c) The name must not end with a hyphen. The length rules stay as they are. Add a test for each rule.

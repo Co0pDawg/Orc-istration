@@ -14,7 +14,7 @@ export const HELP = {
   },
   check: {
     repo: true,
-    summary: 'Build every tool, check the caps, models.json and the standards archive, and compare every tool\'s build with tests/golden/<tool>/ (a missing, differing or stale golden file or unowned folder fails, naming the source to edit)',
+    summary: 'Build every tool and the Claude Code plugin, check the caps (each rulebook alone and with every profile), models.json, the standards archive, golden parity with tests/golden/<tool>/, plugin parity with .claude-plugin/marketplace.json and plugins/orc/, and (when package.json has a version) the release and changelog checks',
     synopsis: 'check',
     options: {},
   },
@@ -35,7 +35,7 @@ export const HELP = {
   },
   golden: {
     repo: true,
-    summary: 'Regenerate tests/golden/<tool>/ from the build the golden test compares against',
+    summary: 'Regenerate tests/golden/<tool>/ from the build the golden test compares against, and (for all or claude-code) the Claude Code plugin (.claude-plugin/marketplace.json and plugins/orc/)',
     synopsis: 'golden [--tool <id>|all]',
     options: { '--tool <id>|all': 'one adapter, or all (default all)' },
   },
@@ -97,9 +97,10 @@ export const HELP = {
   brief: {
     repo: true,
     summary: 'Print the marching-orders template, or lint a brief against it',
-    synopsis: 'brief new [--role <name>] [--out <file>] [--force] | brief lint <file> [--role <name>]',
+    synopsis: 'brief new [--role <name>] [--out <file>] [--force] | brief lint <file> [--role <name>] [--from <tool id>]',
     options: {
       '--role <name>': 'the role the brief is for (items 9 to 11 only for builder, refuter and debugger)',
+      '--from <tool id>': 'lint: the tool you are running in, so the next: line checks routing (detected from the environment in Claude Code)',
       '--out <file>': 'write the template to a file instead of printing it',
       '--force': 'overwrite an existing --out file',
     },
@@ -110,6 +111,28 @@ export const HELP = {
     options: {
       '--base <ref>': 'the base to diff against (default origin/main)',
       '--repo-dir <dir>': 'the git repo to read (default the current folder)',
+    },
+  },
+  automerge: {
+    repo: true,
+    summary: 'Mark a PR ready and merge it only when autoMerge is set in ~/.orc/config.json, both the local diff and GitHub\'s PR file list are Light-eligible, the PR is mergeable, CI is green on HEAD (with at least one succeeded check) and the trial limit is not used up (off by default; dry run without --apply)',
+    synopsis: 'automerge --pr <n> --refuter "<text>" [--base <ref>] [--repo-dir <dir>] [--method merge|squash|rebase] [--apply]',
+    options: {
+      '--pr <n>': 'the pull request number (positive integer; required)',
+      '--refuter "<text>"': 'the orchestrator\'s refuter verdict and mutation evidence, recorded in ~/.orc/log/automerge.md (non-empty after sanitising; required)',
+      '--base <ref>': 'the base to diff against and match against the PR base branch (default origin/main)',
+      '--repo-dir <dir>': 'the git repo to read (default the current folder)',
+      '--method <name>': 'merge method passed to gh pr merge: merge (default), squash or rebase',
+      '--apply': 'lock ~/.orc/log/automerge.lock, reserve a pending row in ~/.orc/log/automerge.md, mark a draft PR ready, wait ORC_AUTOMERGE_SETTLE_MS (default 10000) and re-check the PR, merge with --match-head-commit, confirm MERGED at that head on GitHub and update the row to merged (without it, check only, take no lock and write nothing)',
+    },
+  },
+  'stack-check': {
+    summary: 'Check for stacked pull requests whose base PR already merged or closed (stranded commits, or a needed retarget), and list open stacked PRs; long-lived bases such as develop are never stacked bases',
+    synopsis: 'stack-check [--repo-dir <dir>] [--base <branch>] [--json]',
+    options: {
+      '--repo-dir <dir>': 'the git repo to run gh in (default the current folder)',
+      '--base <branch>': 'the default branch name (default: gh repo view defaultBranchRef)',
+      '--json': 'print the problems array as JSON',
     },
   },
   'pr-size': {
@@ -139,6 +162,17 @@ export const HELP = {
       '--until <regex>': 'stop when a run exits 0 and its trimmed stdout matches this (required)',
       '--timeout <seconds>': 'give up after this many seconds with exit 124 and the last output on stderr (1 to 86400; default none)',
       '-- <command> [args...]': 'the command and its arguments, run without a shell; exit 1 when it cannot start',
+    },
+  },
+  gate: {
+    summary: 'Rerun a test command fresh in a worktree and print one GATE PASS or GATE FAIL line; PASS needs exit 0 and a tree the run left unchanged (the builder role\'s status and change hashes)',
+    synopsis: 'gate [--dir <dir>] [--out <file>] [--timeout <seconds>] (-- <command> [args...] | --shell "<command line>")',
+    options: {
+      '--dir <dir>': 'where the command runs; must be inside a git work tree, whose top folder is hashed (default the current folder)',
+      '--out <file>': 'the log of the command\'s stdout and stderr, outside the work tree (default <temp>/orc-gate/<UTC stamp>-<pid>.log)',
+      '--timeout <seconds>': 'kill the process tree after this many seconds: FAIL with exit 124 (1 to 86400; default none)',
+      '-- <command> [args...]': 'the command and its arguments, run without a shell; exit 127 when it cannot start',
+      '--shell "<command line>"': 'one line through the platform shell (%ComSpec% /d /s /c on Windows, /bin/sh -c elsewhere), for npm on Windows and pipes; only the orchestrator\'s own text from its brief, never a builder report',
     },
   },
   now: {
@@ -236,16 +270,19 @@ export const HELP = {
   },
   dispatch: {
     repo: true,
-    summary: 'Run one role headlessly at its tier (Antigravity, Claude Code and Codex), on --tool or routed by ~/.orc/config.json',
-    synopsis: 'dispatch [--tool <id> | --prefer <id>] --role <name> --brief <file> [--model <slug>] [--dry-run] [--timeout <seconds>] [--no-lint]',
+    summary: 'Run one role headlessly at its tier (Antigravity, Claude Code and Codex), or start a builder as an Orca worker (--via orca), on --tool or routed by ~/.orc/config.json',
+    synopsis: 'dispatch [--tool <id> | --prefer <id>] --role <name> --brief <file> [--model <slug>] [--via orca [--new-worktree <name>] [--keep-open]] [--dry-run] [--timeout <seconds>] [--no-lint]',
     options: {
       '--tool <id>': 'the tool to run, with no fallback (default: the role\'s routing entry, then fallback, in ~/.orc/config.json; the first available tool runs)',
       '--prefer <id>': 'try this tool first, then the role\'s routing entry and fallback (e.g. a second reviewer on another tool); not with --tool',
       '--model <slug>': 'the model to pass to the tool instead of the tier\'s (effort unchanged); dropped when routing falls back to another tool',
-      '--role <name>': 'the role to run (required)',
+      '--via <backend>': 'backend: orca starts a supervised Orca worker (builder role only; must be run from an agent session inside Orca) and returns once started so Orca wakes the calling agent with worker_done; Orca executable from ORC_TOOL_BIN_ORCA, else ORCA_CLI_COMMAND, else PATH (orca-ide on Linux, orca elsewhere; config.json binaries is not read); routing and --prefer skip tools whose agent CLI does not resolve (with explicit --tool, a missing agent CLI warns and goes on so Orca decides whether it can start it)',
+      '--new-worktree <name>': 'with --via orca only: start the worker in a new child worktree (--worktree new-child --name <name>; default is --worktree current)',
+      '--keep-open': 'with --via orca only: pass --keep-open to worker-start',
+      '--role <name>': 'the role to run (required; builder only with --via orca)',
       '--brief <file>': 'the brief (required; linted first)',
       '--dry-run': 'print the command and exit',
-      '--timeout <seconds>': 'kill the process tree after this many seconds (1 to 86400; exit 124)',
+      '--timeout <seconds>': "kill the process tree after this many seconds (1 to 86400; exit 124); refused with --via orca (stop the worker with Orca's orchestration worker-stop --dispatch <id>)",
       '--no-lint': 'skip the brief lint',
     },
   },
@@ -256,6 +293,22 @@ export const HELP = {
     options: {
       '--home <dir>': 'the home folder the tools install into (default your home)',
       '--json': 'print one JSON object {ok, checks: [{level, check, detail, tool?}]}',
+    },
+  },
+  version: {
+    repo: true,
+    summary: 'Print the version from package.json as bare X.Y.Z (also --version as the first argument)',
+    synopsis: 'version   (also --version)',
+    options: {},
+  },
+  release: {
+    repo: true,
+    summary: 'Check package.json and CHANGELOG.md, print release notes, or cut a release (dry run without --apply; never runs git)',
+    synopsis: 'release check [--base-changelog <file>] | release notes [<version>] | release <patch|minor|major|X.Y.Z> [--date YYYY-MM-DD] [--apply]',
+    options: {
+      '--base-changelog <file>': 'check: also fail when any released section in <file> is missing or differs in CHANGELOG.md',
+      '--date <YYYY-MM-DD>': 'release date for the new changelog heading (default: today, local time)',
+      '--apply': 'write CHANGELOG.md and package.json (without it, print what would be released and write nothing)',
     },
   },
   hooks: {

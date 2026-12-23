@@ -18,7 +18,9 @@ export const DEFAULT_PRICES = {
   models: {
     'claude-fable-5-2': { input: 8.0, output: 40.0, cacheRead: 0.2 },
     'claude-fable-5-1': { input: 10.0, output: 50.0, cacheRead: 0.25 },
+    'claude-opus-5-6': { input: 4.0, output: 20.0, cacheRead: 0.2 },
     'claude-opus-5-5': { input: 4.0, output: 20.0, cacheRead: 0.2 },
+    'claude-sonnet-5-6': { input: 2.0, output: 10.0, cacheRead: 0.1 },
     'claude-sonnet-5-5': { input: 2.0, output: 10.0, cacheRead: 0.1 },
     'claude-haiku-5-5': { input: 0.1, output: 0.5, cacheRead: 0.01 },
   },
@@ -170,7 +172,7 @@ export function agentResult(agentType, texts, findingsModeAt = []) {
   const r = {};
   const verdicts = [...all.matchAll(/VERDICT:\s*\**\s*(ACCEPT|REWORK)\b(?!\s*\|)/g)].map((m) => m[1]);
   if (verdicts.length) r.verdicts = verdicts;
-  const statuses = [...all.matchAll(/STATUS:\s*\**\s*(DONE|BLOCKED|PARTIAL)\b(?!\s*\|)/g)].map((m) => m[1]);
+  const statuses = [...all.matchAll(/STATUS:\s*\**\s*(DONE|BLOCKED|PARTIAL|QUESTION)\b(?!\s*\|)/g)].map((m) => m[1]);
   if (statuses.length) r.statuses = statuses;
   if (agentType === 'review-verifier') {
     // A verifier resumed for finding verification or its severity review answers in later messages. Its lead verdicts
@@ -336,7 +338,7 @@ export function loopOutcomes(agents) {
   const statuses = agents.filter((a) => a.agentType === 'builder').flatMap((a) => a.result.statuses ?? []);
   if (statuses.length) {
     const n = (s) => statuses.filter((x) => x === s).length;
-    o.builder = { done: n('DONE'), blocked: n('BLOCKED'), partial: n('PARTIAL') };
+    o.builder = { done: n('DONE'), blocked: n('BLOCKED'), partial: n('PARTIAL'), question: n('QUESTION') };
   }
   // Lead verdicts only; findings-mode verdicts are summed apart, so each count covers one defined set.
   for (const [key, field] of [['verifier', 'leads'], ['verifierFindings', 'findings']]) {
@@ -686,7 +688,7 @@ export function metricsReport(runs, prices = DEFAULT_PRICES) {
     const acc = s((r) => r.outcomes.refuter.accept);
     const rw = s((r) => r.outcomes.refuter.rework);
     L.push('## Build loop', '');
-    L.push(`Across ${loops.length} runs with a refuter: ${acc} tasks accepted, ${fpct(s((r) => r.outcomes.refuter.acceptedFirstPass), acc)} on the first pass; ${rw} REWORK rounds (${num(rw / Math.max(1, acc), 2)} per accepted task); ${s((r) => r.outcomes.refuter.openRework)} REWORK still open at capture; ${s((r) => r.outcomes.builder?.blocked ?? 0)} builder BLOCKED reports.`, '');
+    L.push(`Across ${loops.length} runs with a refuter: ${acc} tasks accepted, ${fpct(s((r) => r.outcomes.refuter.acceptedFirstPass), acc)} on the first pass; ${rw} REWORK rounds (${num(rw / Math.max(1, acc), 2)} per accepted task); ${s((r) => r.outcomes.refuter.openRework)} REWORK still open at capture; ${s((r) => r.outcomes.builder?.blocked ?? 0)} builder BLOCKED and ${s((r) => r.outcomes.builder?.question ?? 0)} QUESTION reports.`, '');
   }
 
   // A re-run of a review on the same branch carries verdicts forward, so only the latest report per branch counts.

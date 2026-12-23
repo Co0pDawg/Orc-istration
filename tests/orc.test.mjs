@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { parse, serialize, normalizeEol, generatedMarker } from '../tools/lib/frontmatter.mjs';
 import { parseRole } from '../tools/lib/roles.mjs';
 import { serializeToml, parseToml, tomlMultiline } from '../tools/lib/toml.mjs';
-import { main, loadRoles, loadModels, loadAdapters, loadProcedures, buildTool, buildGolden, allowedTools, parseAgyModels, firstDiffLine, isOrcGenerated } from '../tools/orc.mjs';
+import { main, loadRoles, loadModels, loadAdapters, loadProcedures, buildTool, buildGolden, allowedTools, parseAgyModels, firstDiffLine, isOrcGenerated, profileHeadroom, INSTALL_RESERVE } from '../tools/orc.mjs';
 import { PROCEDURES, checkoutLookup } from '../core/procedures.mjs';
 import { knownTools } from '../tools/lib/models.mjs';
 import { spawnSync } from 'node:child_process';
@@ -61,6 +61,7 @@ test('roles parse and validate', () => {
     'researcher',
     'review-checklist-explorer',
     'review-code-explorer',
+    'review-cold-reader',
     'review-design-explorer',
     'review-docs-explorer',
     'review-failure-explorer',
@@ -180,7 +181,7 @@ test('antigravity rejects a 30 KB rulebook', async () => {
 test('check passes on the repo and fails on a differing, a missing and a stale golden file', async () => {
   assert.equal((await run(['check'])).code, 0);
   const copy = tempDir('check');
-  for (const p of ['core', 'models.json', 'adapters', 'tools/lib', 'tests/golden']) {
+  for (const p of ['core', 'models.json', 'adapters', 'tools/lib', 'tests/golden', 'review', 'LICENSE', 'package.json', 'CHANGELOG.md', '.claude-plugin', 'plugins']) {
     fs.cpSync(path.join(REPO, p), path.join(copy, p), { recursive: true });
   }
   assert.equal((await run(['check', '--repo', copy])).code, 0);
@@ -453,7 +454,7 @@ test('antigravity build refuses a role whose capabilities map to no tool; every 
   const real = buildTool(agy, roles, models, 'x');
   assert.deepStrictEqual(real.errors, []);
   const agents = real.files.filter((f) => f.role);
-  assert.strictEqual(agents.length, 11);
+  assert.strictEqual(agents.length, roles.length);
   for (const f of agents) assert.ok(parse(f.content).data.tools.length > 0, f.path);
 });
 
@@ -535,6 +536,8 @@ test('no tracked text file holds a denylisted name or term', () => {
     /(^|[\s`'"(])\/Users\/[^/\s<]/,
     /(^|[\s`'"(])\/home\/[^/\s<]/,
   ];
+  // The owner cleared the first two terms (the author's name and the product it is used on) for the README only, 2026-12-02.
+  const cleared = new Map([['README.md', deny.slice(0, 2)]]);
   const files = spawnSync('git', ['ls-files', '-z'], { cwd: REPO, encoding: 'utf8' }).stdout.split('\0').filter(Boolean);
   assert.ok(files.length > 50, 'git ls-files listed the repo');
   const hits = [];
@@ -542,7 +545,7 @@ test('no tracked text file holds a denylisted name or term', () => {
     const buf = fs.readFileSync(path.join(REPO, f));
     if (buf.includes(0)) continue;
     buf.toString('utf8').split('\n').forEach((l, i) => {
-      for (const d of deny) if (d.test(l)) hits.push(`${f}:${i + 1}: ${d.source}`);
+      for (const d of deny) if (d.test(l) && !(cleared.get(f) || []).includes(d)) hits.push(`${f}:${i + 1}: ${d.source}`);
     });
   }
   assert.deepEqual(hits, []);
@@ -560,6 +563,7 @@ test('claude-code agent frontmatter matches the roster', () => {
     'review-docs-explorer': { model: 'opus', effort: 'high', tools: 'Glob, Grep, Read, Bash' },
     'review-design-explorer': { model: 'opus', effort: 'high', tools: 'Glob, Grep, Read, Bash' },
     'review-checklist-explorer': { model: 'sonnet', effort: 'high', tools: 'Glob, Grep, Read, Bash' },
+    'review-cold-reader': { model: 'sonnet', effort: 'high', tools: 'Glob, Grep, Read, Bash' },
     'review-verifier': { model: 'opus', effort: 'high', tools: 'Glob, Grep, Read, Bash' },
   };
   for (const [name, fm] of Object.entries(want)) {
@@ -718,9 +722,9 @@ test('the checkout lookup is one sentence: wrappers, both adapters\' notes, the 
 
 test('no generated or tracked file still finds the checkout through the old environment variable or the Claude home', async () => {
   // Built from fragments so this file never holds them; the cost logs name neither. The one allowed line is the
-  // README migration note saying the variable is no longer read ([file, phrase the line must hold]).
+  // migration note in docs/install.md saying the variable is no longer read ([file, phrase the line must hold]).
   const needles = [['ORC', '_HOME'].join(''), ['else `~/', '.claude`'].join(''), ['`~/', '.claude` when'].join('')];
-  const allowed = [['README.md', `\`${needles[0]}\` is no longer read`]];
+  const allowed = [['docs/install.md', `\`${needles[0]}\` is no longer read`]];
   const hits = [];
   for (const f of trackedFiles()) {
     if (!fs.existsSync(path.join(REPO, f))) continue;
@@ -746,7 +750,7 @@ test('isOrcGenerated: the marker on the first lines, or on the first body line u
 
 test('review panel files present', () => {
   for (const f of ['PROCEDURE.md', 'contract.md', 'shared-rules.md', 'selection.md']) assert.ok(fs.existsSync(path.join(REPO, 'review', f)), f);
-  const lanes = ['architecture-reviewer', 'code-reviewer', 'code-simplifier', 'comment-analyzer', 'pr-test-analyzer', 'secondary-artifacts', 'silent-failure-hunter', 'ticket-coverage', 'type-design-analyzer', 'ui-test-reviewer'];
+  const lanes = ['architecture-reviewer', 'code-reviewer', 'code-simplifier', 'cold-read', 'comment-analyzer', 'pr-test-analyzer', 'secondary-artifacts', 'silent-failure-hunter', 'ticket-coverage', 'type-design-analyzer', 'ui-test-reviewer'];
   assert.deepEqual(fs.readdirSync(path.join(REPO, 'review', 'lanes')).sort(), lanes.map((l) => `${l}.md`));
   // Every lane the procedure groups into an explorer has a checklist.
   const procedure = read(path.join(REPO, 'review', 'PROCEDURE.md'));
@@ -1307,4 +1311,30 @@ test('panel commands and skills on Claude Code and Antigravity note the Routed a
       }
     }
   }
+});
+
+test('check: profileHeadroom warns only when a profile fits by less than the install reserve', () => {
+  assert.equal(INSTALL_RESERVE, 600, 'docs/cli.md and CHANGELOG state 600');
+  const none = profileHeadroom('codex', '.codex/AGENTS.md', []);
+  assert.deepEqual(none, { notes: '', warnings: [] });
+  const r = profileHeadroom('codex', '.codex/AGENTS.md', [
+    { name: 'tight', headroom: INSTALL_RESERVE - 1 },
+    { name: 'roomy', headroom: INSTALL_RESERVE },
+    { name: 'full', headroom: 0 },
+    { name: 'big', headroom: -120 },
+  ]);
+  assert.equal(r.notes, ` (${INSTALL_RESERVE - 1} with profile tight; ${INSTALL_RESERVE} with profile roomy; over by 0 with profile full; over by 120 with profile big)`);
+  assert.equal(r.warnings.length, 1);
+  assert.match(r.warnings[0], /^codex: \.codex\/AGENTS\.md with profile tight has only \d+ bytes of headroom; install adds/);
+});
+
+test('check: prints the headroom of each rulebook with every profile and still exits 0', async () => {
+  const out = [];
+  const err = [];
+  const code = await main(['check'], { out: (s) => out.push(s), err: (s) => err.push(s) });
+  assert.equal(code, 0, err.join('; '));
+  const codex = out.find((l) => l.startsWith('codex: '));
+  assert.match(codex, /headroom \d+ \((?:\d+|over by \d+) with profile dotnet-azure-devops\)$/);
+  const m = /\((\d+) with profile/.exec(codex);
+  if (m && Number(m[1]) < INSTALL_RESERVE) assert.ok(err.some((l) => /^WARN codex: .* with profile dotnet-azure-devops has only/.test(l)), 'a tight profile is warned about');
 });

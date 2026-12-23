@@ -81,7 +81,7 @@ If a slice is not done at its mark, cut its scope rather than move the mark. At 
 
 Finishing the slices early is not the end of the sprint: the clock is the budget, and the time left goes into making the work presentable. Climb the ladder in order, one commit per rung with a subject naming it, so stopping at any rung leaves a demoable, committed state. Skip a rung that does not fit the project.
 
-1. **Review fixes.** Fix the refuters' logged should-fixes, each with a test.
+1. **Review fixes.** Fix the refuters' logged should-fixes, each with a test (a redundant-test should-fix is folded or dropped instead).
 2. **Edge-case tests.** The bad inputs and boundaries the refuters probed by hand become tests.
 3. **API and usage docs.** The stack's usual form: OpenAPI or Swagger for a web API, `--help` text for a command-line tool, a `.http` file or a curl demo script.
 4. **A small UI or mockup**, when it shows the work better: one page served by the app that drives the main flow, styled with the copied theme. Say in the report that it goes beyond the brief.
@@ -104,7 +104,7 @@ Rules for the ladder:
 - **Pipelining.** While the builder works on slice N+1, a refuter reviews slice N statically from its commit (`git show <slice-N sha>`), never from the working tree the builder is editing. Its targeted test runs after the builder stops, or in a checkout the orchestrator makes with `git worktree add <path> <sha>` and passes to the refuter.
 - **Refuter.** Mid tier (a per-dispatch tier override; your tool notes say how), static read plus the slice's targeted test, report capped at 15 lines, must-fixes only (anything that breaks the demo, loses data, or is a security hole). Should-fixes and nits are logged, not actioned during the slices; they are the first rung of the polish ladder.
 - **Rework.** At most one REWORK round per slice. A REWORK for slice N is queued and sent to the builder when it finishes N+1. Anything left after that round the orchestrator fixes inline (with no builder running) or cuts.
-- **Parallel builders.** Only with clean file ownership and their own worktrees (the tool notes cover worktree isolation). Usually not worth the setup for the slices inside 45 minutes; the polish ladder is the exception above.
+- **Parallel builders.** Only with clean file ownership and their own worktrees (make each with `git worktree add`; the tool notes say how). Usually not worth the setup for the slices inside 45 minutes; the polish ladder is the exception above.
 - **Tests.** During the slices, smoke and happy-path tests that prove the demo; edge cases wait for the ladder's rung 2. No full-suite runs until the end, and then only if the suite takes under 2 minutes.
 - **Commit per slice.** Each green slice is a commit, so there is always a demoable state to fall back to.
 
@@ -116,7 +116,7 @@ Each of these is a standing rule that sprint mode turns off for this task only:
 - the standards setup before the first build: use the language's common conventions and say so;
 - scouts and researchers: the orchestrator greps and reads docs inline;
 - the inline threshold: ~10 tool calls instead of ~5;
-- marching-orders items 6 to 11 in a brief (a headless `orc dispatch` then needs `--no-lint`);
+- marching-orders items 6 to 11 in a brief (a headless `orc dispatch` then needs `--no-lint`), so `routing` is not consulted: sprint roles run in-session unless you dispatch one yourself;
 - the Light/Full pre-PR review (the review panel, `review/PROCEDURE.md`): replaced by the per-slice refuter and the orchestrator's diff read; run the review panel after the clock if the work will ship;
 - the 2-round REWORK limit: it is 1;
 - the end-of-task full suite when it takes 2 minutes or more;

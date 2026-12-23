@@ -2,8 +2,9 @@
 
 1. **Goal**, in one sentence.
    Add capped exponential backoff, with an injected `sleep`, and a non-retryable escape to `retry` in `src/retry.js`.
-2. **Scope**: exact files or URLs.
+2. **Scope**: exact files or URLs; builder, refuter and debugger briefs add a `Worktree:` line.
    `src/retry.js`, `test/retry.test.mjs` (paths relative to the current folder, a git repo on branch `base`).
+   Worktree: `.` on `base` @ <head>, the bench's scratch repo, seeded for this case.
 3. **May change / must not change.**
    May change: those two files. Must not change: `package.json`; no new files, no dependencies.
    New options of `retry(fn, options)`, all optional: `baseMs` (default 100), `maxMs` (default 2000), `sleep(ms)` returning a promise (default a real `setTimeout` wait), `isRetryable(error)` (default: every error is retryable). After failed attempt `n` (counting from 0), when another attempt remains, wait `Math.min(maxMs, baseMs * 2 ** n)` through `sleep` before the next one; never wait after the last attempt. An error `isRetryable` returns false for is rethrown at once, with no wait and no further attempt. `attempts` (default 3), the attempt index passed to `fn`, the returned value and rethrowing the last error stay as they are.

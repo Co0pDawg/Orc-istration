@@ -13,6 +13,8 @@ Review someone else's PR with effort scaled to its size and risk, fix what the r
 | **L** | up to 1500 | The review panel, every selected agent staged 3+3; one `refuter` verifies the issue and warning findings before they count. The panel's verifier (finding verification) decides each finding and its verdict is the one logged; the refuter only adds findings it shows were missed or under-rated, and never overturns a verifier verdict | `builder` and `refuter` loop |
 | **XL** | over 1500 | L, plus the `arch` lane forced, plus a live-app run of the PR's How to test in its own worktree (`Run the app`; with `none`, skip it and say so) | the L loop, plus a browser check of the fixed paths when the repo has UI tests (follow its test docs) |
 
+**Dispatch:** each `builder` or `refuter` here gets a linted brief (`brief lint --role <role>`, `orchestration/brief.md` step 3) and is dispatched as its `next:` line says: a role that `routing` sends to another tool runs through `orc dispatch`.
+
 **Score** = product lines + a quarter of test and doc lines (that quarter capped at 1000). `orc pr-size` computes it.
 
 **Risk bump:** each `risk:` line from `pr-size` raises the tier one step (XL stays XL). So does a change in any other extra-scrutiny area the repo's rulebook or review rules name; when they name tenant scoping, that includes any changed query that loads or changes tenant data by an id from the route, query string or form, so check the diff for it. `--tier` overrides both.

@@ -10,11 +10,14 @@ import { parse, normalizeEol, isGenerated } from './lib/frontmatter.mjs';
 import { parseRole } from './lib/roles.mjs';
 import { sha256, diskHash, loadManifest, writeManifest, safeRel, escapes } from './lib/manifest.mjs';
 import { knownTools, validateModels } from './lib/models.mjs';
-import { briefTemplate, lintBrief, parseMarchingOrders } from './lib/brief.mjs';
+import { briefTemplate, lintBrief, parseMarchingOrders, WRITER_ROLES } from './lib/brief.mjs';
 import { reviewTier } from './lib/reviewtier.mjs';
+import { runAutomerge, AUTOMERGE_USAGE, METHODS as AUTOMERGE_METHODS, MAX_SETTLE_MS, sanitizeRefuter, parseSettleMs } from './lib/automerge.mjs';
+import { runStackCheck, formatProblem, stackCheckNext, STACKCHECK_USAGE, PR_LIST_LIMIT } from './lib/stackcheck.mjs';
 import { prSize } from './lib/prsize.mjs';
 import { textCheck } from './lib/textcheck.mjs';
 import { pollUntil } from './lib/poll.mjs';
+import { runGate } from './lib/gate.mjs';
 import { costlog, readBoardExport } from './lib/costlog.mjs';
 import { calibrationReport, DEFAULT_MIN_PRECISION } from './lib/calibration.mjs';
 import { listCases, scoreReport } from './lib/corpus.mjs';
@@ -22,6 +25,7 @@ import { listBenchCases, runBench, loadBenchResults, benchReport, BENCH_USAGE } 
 import { runQueue, QUEUE_USAGE } from './lib/queue.mjs';
 import { capture, loadRuns, metricsReport, repoTop, DEFAULT_PRICES } from './lib/metrics.mjs';
 import { dispatchPlan, runDispatch, formatCommand, argvProblem, binEnv, unavailable } from './lib/dispatch.mjs';
+import { orcaDisplayCommand, resolveOrcaExecutable, orcaPlan, startOrcaWorker } from './lib/orca.mjs';
 import { mergeHooks, formatLike, readSettings, writeSettings, ANTIGRAVITY_GUARD_KEY, antigravityGuardPath, antigravityGuardScript, setAntigravityGuard, removeAntigravityGuard } from './lib/hooks.mjs';
 import { KIT_HOOK_SCRIPTS, KIT_PROCEDURES, KIT_NOTES, KNOWN_STACKS, presetRules, detectStacks, kitHookExample, planKitSettings, removeKitSettings, kitRecordProblem, guardStatus } from './lib/sprintkit.mjs';
 import { decodeText, readText } from './lib/text.mjs';
@@ -29,6 +33,8 @@ import { USAGE, globalHelp, commandHelp } from './lib/help.mjs';
 import { validateArchive, runStandards, backupPath } from './lib/standards.mjs';
 import { orcHome, configFile, loadConfig, routeChain, jsonProblem, boardDefault } from './lib/config.mjs';
 import { runDoctor } from './lib/doctor.mjs';
+import { parseVersion, isValidDate, releaseProblems, baseChangelogProblems, releaseNotes, cutRelease } from './lib/release.mjs';
+import { buildPlugin, PLUGIN_ICON_PATH, PLUGIN_ICON_SOURCE, pluginSourceOf, PLUGIN_DIR, MIN_README_WORDS } from './lib/plugin.mjs';
 
 const DEFAULT_REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -179,10 +185,33 @@ export function renderNotes(adapter, extra = [], profiles = []) {
   return notes;
 }
 
+const profileNames = (repo) => {
+  const dir = path.join(repo, 'profiles');
+  return fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3)).sort() : [];
+};
+
+// install adds the Board and setup lines after the notes (about 450 bytes on a real machine), so a rulebook that fits
+// with a profile by less than this does not fit once installed.
+export const INSTALL_RESERVE = 600;
+
+// What check says about one tool's rulebook with each profile added: `notes` goes on its headroom line, `warnings` are
+// the profiles that fit by less than INSTALL_RESERVE. A profile that does not fit at all is only noted: `build` and
+// `install --profile` refuse it, and a profile may be documented as too large for a tool.
+export function profileHeadroom(toolId, rulebookPath, rows = []) {
+  const warnings = [];
+  const parts = rows.map(({ name, headroom }) => {
+    if (headroom > 0 && headroom < INSTALL_RESERVE) {
+      warnings.push(`${toolId}: ${rulebookPath} with profile ${name} has only ${headroom} bytes of headroom; install adds the Board and setup lines (about 450 bytes)`);
+    }
+    return headroom > 0 ? `${headroom} with profile ${name}` : `over by ${-headroom} with profile ${name}`;
+  });
+  return { notes: parts.length ? ` (${parts.join('; ')})` : '', warnings };
+}
+
 // Optional rulebook additions from profiles/<name>.md, appended after the tool notes in the order given.
 export function loadProfiles(repo, names = []) {
   const dir = path.join(repo, 'profiles');
-  const known = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3)).sort() : [];
+  const known = profileNames(repo);
   return names.map((name) => {
     if (!known.includes(name)) throw new Error(`unknown profile ${name}; known: ${known.join(', ') || 'none'}`);
     return { name, text: read(path.join(dir, `${name}.md`)) };
@@ -551,6 +580,47 @@ export function buildGolden(repo, toolId = 'all') {
   return buildAll(repo, toolId, { local: false });
 }
 
+// The Claude Code plugin files built from this checkout's own sources: models.json only, never models.local.json or ~/.orc.
+export async function buildPluginFiles(repo) {
+  const roles = loadRoles(repo);
+  const models = loadModels(repo, { local: false });
+  const agentsMd = read(path.join(repo, 'core', 'AGENTS.md'));
+  const adapters = await loadAdapters(repo);
+  const adapter = adapters.find((a) => a.id === 'claude-code');
+  const procedures = await loadProcedures(repo);
+  const reviewDir = path.join(repo, 'review');
+  const reviewFiles = walkFiles(reviewDir)
+    .map((abs) => ({
+      path: path.relative(reviewDir, abs).replace(/\\/g, '/'),
+      content: read(abs),
+    }))
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const licensePath = path.join(repo, 'LICENSE');
+  if (!fs.existsSync(licensePath)) throw new Error('plugin: LICENSE is missing');
+  const license = read(licensePath);
+  // The plugin's version is the checkout's release version, so `release --apply` is followed by `golden`.
+  let version;
+  try {
+    version = JSON.parse(read(path.join(repo, 'package.json'))).version;
+  } catch (e) {
+    throw new Error(`plugin: package.json could not be read for the plugin version (${e instanceof Error ? e.message : String(e)})`);
+  }
+  const files = buildPlugin({ adapter, roles, models, agentsMd, procedures, reviewFiles, license, version });
+  // The directory listing icon: a binary file copied byte for byte (content is a Buffer).
+  const iconPath = path.join(repo, ...PLUGIN_ICON_SOURCE.split('/'));
+  if (!fs.existsSync(iconPath)) throw new Error(`plugin: ${PLUGIN_ICON_SOURCE} is missing`);
+  return [...files, { path: PLUGIN_ICON_PATH, content: fs.readFileSync(iconPath) }];
+}
+
+// Whether a file on disk holds a plugin file's content: bytes for a Buffer, the text reader otherwise. The text reader
+// strips a BOM and decodes UTF-16, which Claude Code may not parse, so a text file with either never counts as the same.
+function samePluginContent(disk, content) {
+  const bytes = fs.readFileSync(disk);
+  if (Buffer.isBuffer(content)) return bytes.equals(content);
+  const bom = (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) || (bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff);
+  return !bom && read(disk) === content;
+}
+
 // Every file below dir, absolute paths.
 function walkFiles(dir) {
   if (!fs.existsSync(dir)) return [];
@@ -605,6 +675,50 @@ function goldenProblems(repo, results) {
   return problems;
 }
 
+// The Claude Code plugin compared with .claude-plugin/marketplace.json and plugins/orc/ on disk (the same reader and
+// folded names as goldenProblems): one problem per missing, differing or stale file under plugins/orc/, plus a guard
+// that the built plugin README has at least MIN_README_WORDS words. Extra files under plugins/ or .claude-plugin/ are
+// not stale.
+export function pluginProblems(repo, pluginFiles) {
+  const problems = [];
+  const pluginDir = path.join(repo, ...PLUGIN_DIR.split('/'));
+  const pluginPrefix = `${PLUGIN_DIR}/`;
+  const metaDir = path.join(repo, '.claude-plugin');
+  const readme = pluginFiles.find((f) => f.path === `${PLUGIN_DIR}/README.md`);
+  if (!readme) {
+    problems.push(`${PLUGIN_DIR}/README.md: missing from plugin build (generated from tools/lib/plugin.mjs)`);
+  } else {
+    const words = readme.content.split(/\s+/).filter(Boolean).length;
+    if (words < MIN_README_WORDS) {
+      problems.push(`${PLUGIN_DIR}/README.md: has only ${words} words; must be at least ${MIN_README_WORDS} words (edit tools/lib/plugin.mjs)`);
+    }
+  }
+  const onDiskPlugin = new Map(walkFiles(pluginDir).map((p) => [fileKey(p), p]));
+  const onDiskMeta = new Map(walkFiles(metaDir).map((p) => [fileKey(p), p]));
+  const wantedPlugin = new Set();
+  for (const f of pluginFiles) {
+    const target = path.join(repo, ...f.path.split('/'));
+    const underPlugin = f.path.startsWith(pluginPrefix);
+    if (underPlugin) wantedPlugin.add(fileKey(target));
+    const disk = (underPlugin ? onDiskPlugin : onDiskMeta).get(fileKey(target));
+    const { src, those } = pluginSourceOf(f);
+    if (!disk) problems.push(`${f.path}: missing (generated from ${src}; run node tools/orc.mjs golden)`);
+    else if (disk !== target) {
+      // A case-insensitive file system found it under another spelling; a case-sensitive checkout (the install) would not.
+      problems.push(`${f.path}: on disk as ${path.relative(repo, disk).replace(/\\/g, '/')}, which differs only by case (run node tools/orc.mjs golden)`);
+    } else if (!samePluginContent(disk, f.content)) {
+      const where = Buffer.isBuffer(f.content) ? '(binary)' : read(disk) === f.content ? '(byte-order mark or UTF-16 encoding)' : `at line ${firstDiffLine(read(disk), f.content)}`;
+      problems.push(`${f.path}: differs from the build ${where} (generated from ${src}; edit ${those ? 'those' : 'that'}, then run node tools/orc.mjs golden)`);
+    }
+  }
+  for (const [k, file] of [...onDiskPlugin.entries()].sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))) {
+    if (!wantedPlugin.has(k)) {
+      problems.push(`${PLUGIN_DIR}/${path.relative(pluginDir, file).replace(/\\/g, '/')}: stale (no source generates it; run node tools/orc.mjs golden)`);
+    }
+  }
+  return problems;
+}
+
 // 1-based number of the first line that differs, also when one text is a line-wise prefix of the other.
 export function firstDiffLine(a, b) {
   const x = a.split('\n');
@@ -634,7 +748,7 @@ function stamp(d = new Date()) {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
-const VALUE_OPTIONS = ['home', 'tool', 'out', 'board', 'board-repo', 'repo', 'profile', 'role', 'base', 'repo-dir', 'session', 'board-export', 'brief', 'timeout', 'logs', 'min-precision', 'workflow', 'transcript', 'log', 'mode', 'version', 'dir', 'prices', 'stack', 'from', 'case', 'report', 'variant', 'models', 'budget-usd', 'runs', 'label', 'author', 'max', 'until', 'model', 'allow', 'state', 'issue', 'family', 'prefer', 'head', 'sensitive', 'max-words', 'max-bytes', 'every'];
+const VALUE_OPTIONS = ['home', 'tool', 'out', 'board', 'board-repo', 'repo', 'profile', 'role', 'base', 'repo-dir', 'session', 'board-export', 'brief', 'timeout', 'logs', 'min-precision', 'workflow', 'transcript', 'log', 'mode', 'version', 'dir', 'prices', 'stack', 'from', 'case', 'report', 'variant', 'models', 'budget-usd', 'runs', 'label', 'author', 'max', 'until', 'model', 'allow', 'state', 'issue', 'family', 'prefer', 'head', 'sensitive', 'max-words', 'max-bytes', 'every', 'shell', 'via', 'new-worktree', 'date', 'base-changelog', 'pr', 'refuter', 'method'];
 
 // Value options that may repeat; each value may also be comma-separated.
 const LIST_OPTIONS = ['profile', 'stack'];
@@ -642,7 +756,7 @@ const LIST_OPTIONS = ['profile', 'stack'];
 // Value options that may repeat but are never comma-split (paths, case ids, logins, tool rules).
 const REPEAT_OPTIONS = ['from', 'case', 'author', 'allow'];
 
-const FLAG_OPTIONS = ['help', 'apply', 'force', 'from-stdin', 'dry-run', 'no-lint', 'node', 'no-profile', 'no-board', 'print', 'json', 'sprint-kit', 'keep', 'keep-output', 'all', 'remove', 'ascii'];
+const FLAG_OPTIONS = ['help', 'apply', 'force', 'from-stdin', 'dry-run', 'no-lint', 'node', 'no-profile', 'no-board', 'print', 'json', 'sprint-kit', 'keep', 'keep-output', 'all', 'remove', 'ascii', 'keep-open'];
 
 // The argv index of the command word (the first argument that is neither an option nor an option's value).
 function commandIndex(argv) {
@@ -802,6 +916,113 @@ export async function compareInstall(repo, home, toolId, opt, io, configBoard = 
   return flagged({ adapter, clean, files: installed.length, missing: missingCount });
 }
 
+// The `next:` line some commands print on stderr: what the orchestrator does with this outcome, so the procedure
+// lives beside the result instead of only in the rulebook. stdout stays the command's own output.
+export const briefNext = (problems, role, routing = null) => {
+  if (problems) return 'fix each problem above and lint again; dispatch only after `brief ok`';
+  if (!role) return 'lint again with --role <name> before dispatching: the role\'s own items are checked only then';
+  const refuterGate = 'for the loop\'s refuter, gate the builder\'s tree (`orc gate`) and put its PASS line under Known (the second reviewer runs the Clean-tree check instead), then ';
+  const gate = role === 'refuter' ? refuterGate : '';
+  if (routing?.configError) {
+    return `${gate}config.json could not be read, so routing is unknown: fix it and lint again, or dispatch the ${role} by its roster name with this brief`;
+  }
+  const today = `${gate}dispatch the ${role} by its roster name with this brief`;
+  if (!routing) return today;
+  const list = routing.chain.join(', then ');
+  if (!routing.from) {
+    return `routing sends the ${role} to ${routing.chain[0]} first, but brief lint cannot tell which tool you are running in: lint again with --from <tool id> before dispatching`;
+  }
+  if (routing.pick === routing.from) {
+    if (!routing.skipped.length) return today;
+    const reasons = routing.skipped.map((s) => `${s.tool} unavailable: ${s.reason}`).join('; ');
+    return `${today} (routing: ${reasons}; ${routing.from} is the tool you are running in)`;
+  }
+  if (routing.pick) {
+    const where = WRITER_ROLES.includes(role) ? 'from the brief\'s Worktree path' : 'from the folder it should work in';
+    const briefArg = routing.brief.includes("'") ? '<the brief\'s absolute path>' : `'${routing.brief}'`;
+    const detail = routing.skipped?.length
+      ? `${list}; ${routing.pick} runs: ${routing.skipped.map((s) => `${s.tool} unavailable: ${s.reason}`).join('; ')}`
+      : list;
+    const step = `dispatch the ${role} with \`orc dispatch --role ${role} --brief ${briefArg} --timeout <seconds>\` ${where}, not by its roster name (routing: ${detail}); it is a headless run: see Routed dispatch in orchestration/brief.md`;
+    return `${gate}${step}`;
+  }
+  const reasons = routing.skipped.map((s) => `${s.tool}: ${s.reason}`).join('; ');
+  return `${gate}routing names no available tool for the ${role} (${reasons}): tell the user before dispatching it by its roster name`;
+};
+
+function briefRouting(repo, adapters, role, briefText, briefArg, fromOpt, io, env = process.env) {
+  // Absolute path: the command is run from the brief's Worktree path, not from where the lint ran.
+  const briefPath = path.resolve(briefArg);
+  let cfg;
+  try {
+    cfg = loadConfig({ tools: adapters.map((a) => a.id), roles: loadRoles(repo).map((r) => r.name), env });
+  } catch (e) {
+    io.err(`WARN ${e instanceof Error ? e.message : String(e)}`);
+    return { configError: true };
+  }
+  (cfg.warnings ?? []).forEach((w) => io.err(`WARN ${w}`));
+  if (!cfg.config?.routing || !Object.hasOwn(cfg.config.routing, role.name)) return null;
+  const chain = routeChain(cfg.config, role.name);
+  const from = fromOpt
+    ?? adapters.find((a) => a.sessionEnv && typeof env[a.sessionEnv] === 'string' && env[a.sessionEnv].trim() !== '')?.id
+    ?? null;
+  if (!from) return { from: null, chain, brief: briefPath };
+  if (chain[0] === from) return { from, chain, pick: from, skipped: [], brief: briefPath };
+  let models = null;
+  let modelsError = null;
+  try {
+    models = loadModels(repo, { shared: true, env, warn: (w) => io.err(`WARN ${w}`) });
+  } catch (e) {
+    modelsError = (e instanceof Error ? e.message : String(e)) || 'models could not be read';
+    io.err(`WARN ${modelsError}`);
+  }
+  const bins = { binaries: cfg.config?.binaries ?? null, configFile: cfg.file };
+  const skipped = [];
+  for (const id of chain) {
+    if (id === from) return { from, chain, pick: from, skipped, brief: briefPath };
+    // A brief too big for a tool's command line is refused by dispatch before anything starts, so it counts here too.
+    const plan = modelsError === null ? dispatchPlan(adapters.find((a) => a.id === id), role, models, briefText, env, bins) : null;
+    const reason = modelsError ?? unavailable(plan) ?? argvProblem(plan);
+    if (!reason) return { from, chain, pick: id, skipped, brief: briefPath };
+    skipped.push({ tool: id, reason });
+  }
+  return { from, chain, pick: null, skipped, brief: briefPath };
+}
+const tierNext = (tier) => (tier === 'Full'
+  ? 'run the review panel (review/PROCEDURE.md in the setup checkout), staged 3+3, then the second reviewer (orchestration/wrap-up.md)'
+  : 'if those hold, run the Light review: a docs/comment review plus your own full diff read; otherwise run Full (review/PROCEDURE.md)');
+const gateNext = (r) => {
+  if (r.line.startsWith('GATE PASS')) return 'dispatch the refuter with this GATE PASS line under its Known';
+  if (r.cannotStart) return 'the gate could not start the command, so the tree was not tested: fix the gate command (an executable, or --shell) and gate again';
+  if (r.timedOut || r.signalled) return `the gate ${r.timedOut ? 'timed out' : `was stopped by ${r.signalled}`}, so it proves nothing about the code and its test process may still hold the tree: prove it is gone, then gate again (a longer --timeout) or tell the user; send it to the builder only when the log shows its tests hang`;
+  if (r.shellNotFound) return 'the shell may not have found a command (POSIX exit 127, or cmd\'s "not recognized"): if the log shows the gate command itself missing, fix it and gate again; otherwise send this output to the same builder';
+  if (/tree changed/.test(r.line)) return 'the test run itself changed the tree: find what wrote to it, and send that to the same builder before any refuter';
+  return 'send this output to the same builder, not to a refuter';
+};
+// The loop's own dispatches retry only once the cause changed (rulebook, Test runs). Two procedures never retry: a
+// routed review-* agent falls back in-session (review/PROCEDURE.md), and the second reviewer is recorded as not run
+// (orchestration/wrap-up.md). A refuter dispatch may be the loop's refuter or the second reviewer, so its lines name both.
+const dispatchNext = (code, role, { timedOut = false, signalled = null, startFailed = false, binVar = 'ORC_TOOL_BIN_<TOOL>' } = {}) => {
+  const isReview = /^review-/.test(role ?? '');
+  const noRetry = isReview
+    ? 'do not retry: run this role in-session and note `<role> ran in-session: <tool> failed (<reason>)` (review/PROCEDURE.md)'
+    : null;
+  const secondReview = role === 'refuter' ? '; if this was the second reviewer, do not retry: tell the user and record why it did not run (orchestration/wrap-up.md)' : '';
+  if (code === 0 && !timedOut && !signalled) {
+    if (role === 'refuter') return 'a verdict counts only from one line `VERDICT: ACCEPT` or `VERDICT: REWORK`: handle it as the build loop says (REWORK back to the same builder, SPEC VS INTENT back to your spec); for the second reviewer, record the verdict, or with none tell the user it did not run (orchestration/wrap-up.md)';
+    if (role === 'builder') return 'read the report: with no STATUS line it is `no report (exited)`, not DONE, so neither gate nor refute; otherwise gate the tree (`orc gate`) before a refuter';
+    if (isReview) return 'read the report; with no report in the expected format, run this role in-session and note `<role> ran in-session: <tool> failed (<reason>)` (review/PROCEDURE.md)';
+    return 'read the report';
+  }
+  if (noRetry) return `the run ${timedOut ? 'timed out' : startFailed ? 'could not start' : signalled ? 'was stopped by a signal' : 'failed'}: ${noRetry}`;
+  if (timedOut) return `the run timed out: it may have left changes or may still hold the tree, so check the tree before dispatching again; retry only once the cause changed (rulebook, Test runs)${secondReview}`;
+  if (startFailed) return `the tool could not start: fix its executable (${binVar}, or binaries in config.json) before retrying${secondReview}`;
+  if (signalled) return `the run was stopped by ${signalled}: it may still hold the tree, so prove it stopped and check the tree before dispatching again${secondReview}`;
+  return `the run failed: retry only once its cause changed; the same failure twice goes to the user${secondReview}`;
+};
+const releaseNext = (version) =>
+  `commit package.json and CHANGELOG.md on a branch and open a draft pull request titled "Release v${version}"; merging it to main makes the release workflow create the tag and the GitHub Release`;
+
 // `ctx` is internal to --all: {configBoard} (the board default from config.json) and {preflight} (a dry run that
 // counts files in the way as a refusal).
 export async function main(argv, io = { out: console.log, err: console.error, stdin: () => fs.readFileSync(0) }, ctx = {}) {
@@ -809,18 +1030,20 @@ export async function main(argv, io = { out: console.log, err: console.error, st
     io.err(msg);
     return 1;
   };
-  // `poll ... -- <command> [args...]`: everything after the first `--` is the polled command's argv, never parsed as
-  // orc options (its own `--help` or `-h` included).
-  const dashes = argv.indexOf('--');
-  const polled = dashes < 0 ? null : argv.slice(dashes + 1);
+  // `--version` is the version command only when it is the first argument (`metrics capture ... --version <v>` keeps its option).
+  const normalized = argv[0] === '--version' ? ['version', ...argv.slice(1)] : argv;
+  // `poll ... -- <command> [args...]` and `gate ... -- <command> [args...]`: everything after the first `--` is the
+  // command's argv, never parsed as orc options (its own `--help` or `-h` included).
+  const dashes = normalized.indexOf('--');
+  const polled = dashes < 0 ? null : normalized.slice(dashes + 1);
   let opt;
   try {
-    opt = args(dashes < 0 ? argv : argv.slice(0, dashes));
+    opt = args(dashes < 0 ? normalized : normalized.slice(0, dashes));
   } catch (e) {
     return fail(e.message);
   }
   const cmd = opt._[0];
-  if (polled && cmd !== 'poll') return fail('`--` applies to poll only (poll --every <seconds> --until <regex> -- <command> [args...])');
+  if (polled && cmd !== 'poll' && cmd !== 'gate') return fail('`--` applies to poll and gate only (poll --every <seconds> --until <regex> -- <command> [args...]; gate -- <command> [args...])');
   if (opt.help || opt._.includes('-h') || cmd === 'help') {
     const topic = cmd === 'help' || cmd === '-h' ? opt._.find((a, i) => i > 0 && a !== '-h') : cmd;
     if (!topic) {
@@ -859,12 +1082,14 @@ export async function main(argv, io = { out: console.log, err: console.error, st
   if (profiles.length && !['build', 'install', 'status'].includes(cmd)) return fail('--profile applies to build, install and status only');
   if ((opt['no-profile'] || opt['no-board']) && !['install', 'status'].includes(cmd)) return fail('--no-profile and --no-board apply to install and status only');
   const kitStack = opt.stack && cmd === 'install' && opt['sprint-kit'];
-  if (((opt.stack && !kitStack) || opt.from || (opt.json && cmd !== 'doctor')) && cmd !== 'standards') return fail('--stack, --from and --json apply to standards only (and --stack to install --sprint-kit, --json to doctor)');
+  if (((opt.stack && !kitStack) || (opt.from && cmd !== 'brief') || (opt.json && !['doctor', 'stack-check'].includes(cmd))) && cmd !== 'standards') return fail('--stack, --from and --json apply to standards only (and --stack to install --sprint-kit, --from to brief, --json to doctor and stack-check)');
   if (opt.family !== undefined && cmd !== 'models') return fail('--family applies to models only');
   if (opt.remove && cmd !== 'hooks') return fail('--remove applies to hooks only');
   if (opt.node && cmd !== 'hooks') return fail('--node applies to hooks only');
   if (opt.model !== undefined && !['dispatch', 'queue'].includes(cmd)) return fail('--model applies to dispatch and queue only');
   if (opt.prefer !== undefined && cmd !== 'dispatch') return fail('--prefer applies to dispatch only');
+  if (opt.via !== undefined && cmd !== 'dispatch') return fail('--via applies to dispatch only');
+  if ((opt['new-worktree'] !== undefined || opt['keep-open']) && cmd !== 'dispatch') return fail('--new-worktree and --keep-open apply to dispatch --via orca only');
   if (opt.all && !['install', 'status'].includes(cmd)) return fail('--all applies to install and status only');
   if (opt.all && opt.tool) return fail('pass --all or --tool, not both');
   if (opt['sprint-kit'] && !['install', 'status'].includes(cmd)) return fail('--sprint-kit applies to install and status only (uninstall reads the kit from the manifest)');
@@ -878,12 +1103,18 @@ export async function main(argv, io = { out: console.log, err: console.error, st
   if (queueOnly.length && cmd !== 'queue') return fail(`${queueOnly.map((k) => `--${k}`).join(', ')} apply to queue only`);
   if (opt.until !== undefined && !['queue', 'poll'].includes(cmd)) return fail('--until applies to queue and poll only');
   if (opt.every !== undefined && cmd !== 'poll') return fail('--every applies to poll only');
+  if (opt.date !== undefined && cmd !== 'release') return fail('--date applies to release only');
+  if (opt['base-changelog'] !== undefined && (cmd !== 'release' || opt._[1] !== 'check')) return fail('--base-changelog applies to release check only');
+  if (opt.shell !== undefined && cmd !== 'gate') return fail('--shell applies to gate only');
   if ((opt.head !== undefined || opt.sensitive !== undefined) && cmd !== 'pr-size') return fail('--head and --sensitive apply to pr-size only');
   if ((opt['max-words'] !== undefined || opt['max-bytes'] !== undefined || opt.ascii) && cmd !== 'text-check') return fail('--max-words, --max-bytes and --ascii apply to text-check only');
   const benchOnly = ['variant', 'models', 'runs', 'keep', 'keep-output'].filter((k) => opt[k] !== undefined);
   if (benchOnly.length && cmd !== 'bench') return fail(`${benchOnly.map((k) => `--${k}`).join(', ')} apply to bench only`);
   if (opt['budget-usd'] !== undefined && !['bench', 'queue'].includes(cmd)) return fail('--budget-usd applies to bench and queue only');
   if (opt['dry-run'] && cmd === 'queue') return fail('queue takes no --dry-run: queue run without --apply is the dry run');
+  const automergeOnly = ['pr', 'refuter', 'method'].filter((k) => opt[k] !== undefined);
+  if (automergeOnly.length && cmd !== 'automerge') return fail(`${automergeOnly.map((k) => `--${k}`).join(', ')} apply to automerge only`);
+  if (opt['dry-run'] && cmd === 'automerge') return fail('automerge takes no --dry-run: automerge without --apply is the dry run');
   if (opt['no-profile'] && opt.profile) return fail('pass --profile or --no-profile, not both');
   if (opt['no-board'] && (opt.board || opt['board-repo'])) return fail('pass --board or --no-board, not both');
   try {
@@ -1021,47 +1252,127 @@ export async function main(argv, io = { out: console.log, err: console.error, st
     }
     const results = await buildAll(repo, 'all', { local: false });
     const problems = results.flatMap((r) => r.errors);
+    // The same rulebooks with each profile added, one profile at a time: a rulebook edit can fit on its own and still
+    // push a tool over its limit once a profile is installed.
+    const withProfile = new Map();
+    for (const name of profileNames(repo)) {
+      for (const r of await buildAll(repo, 'all', { local: false, profiles: [name] })) {
+        if (r.rulebook) withProfile.set(r.adapter.id, [...(withProfile.get(r.adapter.id) ?? []), { name, headroom: r.rulebook.headroom }]);
+      }
+    }
     for (const r of results) {
       r.warnings.forEach((w) => io.err(`WARN ${w}`));
-      if (r.rulebook) io.out(`${r.adapter.id}: ${r.rulebook.path} ${r.rulebook.size} bytes, headroom ${r.rulebook.headroom}`);
+      if (!r.rulebook) continue;
+      const { notes, warnings } = profileHeadroom(r.adapter.id, r.rulebook.path, withProfile.get(r.adapter.id));
+      warnings.forEach((w) => io.err(`WARN ${w}`));
+      io.out(`${r.adapter.id}: ${r.rulebook.path} ${r.rulebook.size} bytes, headroom ${r.rulebook.headroom}${notes}`);
     }
     problems.push(...goldenProblems(repo, results));
+    let pluginFiles = [];
+    try {
+      pluginFiles = await buildPluginFiles(repo);
+      problems.push(...pluginProblems(repo, pluginFiles));
+    } catch (e) {
+      problems.push(e instanceof Error ? e.message : String(e));
+    }
     problems.push(...validateArchive(path.join(repo, 'standards')));
+    const pkgFile = path.join(repo, 'package.json');
+    if (fs.existsSync(pkgFile)) {
+      let pkgText = null;
+      let pkg = null;
+      let pkgErr = null;
+      try {
+        pkgText = fs.readFileSync(pkgFile, 'utf8');
+        pkg = JSON.parse(pkgText.replace(/^\uFEFF/, ''));
+      } catch (e) {
+        pkgErr = e instanceof Error ? e.message : String(e);
+      }
+      if (pkgErr !== null) {
+        problems.push(`${pkgFile} could not be read or parsed (${pkgErr})`);
+      } else if (pkg && typeof pkg === 'object' && !Array.isArray(pkg) && Object.hasOwn(pkg, 'version')) {
+        const changelogFile = path.join(repo, 'CHANGELOG.md');
+        const changelogText = fs.existsSync(changelogFile) ? fs.readFileSync(changelogFile, 'utf8') : null;
+        problems.push(...releaseProblems({ pkgText, changelogText }));
+      }
+    }
     if (problems.length) {
       problems.forEach((p) => io.err(`FAIL ${p}`));
       return 1;
     }
-    io.out(`check ok: ${results.length} adapters, ${results.reduce((n, r) => n + r.files.length, 0)} files`);
+    io.out(`check ok: ${results.length} adapters, ${results.reduce((n, r) => n + r.files.length, 0)} files, ${pluginFiles.length} plugin files`);
     return 0;
   }
 
   if (cmd === 'golden') {
+    const toolOpt = opt.tool ?? 'all';
+    const withPlugin = toolOpt === 'all' || toolOpt === 'claude-code';
     let results;
     try {
-      results = await buildGolden(repo, opt.tool ?? 'all');
+      results = await buildGolden(repo, toolOpt);
     } catch (e) {
-      return fail(e.message);
+      return fail(e instanceof Error ? e.message : String(e));
     }
     const errors = results.flatMap((r) => r.errors);
     if (errors.length) return fail(errors.join('\n'));
+    let pluginFiles = [];
+    if (withPlugin) {
+      try {
+        pluginFiles = await buildPluginFiles(repo);
+      } catch (e) {
+        return fail(e instanceof Error ? e.message : String(e));
+      }
+    }
     const root = path.join(repo, 'tests', 'golden');
-    // The install containment check: tests, tests/golden and every folder below must be real folders inside the repo.
-    const outside = results.flatMap(({ adapter, files }) =>
+    const pluginDir = path.join(repo, ...PLUGIN_DIR.split('/'));
+    const pluginPrefix = `${PLUGIN_DIR}/`;
+    const metaDir = path.join(repo, '.claude-plugin');
+    // The install containment check: tests, tests/golden, .claude-plugin, plugins, plugins/orc and every folder below must be real folders inside the repo.
+    const outsideGolden = results.flatMap(({ adapter, files }) =>
       [path.join(root, adapter.id), ...files.map((f) => path.join(root, adapter.id, ...f.path.split('/')))].map((t) => escapes(repo, 'tests/golden', t)).filter(Boolean),
     );
+    const outsidePlugin = [];
+    if (withPlugin) {
+      for (const top of ['.claude-plugin', 'plugins', PLUGIN_DIR]) {
+        const why = escapes(repo, top, path.join(repo, ...top.split('/')));
+        if (why) outsidePlugin.push(why);
+      }
+      for (const f of pluginFiles) {
+        const top = f.path.startsWith(pluginPrefix) ? PLUGIN_DIR : '.claude-plugin';
+        const why = escapes(repo, top, path.join(repo, ...f.path.split('/')));
+        if (why) outsidePlugin.push(why);
+      }
+      if (!escapes(repo, PLUGIN_DIR, pluginDir) && fs.existsSync(pluginDir)) {
+        for (const existing of walkFiles(pluginDir)) {
+          const why = escapes(repo, PLUGIN_DIR, existing);
+          if (why) outsidePlugin.push(why);
+        }
+      }
+    }
+    const outside = [...outsideGolden, ...outsidePlugin];
     if (outside.length) {
       [...new Set(outside)].forEach((u) => io.err(`refused: ${u}`));
-      return fail('nothing written: unsafe tests/golden path(s)');
+      return fail(`nothing written: unsafe ${outsideGolden.length ? 'tests/golden' : 'plugin'} path(s)`);
     }
     // On a case-insensitive file system (win32, darwin) a golden that differs from the built name only by case is
     // the same file: it is renamed, never deleted. A folder that differs only by case is refused before any write.
     const onDiskOf = new Map(results.map(({ adapter }) => [adapter.id, new Map(walkFiles(path.join(root, adapter.id)).map((p) => [fileKey(p), p]))]));
+    const onDiskPlugin = withPlugin ? new Map(walkFiles(pluginDir).map((p) => [fileKey(p), p])) : new Map();
+    const onDiskMeta = withPlugin ? new Map(walkFiles(metaDir).map((p) => [fileKey(p), p])) : new Map();
     const badDirs = new Map();
     for (const { adapter, files } of results) {
       const dir = path.join(root, adapter.id);
       for (const f of files) {
         const target = path.join(dir, ...f.path.split('/'));
         const disk = onDiskOf.get(adapter.id).get(fileKey(target));
+        if (!disk || path.dirname(disk) === path.dirname(target)) continue;
+        const [have, want] = [disk, target].map((p) => path.relative(repo, path.dirname(p)).replace(/\\/g, '/'));
+        badDirs.set(have, want);
+      }
+    }
+    if (withPlugin) {
+      for (const f of pluginFiles) {
+        const target = path.join(repo, ...f.path.split('/'));
+        const disk = (f.path.startsWith(pluginPrefix) ? onDiskPlugin : onDiskMeta).get(fileKey(target));
         if (!disk || path.dirname(disk) === path.dirname(target)) continue;
         const [have, want] = [disk, target].map((p) => path.relative(repo, path.dirname(p)).replace(/\\/g, '/'));
         badDirs.set(have, want);
@@ -1098,6 +1409,33 @@ export async function main(argv, io = { out: console.log, err: console.error, st
         if (wanted.has(fileKey(file))) continue;
         fs.rmSync(file);
         io.out(`deleted tests/golden/${adapter.id}/${path.relative(dir, file).replace(/\\/g, '/')}`);
+      }
+    }
+    if (withPlugin) {
+      const wantedPlugin = new Set();
+      for (const f of pluginFiles) {
+        const target = path.join(repo, ...f.path.split('/'));
+        const underPlugin = f.path.startsWith(pluginPrefix);
+        if (underPlugin) wantedPlugin.add(fileKey(target));
+        const disk = (underPlugin ? onDiskPlugin : onDiskMeta).get(fileKey(target));
+        if (disk && disk !== target) {
+          const tmp = `${disk}.orc-rename-${process.pid}`;
+          fs.renameSync(disk, tmp);
+          fs.renameSync(tmp, target);
+          io.out(`renamed ${path.relative(repo, disk).replace(/\\/g, '/')} -> ${f.path}`);
+        }
+        if (fs.existsSync(target) && samePluginContent(target, f.content)) {
+          io.out(`unchanged ${f.path}`);
+          continue;
+        }
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, f.content);
+        io.out(`wrote ${f.path}`);
+      }
+      for (const file of walkFiles(pluginDir).sort()) {
+        if (wantedPlugin.has(fileKey(file))) continue;
+        fs.rmSync(file);
+        io.out(`deleted ${PLUGIN_DIR}/${path.relative(pluginDir, file).replace(/\\/g, '/')}`);
       }
     }
     return 0;
@@ -1631,21 +1969,34 @@ export async function main(argv, io = { out: console.log, err: console.error, st
   if (cmd === 'brief') {
     const sub = opt._[1];
     try {
-      if (opt.role) knownRole(opt.role);
+      const role = opt.role ? knownRole(opt.role) : null;
       if (sub === 'new' && opt._.length === 2) {
+        if (opt.from) return fail('--from applies to brief lint only');
         emit(briefTemplate(marchingOrders(), opt.role));
         return 0;
       }
       if (sub === 'lint' && opt._.length === 3) {
-        const problems = lintBrief(read(path.resolve(opt._[2])), marchingOrders(), opt.role);
+        if (opt.from && opt.from.length > 1) return fail('pass --from once');
+        const fromOpt = opt.from?.[0];
+        let adapters = null;
+        if (fromOpt) {
+          adapters = await loadAdapters(repo);
+          if (!adapters.some((a) => a.id === fromOpt)) return fail(`unknown tool ${fromOpt}`);
+        }
+        const briefText = read(path.resolve(opt._[2]));
+        const problems = lintBrief(briefText, marchingOrders(), opt.role);
         problems.forEach((p) => io.err(p));
         if (!problems.length) io.out(`brief ok: ${opt._[2]}`);
+        const routing = !problems.length && role
+          ? briefRouting(repo, adapters ?? await loadAdapters(repo), role, briefText, opt._[2], fromOpt, io)
+          : null;
+        io.err(`next: ${briefNext(problems.length, opt.role, routing)}`);
         return problems.length ? 1 : 0;
       }
     } catch (e) {
       return fail(e.message);
     }
-    return fail('usage: brief new [--role <name>] [--out <file>] | brief lint <file> [--role <name>]');
+    return fail('usage: brief new [--role <name>] [--out <file>] | brief lint <file> [--role <name>] [--from <tool id>]');
   }
 
   if (cmd === 'review-tier') {
@@ -1657,10 +2008,75 @@ export async function main(argv, io = { out: console.log, err: console.error, st
       if (tier === 'Light-eligible') {
         io.out("Light also needs a refuter ACCEPT after mutation checks, with the repo's test conventions as its checklist (rulebook conditions 2 and 3; not computable here).");
       }
+      io.err(`next: ${tierNext(tier)}`);
       return 0;
     } catch (e) {
       return fail(e.message);
     }
+  }
+
+  if (cmd === 'automerge') {
+    if (opt._.length !== 1 || opt.pr === undefined || opt.refuter === undefined) return fail(AUTOMERGE_USAGE);
+    if (!/^[1-9]\d*$/.test(opt.pr) || !Number.isSafeInteger(Number(opt.pr))) {
+      return fail(`automerge: --pr must be a positive integer, got ${opt.pr}`);
+    }
+    const method = opt.method ?? 'merge';
+    if (!AUTOMERGE_METHODS.includes(method)) {
+      return fail(`automerge: --method must be ${AUTOMERGE_METHODS.join(', ')}, got ${method}`);
+    }
+    const refuter = typeof opt.refuter === 'string' ? sanitizeRefuter(opt.refuter) : '';
+    if (!refuter) {
+      return fail('automerge: --refuter must not be empty');
+    }
+    const settleMs = parseSettleMs(process.env);
+    if (Number.isNaN(settleMs)) {
+      return fail(`automerge: ORC_AUTOMERGE_SETTLE_MS must be a whole number from 0 to ${MAX_SETTLE_MS}, got ${process.env.ORC_AUTOMERGE_SETTLE_MS}`);
+    }
+    let cfg;
+    try {
+      cfg = loadConfig({ tools: knownTools(repo), roles: loadRoles(repo).map((r) => r.name) });
+    } catch (e) {
+      return fail(e instanceof Error ? e.message : String(e));
+    }
+    (cfg.warnings ?? []).forEach((w) => io.err(`WARN ${w}`));
+    const r = await runAutomerge({
+      pr: Number(opt.pr),
+      refuter,
+      base: opt.base ?? 'origin/main',
+      repoDir: path.resolve(opt['repo-dir'] ?? process.cwd()),
+      method,
+      apply: Boolean(opt.apply),
+      cfg,
+      settleMs,
+      now: () => isoNow(io.now ? io.now() : new Date()),
+    });
+    io.out(r.line);
+    io.err(`next: ${r.next}`);
+    return r.code;
+  }
+
+  if (cmd === 'stack-check') {
+    if (opt._.length !== 1) return fail(STACKCHECK_USAGE);
+    const r = runStackCheck({
+      repoDir: path.resolve(opt['repo-dir'] ?? process.cwd()),
+      base: opt.base ?? null,
+      env: process.env,
+      runGh: io.runGh ?? null,
+    });
+    if (r.code === 2) {
+      io.err(r.err);
+      return 2;
+    }
+    if (opt.json) {
+      io.out(JSON.stringify(r.problems, null, 2));
+    } else if (!r.problems.length) {
+      io.out('stack-check: no stacked pull requests');
+    } else {
+      for (const p of r.problems) io.out(formatProblem(p));
+    }
+    if (r.truncated) io.err(`WARN stack-check read only the newest ${PR_LIST_LIMIT} pull requests; an older base pull request is not seen`);
+    io.err(`next: ${r.truncated && !r.problems.length ? 'the list was cut, so this is not a clean result: check the base pull request of each open stacked pull request by hand' : stackCheckNext(r.problems, r.defaultBranch)}`);
+    return r.code;
   }
 
   if (cmd === 'pr-size') {
@@ -1709,6 +2125,28 @@ export async function main(argv, io = { out: console.log, err: console.error, st
     const r = await pollUntil({ argv: polled, everyMs: every * 1000, until, timeoutMs: timeoutSec * 1000, log: io.err });
     if (r.out !== undefined) io.out(r.out);
     if (r.err) io.err(r.err);
+    return r.code;
+  }
+
+  // gate's usage errors exit 2, not 1, so they cannot pass for a FAIL; a FAIL exits with the command's own code.
+  if (cmd === 'gate') {
+    const usage = 'usage: gate [--dir <dir>] [--out <file>] [--timeout <seconds>] (-- <command> [args...] | --shell "<command line>")';
+    const bad = (msg) => {
+      io.err(msg);
+      return 2;
+    };
+    if (opt._.length !== 1 || Boolean(polled) === (opt.shell !== undefined) || (polled && !polled.length)) return bad(usage);
+    const timeoutSec = parseTimeout(opt.timeout);
+    if (Number.isNaN(timeoutSec)) return bad(TIMEOUT_USAGE(opt.timeout));
+    let r;
+    try {
+      r = await runGate({ argv: polled, shellLine: opt.shell ?? null, dir: path.resolve(opt.dir ?? '.'), out: opt.out, timeoutSec, iso: isoNow, err: io.err });
+    } catch (e) {
+      return fail(`gate: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    if (r.line) io.out(r.line);
+    if (r.err) io.err(r.err);
+    if (r.line) io.err(`next: ${gateNext(r)}`);
     return r.code;
   }
 
@@ -1877,18 +2315,33 @@ export async function main(argv, io = { out: console.log, err: console.error, st
   }
 
   if (cmd === 'dispatch') {
-    if (!opt.role || !opt.brief) return fail('usage: dispatch [--tool <id> | --prefer <id>] --role <name> --brief <file> [--model <slug>] [--dry-run] [--timeout <seconds>] [--no-lint]');
+    if (opt.via !== undefined && opt.via !== 'orca') return fail(`unknown --via backend ${opt.via}; supported: orca`);
+    const viaOrca = opt.via === 'orca';
+    if (!viaOrca && (opt['new-worktree'] !== undefined || opt['keep-open'])) {
+      return fail('--new-worktree and --keep-open apply to dispatch --via orca only');
+    }
+    if (!opt.role || !opt.brief) {
+      return fail('usage: dispatch [--tool <id> | --prefer <id>] --role <name> --brief <file> [--model <slug>] [--via orca [--new-worktree <name>] [--keep-open]] [--dry-run] [--timeout <seconds>] [--no-lint]');
+    }
+    if (viaOrca && opt.timeout !== undefined) {
+      return fail(`--timeout does not apply with --via orca: the worker is not a child process; stop it with ${orcaDisplayCommand(process.env)} orchestration worker-stop --dispatch <id>`);
+    }
     const timeoutSec = parseTimeout(opt.timeout);
     if (Number.isNaN(timeoutSec)) return fail(TIMEOUT_USAGE(opt.timeout));
     let plan;
     try {
       const role = knownRole(opt.role);
+      if (viaOrca && role.name !== 'builder') return fail('dispatch --via orca runs the builder role only (issue 64)');
       const adapters = await loadAdapters(repo);
       if (opt.tool && opt.prefer) return fail('pass --tool or --prefer, not both (--tool has no fallback)');
       if (opt.tool) {
         const adapter = adapters.find((a) => a.id === opt.tool);
         if (!adapter) return fail(`unknown tool ${opt.tool}`);
-        if (typeof adapter.headless !== 'function') return fail(`no headless recipe for ${adapter.id}`);
+        if (viaOrca) {
+          if (!adapter.orcaAgent) return fail(`no Orca agent id for ${adapter.id}`);
+        } else if (typeof adapter.headless !== 'function') {
+          return fail(`no headless recipe for ${adapter.id}`);
+        }
       }
       if (opt.prefer && !adapters.some((a) => a.id === opt.prefer)) return fail(`unknown tool ${opt.prefer}`);
       // With --tool only `binaries` is used, so a config.json still invalid after its unknown entries are skipped is
@@ -1917,32 +2370,64 @@ export async function main(argv, io = { out: console.log, err: console.error, st
         }
       }
       const models = loadModels(repo, { shared: true, warn: (w) => io.err(`WARN ${w}`) });
-      const bins = { binaries: cfg.config?.binaries ?? null, configFile: cfg.file };
       // --model belongs to the first tool in the chain: dropped when another tool runs.
-      const plans = chain.map((id, i) => dispatchPlan(adapters.find((a) => a.id === id), role, models, briefText, process.env, { ...bins, model: i === 0 ? opt.model : undefined }));
+      const bins = { binaries: cfg.config?.binaries ?? null, configFile: cfg.file };
+      const orcaExe = viaOrca ? resolveOrcaExecutable(process.env) : null;
+      const plans = chain.map((id, i) => {
+        const adapter = adapters.find((a) => a.id === id);
+        const model = i === 0 ? opt.model : undefined;
+        return viaOrca
+          ? orcaPlan(adapter, role, models, briefPath, briefText, process.env, {
+              ...bins,
+              model,
+              newWorktree: opt['new-worktree'],
+              keepOpen: Boolean(opt['keep-open']),
+              exe: orcaExe,
+            })
+          : dispatchPlan(adapter, role, models, briefText, process.env, { ...bins, model });
+      });
+      const reasonOf = viaOrca ? (p) => p.error ?? p.agentUnavailable ?? null : (p) => unavailable(p);
       if (opt.tool) plan = plans[0];
       else {
         // Decided before anything starts: a tool that starts and fails is never retried on another.
-        const pick = plans.findIndex((p) => !unavailable(p));
+        const pick = plans.findIndex((p) => !reasonOf(p));
         if (pick < 0) {
-          chain.forEach((id, i) => io.err(`dispatch: ${id} unavailable (${unavailable(plans[i])})`));
+          chain.forEach((id, i) => io.err(`dispatch: ${id} unavailable (${reasonOf(plans[i])})`));
           return fail(`dispatch: no tool available for ${role.name} (${chain.join(', ')}); nothing started`);
         }
-        for (let i = 0; i < pick; i++) io.err(`dispatch: ${chain[i]} unavailable (${unavailable(plans[i])}); falling back to ${chain[i + 1]}`);
+        for (let i = 0; i < pick; i++) io.err(`dispatch: ${chain[i]} unavailable (${reasonOf(plans[i])}); falling back to ${chain[i + 1]}`);
         if (pick > 0 && opt.model) io.err(`dispatch: --model ${opt.model} dropped (it was for ${chain[0]}); ${chain[pick]} runs its ${role.tier} model`);
         plan = plans[pick];
       }
     } catch (e) {
-      return fail(e.message);
+      return fail(e instanceof Error ? e.message : String(e));
     }
     if (plan.error) return fail(plan.error);
+    if (viaOrca) {
+      // Printed for a preview and for a real start, never when Orca itself is refused below.
+      const warnAgent = () => {
+        if (opt.tool && plan.agentUnavailable) io.err(`WARN ${opt.tool} CLI not found by orc (${plan.agentUnavailable}); Orca decides whether it can start it`);
+      };
+      if (opt['dry-run']) {
+        warnAgent();
+        io.out(formatCommand(plan));
+        return 0;
+      }
+      const orcaWhy = unavailable(plan);
+      if (orcaWhy) return fail(`dispatch: orca unavailable (${orcaWhy}); nothing started`);
+      warnAgent();
+      return startOrcaWorker(plan, { out: io.out, err: io.err });
+    }
     const tooBig = argvProblem(plan);
     if (tooBig) return fail(`dispatch refused: ${tooBig}; nothing started`);
     io.out(formatCommand(plan));
     if (opt['dry-run']) return 0;
     if (plan.exe.reason) return fail(`cannot run ${plan.toolId}: ${plan.exe.reason}`);
     if (plan.exe.missing) return fail(`cannot run ${plan.command}: not found${plan.exe.shim ? ' (only a .cmd/.bat shim)' : ''}; set ${binEnv(plan.toolId)} to its full path`);
-    return runDispatch(plan, { timeoutSec, err: io.err });
+    const ended = {};
+    const code = await runDispatch(plan, { timeoutSec, err: io.err, ended });
+    io.err(`next: ${dispatchNext(code, opt.role, { ...ended, binVar: binEnv(plan.toolId) })}`);
+    return code;
   }
 
   if (cmd === 'hooks') {
@@ -2071,6 +2556,149 @@ export async function main(argv, io = { out: console.log, err: console.error, st
 
   if (cmd === 'standards') {
     return runStandards(opt, io, { archiveDir: path.join(DEFAULT_REPO, 'standards'), when: stamp(io.now ? io.now() : new Date()), cap: io.standardsCap, readdir: io.standardsReaddir });
+  }
+
+  if (cmd === 'version') {
+    if (opt._.length !== 1) return fail('usage: version');
+    const pkgFile = path.join(repo, 'package.json');
+    if (!fs.existsSync(pkgFile)) return fail(`version: ${pkgFile} does not exist`);
+    let pkg;
+    try {
+      pkg = JSON.parse(fs.readFileSync(pkgFile, 'utf8').replace(/^\uFEFF/, ''));
+    } catch (e) {
+      return fail(`version: ${pkgFile} is not valid JSON (${e instanceof Error ? e.message : String(e)})`);
+    }
+    if (!pkg || typeof pkg !== 'object' || Array.isArray(pkg) || typeof pkg.version !== 'string' || !parseVersion(pkg.version)) {
+      return fail(`version: ${pkgFile} has missing or invalid version (expected strict X.Y.Z)`);
+    }
+    io.out(pkg.version);
+    return 0;
+  }
+
+  if (cmd === 'release') {
+    const RELEASE_USAGE = 'usage: release check [--base-changelog <file>] | release notes [<version>] | release <patch|minor|major|X.Y.Z> [--date YYYY-MM-DD] [--apply]';
+    const sub = opt._[1];
+    const pkgFile = path.join(repo, 'package.json');
+    const changelogFile = path.join(repo, 'CHANGELOG.md');
+    const readRawOptional = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null);
+    const localDate = (d) => {
+      const p = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+    };
+    try {
+      if (sub === 'check') {
+        if (opt._.length !== 2 || opt.date !== undefined || opt.apply) return fail(RELEASE_USAGE);
+        let baseChangelogText = null;
+        if (opt['base-changelog'] !== undefined) {
+          const baseFile = opt['base-changelog'] ? path.resolve(opt['base-changelog']) : '';
+          if (!baseFile || !fs.existsSync(baseFile) || !fs.statSync(baseFile).isFile()) {
+            return fail(`release check: --base-changelog file does not exist: ${opt['base-changelog']}`);
+          }
+          baseChangelogText = fs.readFileSync(baseFile, 'utf8');
+        }
+        const pkgText = readRawOptional(pkgFile);
+        const changelogText = readRawOptional(changelogFile);
+        const problems = releaseProblems({ pkgText, changelogText });
+        if (baseChangelogText !== null && changelogText !== null) {
+          problems.push(...baseChangelogProblems(changelogText, baseChangelogText));
+        }
+        if (problems.length) {
+          problems.forEach((p) => io.err(`FAIL ${p}`));
+          return 1;
+        }
+        const version = JSON.parse(pkgText.replace(/^\uFEFF/, '')).version;
+        io.out(`release ok: ${version}`);
+        return 0;
+      }
+      if (sub === 'notes') {
+        if (opt._.length > 3 || opt.date !== undefined || opt.apply) return fail(RELEASE_USAGE);
+        let target = opt._[2];
+        if (target === undefined) {
+          if (!fs.existsSync(pkgFile)) return fail(`release notes: ${pkgFile} does not exist`);
+          let pkg;
+          try {
+            pkg = JSON.parse(fs.readFileSync(pkgFile, 'utf8').replace(/^\uFEFF/, ''));
+          } catch (e) {
+            return fail(`release notes: ${pkgFile} is not valid JSON (${e instanceof Error ? e.message : String(e)})`);
+          }
+          if (!pkg || typeof pkg !== 'object' || Array.isArray(pkg) || typeof pkg.version !== 'string' || !parseVersion(pkg.version)) {
+            return fail(`release notes: ${pkgFile} has missing or invalid version (expected strict X.Y.Z)`);
+          }
+          target = pkg.version;
+        }
+        if (!fs.existsSync(changelogFile)) return fail(`release notes: ${changelogFile} does not exist`);
+        const notes = releaseNotes(fs.readFileSync(changelogFile, 'utf8'), target);
+        if (notes === null) return fail(`release notes: no section for ${target} in ${changelogFile}`);
+        io.out(notes);
+        return 0;
+      }
+      if ((sub === 'patch' || sub === 'minor' || sub === 'major' || parseVersion(sub)) && opt._.length === 2) {
+        const date = opt.date ?? localDate(io.now ? io.now() : new Date());
+        if (!isValidDate(date)) return fail(`release: invalid --date "${date}"; expected YYYY-MM-DD`);
+        const pkgText = readRawOptional(pkgFile);
+        const changelogText = readRawOptional(changelogFile);
+        const cut = cutRelease({ pkgText, changelogText, bump: sub, date });
+        if (cut.error) return fail(cut.error);
+        const notes = releaseNotes(cut.changelogText, cut.version);
+        if (!opt.apply) {
+          io.out(`would release ${cut.version} (was ${cut.previous})`);
+          if (notes) {
+            io.out('');
+            io.out(notes);
+            io.out('');
+          }
+          io.out('dry run; add --apply to write package.json and CHANGELOG.md');
+          return 0;
+        }
+        // Both new files are staged beside the originals first, so a write that fails part-way (a full disk) never
+        // truncates package.json or CHANGELOG.md; the renames then swap them in.
+        const writeFile = io.writeFile ?? fs.writeFileSync;
+        const rename = io.rename ?? fs.renameSync;
+        const staged = (file) => `${file}.orc-tmp`;
+        const remove = io.remove ?? ((file) => fs.rmSync(file, { force: true }));
+        // Best-effort: a staged file that cannot be removed (a lock) must not hide the real error or stop the restore.
+        const dropStaged = () => {
+          for (const file of [changelogFile, pkgFile]) {
+            try {
+              remove(staged(file));
+            } catch {
+              io.err(`WARN could not remove ${staged(file)}; delete it by hand`);
+            }
+          }
+        };
+        const message = (e) => (e instanceof Error ? e.message : String(e));
+        const untouched = 'release was not applied and package.json and CHANGELOG.md are as before';
+        try {
+          writeFile(staged(changelogFile), cut.changelogText, 'utf8');
+          writeFile(staged(pkgFile), cut.pkgText, 'utf8');
+          rename(staged(changelogFile), changelogFile);
+        } catch (e) {
+          dropStaged();
+          return fail(`release: failed writing the release (${message(e)}); ${untouched}`);
+        }
+        try {
+          rename(staged(pkgFile), pkgFile);
+        } catch (e) {
+          // Restore first: the changelog is the one original already replaced.
+          try {
+            writeFile(changelogFile, changelogText, 'utf8');
+          } catch (re) {
+            dropStaged();
+            return fail(
+              `release: failed writing ${pkgFile} (${message(e)}) and could not restore ${changelogFile} (${message(re)}); CHANGELOG.md was changed while package.json was not — run \`git checkout -- CHANGELOG.md\` to restore it`,
+            );
+          }
+          dropStaged();
+          return fail(`release: failed writing ${pkgFile} (${message(e)}); ${untouched}`);
+        }
+        io.out(`released ${cut.version} in package.json and CHANGELOG.md`);
+        io.err(`next: ${releaseNext(cut.version)}`);
+        return 0;
+      }
+    } catch (e) {
+      return fail(`release: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    return fail(RELEASE_USAGE);
   }
 
   return fail(USAGE);

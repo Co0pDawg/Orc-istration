@@ -24,7 +24,7 @@ Your prompt gives the setup checkout's path; the `review/` files below live ther
 
 Assume every call the change adds or touches can fail in every realistic way, and make the code prove it copes. A
 `catch` being present is where the question starts, not where it ends: what does it catch, what does it do with the
-failure, and what has already happened by the time it runs?
+failure, and what has already happened by the time it runs? A call the lane's "Before reporting" checks rule out (it cannot fail as written) is not a candidate.
 
 ## How to work
 

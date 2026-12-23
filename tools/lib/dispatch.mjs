@@ -8,7 +8,7 @@ import { spawn, spawnSync } from 'node:child_process';
 
 export const binEnv = (toolId) => `ORC_TOOL_BIN_${toolId.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
 
-const isRegularFile = (p) => {
+export const isRegularFile = (p) => {
   try {
     return fs.statSync(p).isFile();
   } catch {
@@ -114,7 +114,7 @@ export function argvProblem(plan) {
   return null;
 }
 
-const quote = (a) => (/^[\w@%+=:,./\\-]+$/.test(a) ? a : JSON.stringify(a));
+export const quote = (a) => (/^[\w@%+=:,./\\-]+$/.test(a) ? a : JSON.stringify(a));
 export function formatCommand(plan) {
   const lines = [`command: ${quote(plan.exe.command)} ${plan.argv.map(quote).join(' ')}`];
   lines.push(`stdin: ${plan.stdin === null || plan.stdin === undefined ? 'none' : `${Buffer.byteLength(plan.stdin)} bytes (${plan.stdinHolds})`}`);
@@ -154,10 +154,13 @@ export function killTree(child, { platform = process.platform, runSync = spawnSy
 // When the adapter can read its result object (headlessResult), stdout is passed through `out` unchanged while its
 // last RESULT_TAIL_BYTES are kept; a run that ends with a result object saying it did no work exits 1 with one stderr
 // line. A timeout or signal code always wins, and output with no result object keeps the process exit code.
-export async function runDispatch(plan, { timeoutSec, err = console.error, env = process.env, out = process.stdout } = {}) {
+// `ended`, when given, is filled with how the run ended ({timedOut, signalled, startFailed}), so a caller can tell a
+// tool's own exit code from orc's 124, 127 and 128+signal.
+export async function runDispatch(plan, { timeoutSec, err = console.error, env = process.env, out = process.stdout, ended = null } = {}) {
   const reads = typeof plan.headlessResult === 'function';
   const tee = { out, bytes: RESULT_TAIL_BYTES, broken: false };
   const r = await runTool(plan, { timeoutSec, err, env: { ...env, ORC_HEADLESS: '1' }, ...(reads ? { tee } : {}) });
+  if (ended) Object.assign(ended, { timedOut: Boolean(r.timedOut), signalled: r.signalled ?? null, startFailed: Boolean(r.startFailed) });
   if (!reads) return r.code;
   // isMain exits as soon as this resolves: let the passed-through output drain first (not once its reader is gone).
   if (!tee.broken) await new Promise((resolve) => out.write('', () => resolve()));
@@ -183,12 +186,13 @@ export async function runDispatch(plan, { timeoutSec, err = console.error, env =
 // {code, stdout, stderr, tail, timedOut, signalled}:
 // code is the exit code, 124 after a timeout kill, 128+signal after Ctrl-C or a kill of orc, 127 when the tool cannot
 // start.
-export function runTool(plan, { timeoutSec, err = console.error, capture = false, captureStderr = false, cwd, env, label = 'dispatch', tee = null } = {}) {
+export function runTool(plan, { timeoutSec, err = console.error, capture = false, captureStderr = false, cwd, env, label = 'dispatch', tee = null, settle = false } = {}) {
   return new Promise((resolve) => {
     const chunks = [];
     const errChunks = [];
     let tail = [];
     let tailLength = 0;
+    let settleTimer = null;
     const cannot = (e) => {
       const hint = plan.exe.shim && plan.exe.source === 'env' ? `: ${plan.exe.shim} is a .cmd/.bat shim, which cannot be started without a shell; set ${binEnv(plan.toolId)} to the real executable`
         : plan.exe.unusable ? `: ${plan.exe.unusable}; point it at the real executable`
@@ -208,11 +212,32 @@ export function runTool(plan, { timeoutSec, err = console.error, capture = false
       });
     } catch (e) {
       cannot(e);
-      done(127);
+      done(127, { startFailed: true });
       return;
     }
-    if (capture) child.stdout.on('data', (c) => chunks.push(c));
-    else if (tee) {
+    if (capture) {
+      child.stdout.on('data', (c) => chunks.push(c));
+      if (settle) {
+        // Opt-in for callers whose child may spawn a detached helper inheriting the pipe: two seconds after the child
+        // exits, close any captured pipe that has not ended so 'close' cannot block forever.
+        const closePipes = () => {
+          let retry = false;
+          for (const stream of [child.stdout, captureStderr ? child.stderr : null]) {
+            if (!stream || stream.readableEnded || stream.destroyed) continue;
+            if (stream.readableLength) retry = true;
+            else stream.destroy();
+          }
+          if (retry) {
+            settleTimer = setTimeout(closePipes, 2000);
+            settleTimer.unref();
+          }
+        };
+        child.on('exit', () => {
+          settleTimer = setTimeout(closePipes, 2000);
+          settleTimer.unref();
+        });
+      }
+    } else if (tee) {
       // A reader that goes away (a closed pipe or terminal: EPIPE) stops the pass-through only; the tail is still kept
       // and the run ends with its own code.
       tee.onError = () => {
@@ -234,12 +259,12 @@ export function runTool(plan, { timeoutSec, err = console.error, capture = false
       });
       // A grandchild that inherited the pipe would hold 'close' open after the tool itself exited: two seconds after
       // the exit, with nothing left to pass through, the pipe is closed.
-      const settle = () => {
+      const settleTee = () => {
         if (child.stdout.readableEnded || child.stdout.destroyed) return;
-        if (child.stdout.isPaused() || child.stdout.readableLength) setTimeout(settle, 2000).unref();
+        if (child.stdout.isPaused() || child.stdout.readableLength) setTimeout(settleTee, 2000).unref();
         else child.stdout.destroy();
       };
-      child.on('exit', () => setTimeout(settle, 2000).unref());
+      child.on('exit', () => setTimeout(settleTee, 2000).unref());
     }
     if (captureStderr) child.stderr.on('data', (c) => errChunks.push(c));
     let timedOut = false;
@@ -266,6 +291,7 @@ export function runTool(plan, { timeoutSec, err = console.error, capture = false
     child.on('error', (e) => {
       // After a timeout or signal kill began, an error is a failed kill, not a failed start. The process may have
       // survived, in which case `close` never comes, so resolve now with the timeout or signal code.
+      if (settleTimer) clearTimeout(settleTimer);
       if (timedOut || signalled) {
         err(`${label}: kill failed: ${e.message}`);
         if (timer) clearTimeout(timer);
@@ -276,9 +302,10 @@ export function runTool(plan, { timeoutSec, err = console.error, capture = false
       if (timer) clearTimeout(timer);
       unhook();
       cannot(e);
-      done(127);
+      done(127, { startFailed: true });
     });
     child.on('close', (code) => {
+      if (settleTimer) clearTimeout(settleTimer);
       if (timer) clearTimeout(timer);
       unhook();
       done(signalled ? CODES[signalled] : timedOut ? 124 : (code ?? 1), { timedOut, signalled });

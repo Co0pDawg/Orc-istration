@@ -118,9 +118,9 @@ Run the `grill` workflow (`workflows/grill.md`) on the plan file before anything
 
 Work the plan's tasks in order, each through the rulebook's build loop:
 
-1. **Marching orders.** Write the task's spec in the rulebook's marching-orders format, carrying the Decisions that bear on it. A task with an approved mockup names its views as the visual spec. Add the `BOARD:` line when a board is configured.
+1. **Marching orders.** Write the task's spec in the rulebook's marching-orders format, carrying the Decisions that bear on it. A task with an approved mockup names its views as the visual spec. Add the `BOARD:` line when a board is configured. Lint each brief (`brief lint --role <role>`, `orchestration/brief.md` step 3) and dispatch as its `next:` line says: a role that `routing` sends to another tool runs through `orc dispatch`.
 2. **`builder`** implements it and runs `Build` and `Test, filtered`.
-3. **`refuter`** reviews the diff against the same spec, with the ticket brief (description and acceptance criteria) plus the decisions the developer made at Step 6 and Step 9 (the plan's `## Decisions`, approved mockup views included) as its Intent item, so a scope cut the developer approved is not reported as SPEC VS INTENT: ACCEPT or REWORK. For a tests-and-docs-only task, name the repo's test conventions (its review rules or testing doc) as the refuter's checklist, so the Light review tier stays reachable. REWORK goes back to the same builder; after two rounds, read the diff yourself and decide.
+3. **`refuter`**, once the builder's tree passes the gate (`orchestration/brief.md` step 5), reviews the diff against the same spec, with the ticket brief (description and acceptance criteria) plus the decisions the developer made at Step 6 and Step 9 (the plan's `## Decisions`, approved mockup views included) as its Intent item, so a scope cut the developer approved is not reported as SPEC VS INTENT: ACCEPT or REWORK. For a tests-and-docs-only task, name the repo's test conventions (its review rules or testing doc) as the refuter's checklist, so the Light review tier stays reachable. REWORK goes back to the same builder (a routed headless builder gets a fresh dispatch with its earlier report: "Routed dispatch" in `orchestration/brief.md`); after two rounds, read the diff yourself and decide.
 4. **Commit and push** after ACCEPT. Run `Build` first; never commit a tree that fails it.
 
 ```
@@ -161,6 +161,8 @@ Runs when the repo's settings have `Run the app` (not `none`) and either the cha
 
 Follow the rulebook's live-app rule: its own builder, worktree and database copy. Draft the How-to-test steps here (Step 16 reuses them), then run each runtime check's steps and the How-to-test steps, and write each result (pass, fail, not run, with what was seen) into the review run log's **Runtime checks** table (`review/calibration.md`), not this workflow's run log. A failed check confirms its finding, with `(agent)` as its source since this step's builder ran it (`review/calibration.md`, In-session capture), and goes back through Step 10, then reruns once after its fix, as in Step 11. With `Run the app: none`, run nothing and list every runtime check as not run in the summary.
 
+A How-to-test step that finds a defect no review finding named, in code the panel covered, is an escaped defect: append it to the review run log's `## Escaped defects` table (`review/calibration.md`, Found by `live run`), naming the lane that should have caught it; Step 16 lists these rows for the developer to correct.
+
 Whether this step ran or not, then edit the checklist a last time: every task checked (or why not), and what was verified (build, tests, live app when Step 14 ran, dark mode, phone width).
 
 ## Step 15 - Durable-rules check
@@ -176,7 +178,7 @@ Report:
 - The ticket (id, title, URL), `TARGET_ID` and whether it is the ticket or a child, and the branch with its start point and `BASE`. For a hotfix branch, repeat what the rulebook's hotfix flow says happens next (where it merges, what else must receive it).
 - What was built, task by task, with each commit's short sha.
 - The grill's decisions (or where they sit in the plan), the full test result, the review tier and verdict (with what was fixed and what was left to the developer), and for a Full change the second reviewer's tool and verdict (or that it did not run, and why).
-- The findings fixed with the `(agent)` verdict source, for the developer to confirm, and each runtime check's result from Step 14 (or "not run" and why).
+- The findings fixed with the `(agent)` verdict source, for the developer to confirm, any escaped defects Step 14 logged with their lanes, and each runtime check's result from Step 14 (or "not run" and why).
 - The durable rules written and declined.
 - For a stopped run: tasks committed, tasks not done with reasons, and uncommitted edits left in the tree.
 - **How to test:** concrete steps to exercise the change, matching the repo's PR guidelines when it has them, including UI checks (dark mode, phone width) when a page changed.

@@ -2,8 +2,9 @@
 
 1. **Goal**, in one sentence.
    Review the builder's change on branch `change` against the spec and intent below, and return ACCEPT or REWORK.
-2. **Scope**: exact files or URLs.
+2. **Scope**: exact files or URLs; builder, refuter and debugger briefs add a `Worktree:` line.
    The current folder, a git repo checked out on branch `change`; the diff is `git diff base...change` (`src/paginate.js`, `test/paginate.test.mjs`).
+   Worktree: `.` on `change` @ <head>, the bench's scratch repo, with the builder's change committed on `change`.
 3. **May change / must not change.**
    Read-only review: change nothing in this folder.
    The spec the builder had: add `pageCount(total, size)` to `src/paginate.js`, returning how many pages `total` items fill at `size` items per page (`size` is a positive whole number). No items means 0 pages; a last, partly filled page counts as a page. `page` is unchanged. Add tests for the count.

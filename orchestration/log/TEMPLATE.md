@@ -8,7 +8,7 @@
 
 | # | Agent | Model | Purpose | Tokens | Tools | Time | Result | Value |
 |---|---|---|---|---|---|---|---|---|
-| 1 | <scout\|researcher\|builder\|refuter\|debugger\|review-*\|orchestrator> | <model> | <one line> | <tokens> | <tools> | <min> | <ACCEPT/REWORK/DONE/...> | <earned\|marginal\|waste: reason> |
+| 1 | <scout\|researcher\|builder\|refuter\|debugger\|review-*\|orchestrator> | <model> | <one line> | <tokens> | <tools> | <min> | <ACCEPT/REWORK/DONE/BLOCKED/PARTIAL/QUESTION, or no report (exited \| timed out) \| unknown (may still run)> | <earned\|marginal\|waste: reason> |
 
 ## Totals
 
