@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { isolateHome } from './helpers.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -9,8 +10,13 @@ import { main } from '../tools/orc.mjs';
 import { classify } from '../tools/lib/reviewtier.mjs';
 import { validateArchive, validateEntry, demoteHeadings, stripFrontmatter, detect, withRequires } from '../tools/lib/standards.mjs';
 
+// No test in this file can reach the real home folder: commands that default --home use this scratch one.
+isolateHome();
+
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tempDir = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `orc-${name}-`));
+// No test reads this machine's ~/.orc: the shared state home is an empty scratch folder, which children inherit.
+process.env.ORC_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'orc-data-'));
 const read = (f) => fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n');
 
 async function run(argv, extra = {}) {
@@ -295,7 +301,7 @@ test('check validates the archive: a bad citation index and a missing checklist 
   const problems = validateArchive(dir);
   assert.deepEqual(problems, ['standards/go.md: citation(s) [99] out of range (12 source(s))', 'standards/rust.md: no "## Review checklist" section']);
   const copy = tempDir('checkrepo');
-  for (const p of ['AGENTS.md', 'CLAUDE.md', 'models.json', 'roles', 'adapters', 'agents', 'tools/lib']) fs.cpSync(path.join(REPO, p), path.join(copy, p), { recursive: true });
+  for (const p of ['core', 'models.json', 'adapters', 'tools/lib', 'tests/golden', 'review', 'LICENSE', 'package.json', 'CHANGELOG.md', '.claude-plugin', 'plugins']) fs.cpSync(path.join(REPO, p), path.join(copy, p), { recursive: true });
   fs.cpSync(dir, path.join(copy, 'standards'), { recursive: true });
   const c = await run(['check', '--repo', copy]);
   assert.equal(c.code, 1);
@@ -354,7 +360,7 @@ test('standards apply: --out below an existing file, or inside .git, fails clean
 
 test('install ends with the standards-setup pointer, dry run and --apply', async () => {
   const home = tempDir('next');
-  const line = `set up each project's coding standards: see ${fs.realpathSync.native(REPO).replace(/\\/g, '/')}/orchestration/standards.md (Claude Code: the repo-standards skill, where ~/.claude/skills has it).`;
+  const line = `set up each project's coding standards: see ${fs.realpathSync.native(REPO).replace(/\\/g, '/')}/orchestration/standards.md (Claude Code and Antigravity: the repo-standards skill that install generates).`;
   const dry = await run(['install', '--tool', 'antigravity', '--home', home]);
   assert.equal(dry.out.split('\n').at(-1), `After --apply, next: ${line}`);
   const done = await run(['install', '--tool', 'antigravity', '--home', home, '--apply']);
@@ -385,7 +391,7 @@ test('standards apply: an --out through a case-different repo name does not hang
 
 test('golden renames a golden that differs only by case instead of deleting it (A2)', { skip: caseInsensitive ? false : 'case-sensitive file system' }, async () => {
   const copy = tempDir('goldcase');
-  for (const p of ['AGENTS.md', 'models.json', 'roles', 'adapters', 'tools/lib', 'tests/golden/codex']) fs.cpSync(path.join(REPO, p), path.join(copy, p), { recursive: true });
+  for (const p of ['core', 'models.json', 'adapters', 'tools/lib', 'tests/golden/codex']) fs.cpSync(path.join(REPO, p), path.join(copy, p), { recursive: true });
   const dir = path.join(copy, 'tests', 'golden', 'codex', '.codex');
   fs.renameSync(path.join(dir, 'AGENTS.md'), path.join(dir, 'Agents.md'));
   const r = await run(['golden', '--tool', 'codex', '--repo', copy]);
@@ -531,13 +537,14 @@ test('install writes the Setup checkout line, status matches it, build and golde
   assert.match(st.out, /status antigravity: all same/);
   const out = tempDir('setupbuild');
   assert.equal((await run(['build', '--tool', 'antigravity', '--out', out])).code, 0);
-  assert.doesNotMatch(read(path.join(out, 'antigravity', '.gemini', 'AGENTS.md')), /Setup checkout \(this machine\)/);
-  assert.doesNotMatch(read(path.join(REPO, 'tests', 'golden', 'antigravity', '.gemini', 'AGENTS.md')), /Setup checkout \(this machine\)/);
+  // The tool notes name the line in the checkout lookup sentence; only install writes the line itself.
+  assert.doesNotMatch(read(path.join(out, 'antigravity', '.gemini', 'AGENTS.md')), /^- Setup checkout \(this machine\): /m);
+  assert.doesNotMatch(read(path.join(REPO, 'tests', 'golden', 'antigravity', '.gemini', 'AGENTS.md')), /^- Setup checkout \(this machine\): /m);
 });
 
 test('golden refuses a golden folder that differs only by case, writing nothing (A2)', { skip: caseInsensitive ? false : 'case-sensitive file system' }, async () => {
   const copy = tempDir('golddir');
-  for (const p of ['AGENTS.md', 'models.json', 'roles', 'adapters', 'tools/lib', 'tests/golden/codex']) fs.cpSync(path.join(REPO, p), path.join(copy, p), { recursive: true });
+  for (const p of ['core', 'models.json', 'adapters', 'tools/lib', 'tests/golden/codex']) fs.cpSync(path.join(REPO, p), path.join(copy, p), { recursive: true });
   const gold = path.join(copy, 'tests', 'golden', 'codex');
   fs.renameSync(path.join(gold, '.codex'), path.join(gold, '.Codex'));
   fs.writeFileSync(path.join(gold, '.Codex', 'AGENTS.md'), 'stale\n');

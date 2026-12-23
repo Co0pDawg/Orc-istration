@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { isolateHome } from './helpers.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,9 +9,14 @@ import { fileURLToPath } from 'node:url';
 import { main } from '../tools/orc.mjs';
 import { createHash } from 'node:crypto';
 
+// No test in this file can reach the real home folder: commands that default --home use this scratch one.
+isolateHome();
+
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ORC = path.join(REPO, 'tools', 'orc.mjs');
 const tempDir = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `orc-${name}-`));
+// No test reads this machine's ~/.orc: the shared state home is an empty scratch folder, which children inherit.
+process.env.ORC_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'orc-data-'));
 const now = () => new Date(2026, 10, 15, 13, 5, 9);
 
 async function run(argv) {
@@ -22,7 +28,7 @@ async function run(argv) {
 
 function copyRepo() {
   const copy = tempDir('repo');
-  for (const p of ['AGENTS.md', 'models.json', 'roles', 'adapters', 'profiles', 'tools/lib']) fs.cpSync(path.join(REPO, p), path.join(copy, p), { recursive: true });
+  for (const p of ['core', 'models.json', 'adapters', 'profiles', 'tools/lib', 'tools/guard.mjs']) fs.cpSync(path.join(REPO, p), path.join(copy, p), { recursive: true });
   return copy;
 }
 
@@ -42,7 +48,7 @@ test('manifest: written on apply; a role edit re-installs without --force; a han
   assert.equal(mf.version, 1);
   assert.ok(mf.files['.gemini/config/agents/scout.md'].sha256.match(/^[0-9a-f]{64}$/));
   assert.deepEqual(tree(home).filter((f) => f.includes('.tmp-')), [], 'no temp file left');
-  fs.appendFileSync(path.join(repo, 'roles', 'scout.md'), '\nOne more line.\n');
+  fs.appendFileSync(path.join(repo, 'core', 'roles', 'scout.md'), '\nOne more line.\n');
   const re = await agy(home, repo, '--apply');
   assert.equal(re.code, 0, re.err);
   assert.match(re.out, /applied replace: .*scout\.md/);
@@ -66,8 +72,8 @@ test('manifest: a removed role is deleted on re-install, kept when edited; statu
   const repo = copyRepo();
   assert.equal((await agy(home, repo, '--apply')).code, 0);
   const agents = path.join(home, '.gemini', 'config', 'agents');
-  fs.rmSync(path.join(repo, 'roles', 'scout.md'));
-  fs.rmSync(path.join(repo, 'roles', 'researcher.md'));
+  fs.rmSync(path.join(repo, 'core', 'roles', 'scout.md'));
+  fs.rmSync(path.join(repo, 'core', 'roles', 'researcher.md'));
   fs.appendFileSync(path.join(agents, 'researcher.md'), 'mine\n');
   const st = await run(['status', '--tool', 'antigravity', '--home', home, '--repo', repo]);
   assert.equal(st.code, 1);
@@ -80,6 +86,149 @@ test('manifest: a removed role is deleted on re-install, kept when edited; statu
   assert.equal(ap.code, 0, ap.err);
   assert.ok(!fs.existsSync(path.join(agents, 'scout.md')));
   assert.ok(fs.existsSync(path.join(agents, 'researcher.md')));
+});
+
+test('install (#30): an identical file already in place and in no manifest is the owner\'s; not recorded, uninstall leaves it', async () => {
+  // A generated agent copied by hand before the first install: take its content from an install elsewhere.
+  const source = tempDir('mf-owner-src');
+  assert.equal((await run(['install', '--tool', 'antigravity', '--home', source, '--apply'])).code, 0);
+  const home = tempDir('mf-owner');
+  const scout = path.join(home, '.gemini', 'config', 'agents', 'scout.md');
+  fs.mkdirSync(path.dirname(scout), { recursive: true });
+  fs.copyFileSync(path.join(source, '.gemini', 'config', 'agents', 'scout.md'), scout);
+  const ap = await run(['install', '--tool', 'antigravity', '--home', home, '--apply']);
+  assert.equal(ap.code, 0, ap.err);
+  assert.match(ap.out, /applied unchanged: .*scout\.md \(already there and in no orc manifest: not recorded, uninstall leaves it\)/);
+  const mf = JSON.parse(fs.readFileSync(path.join(home, '.gemini', '.orc-manifest.antigravity.json'), 'utf8'));
+  assert.ok(!('.gemini/config/agents/scout.md' in mf.files), Object.keys(mf.files).join(','));
+  assert.ok('.gemini/config/agents/builder.md' in mf.files, 'the files it wrote are recorded');
+  const st = await run(['status', '--tool', 'antigravity', '--home', home]);
+  assert.equal(st.code, 0, st.out);
+  const un = await run(['uninstall', '--tool', 'antigravity', '--home', home, '--apply']);
+  assert.equal(un.code, 0, un.err);
+  assert.ok(fs.existsSync(scout), 'the owner\'s copy stays');
+  assert.ok(!fs.existsSync(path.join(home, '.gemini', 'config', 'agents', 'builder.md')), 'the installed files go');
+});
+
+test('install (#30): a hand-copied hook script identical to the shipped one stays the owner\'s on a plain claude-code install', async () => {
+  const home = tempDir('mf-owner-hook');
+  const guard = path.join(home, '.claude', 'tools', 'guard.mjs');
+  fs.mkdirSync(path.dirname(guard), { recursive: true });
+  fs.writeFileSync(guard, fs.readFileSync(path.join(REPO, 'tools', 'guard.mjs'), 'utf8').replace(/\r\n/g, '\n'));
+  const ap = await run(['install', '--tool', 'claude-code', '--home', home, '--apply', '--no-board']);
+  assert.equal(ap.code, 0, ap.err);
+  assert.match(ap.out, /applied unchanged: .*guard\.mjs \(already there and in no orc manifest/);
+  const mf = JSON.parse(fs.readFileSync(path.join(home, '.claude', '.orc-manifest.claude-code.json'), 'utf8'));
+  assert.ok(!('.claude/tools/guard.mjs' in mf.files));
+  assert.equal((await run(['status', '--tool', 'claude-code', '--home', home])).code, 0);
+  assert.equal((await run(['uninstall', '--tool', 'claude-code', '--home', home, '--apply'])).code, 0);
+  assert.ok(fs.existsSync(guard), 'the owner\'s hook script stays');
+});
+
+test('install (#30): a file a previous install recorded keeps its manifest entry on a re-install, and uninstall deletes it', async () => {
+  const home = tempDir('mf-reinstall');
+  assert.equal((await run(['install', '--tool', 'antigravity', '--home', home, '--apply'])).code, 0);
+  const again = await run(['install', '--tool', 'antigravity', '--home', home, '--apply']);
+  assert.equal(again.code, 0, again.err);
+  assert.match(again.out, /applied unchanged: .*scout\.md$/m);
+  assert.doesNotMatch(again.out, /in no orc manifest/);
+  const mf = JSON.parse(fs.readFileSync(path.join(home, '.gemini', '.orc-manifest.antigravity.json'), 'utf8'));
+  assert.ok('.gemini/config/agents/scout.md' in mf.files);
+  assert.equal((await run(['uninstall', '--tool', 'antigravity', '--home', home, '--apply'])).code, 0);
+  assert.ok(!fs.existsSync(path.join(home, '.gemini', 'config', 'agents', 'scout.md')));
+});
+
+const NOTHING_RECORDED = /^nothing recorded to delete: files that were already in place at install are not in the manifest; delete them by hand if they are orc's$/m;
+
+test('install: a plain install whose write fails part way records what it wrote, and uninstall --apply deletes it', async () => {
+  const home = tempDir('mf-partial');
+  const claude = path.join(home, '.claude');
+  fs.mkdirSync(claude, { recursive: true });
+  // A file where the hook scripts' folder goes: the rulebook and agents are written, then the first hook script fails.
+  fs.writeFileSync(path.join(claude, 'tools'), 'in the way\n');
+  const ap = await run(['install', '--tool', 'claude-code', '--home', home, '--apply', '--no-board']);
+  assert.equal(ap.code, 1, ap.out);
+  assert.match(ap.err, /install stopped: .*\.orc-manifest\.claude-code\.json records what was written, so uninstall --apply undoes it/);
+  const mf = JSON.parse(fs.readFileSync(path.join(claude, '.orc-manifest.claude-code.json'), 'utf8'));
+  const written = Object.keys(mf.files);
+  assert.ok(written.includes('.claude/CLAUDE.md') && written.includes('.claude/agents/builder.md'), written.join(','));
+  assert.ok(!written.some((rel) => rel.startsWith('.claude/tools/')), 'nothing past the failure is recorded');
+  for (const rel of written) assert.ok(fs.existsSync(path.join(home, ...rel.split('/'))), rel);
+  const un = await run(['uninstall', '--tool', 'claude-code', '--home', home, '--apply']);
+  assert.equal(un.code, 0, un.err);
+  for (const rel of written) assert.ok(!fs.existsSync(path.join(home, ...rel.split('/'))), `${rel} deleted`);
+  assert.deepEqual(tree(home), ['.claude/tools'], 'only the file in the way is left');
+});
+
+test('install: a re-install that fails part way keeps every entry the earlier manifest recorded, so uninstall still deletes them', async () => {
+  const home = tempDir('mf-partial-re');
+  const claude = path.join(home, '.claude');
+  assert.equal((await run(['install', '--tool', 'claude-code', '--home', home, '--apply', '--no-board'])).code, 0);
+  const manifestFile = path.join(claude, '.orc-manifest.claude-code.json');
+  const first = Object.keys(JSON.parse(fs.readFileSync(manifestFile, 'utf8')).files).sort();
+  assert.ok(first.some((rel) => rel.startsWith('.claude/tools/')), 'the first install recorded the hook scripts');
+  // The hook scripts' folder becomes a file, so the re-install stops before it reaches them.
+  fs.rmSync(path.join(claude, 'tools'), { recursive: true });
+  fs.writeFileSync(path.join(claude, 'tools'), 'in the way\n');
+  const re = await run(['install', '--tool', 'claude-code', '--home', home, '--apply', '--no-board']);
+  assert.equal(re.code, 1, re.out);
+  assert.match(re.err, /install stopped: /);
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(manifestFile, 'utf8')).files).sort(), first, 'no earlier entry is dropped');
+  const un = await run(['uninstall', '--tool', 'claude-code', '--home', home, '--apply']);
+  assert.equal(un.code, 0, un.err);
+  assert.deepEqual(tree(home), ['.claude/tools'], 'every recorded file is deleted; only the file in the way is left');
+});
+
+test('install: a manifest write that fails says the files were written but not recorded', async () => {
+  const home = tempDir('mf-nowrite');
+  const file = path.join(home, '.gemini', '.orc-manifest.antigravity.json');
+  fs.mkdirSync(`${file}.tmp-${process.pid}`, { recursive: true });
+  const ap = await run(['install', '--tool', 'antigravity', '--home', home, '--apply']);
+  assert.equal(ap.code, 1, ap.out);
+  assert.match(ap.err, /the files were written but not recorded: cannot write .*\.orc-manifest\.antigravity\.json \(/);
+  assert.ok(!fs.existsSync(file));
+  assert.ok(fs.existsSync(path.join(home, '.gemini', 'config', 'agents', 'scout.md')));
+});
+
+test('uninstall: a manifest that records no files (deleted, then re-installed) says nothing was recorded to delete', async () => {
+  const home = tempDir('mf-lost');
+  const file = path.join(home, '.gemini', '.orc-manifest.antigravity.json');
+  assert.equal((await run(['install', '--tool', 'antigravity', '--home', home, '--apply'])).code, 0);
+  fs.rmSync(file);
+  assert.equal((await run(['install', '--tool', 'antigravity', '--home', home, '--apply'])).code, 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).files, {});
+  const dry = await run(['uninstall', '--tool', 'antigravity', '--home', home]);
+  assert.equal(dry.code, 0, dry.err);
+  assert.match(dry.out, NOTHING_RECORDED);
+  const un = await run(['uninstall', '--tool', 'antigravity', '--home', home, '--apply']);
+  assert.equal(un.code, 0, un.err);
+  assert.match(un.out, NOTHING_RECORDED);
+  assert.ok(!fs.existsSync(file), 'the manifest is removed');
+  assert.ok(fs.existsSync(path.join(home, '.gemini', 'config', 'agents', 'scout.md')), 'the files stay');
+});
+
+test('uninstall: a manifest that records files does not say nothing was recorded', async () => {
+  const home = tempDir('mf-recorded');
+  assert.equal((await run(['install', '--tool', 'antigravity', '--home', home, '--apply'])).code, 0);
+  const un = await run(['uninstall', '--tool', 'antigravity', '--home', home, '--apply']);
+  assert.equal(un.code, 0, un.err);
+  assert.doesNotMatch(un.out, NOTHING_RECORDED);
+});
+
+test('status: a differing hand-copied hook script with no manifest entry says --force replaces it; other differences keep their advice', async () => {
+  const home = tempDir('mf-kept-hook');
+  const guard = path.join(home, '.claude', 'tools', 'guard.mjs');
+  fs.mkdirSync(path.dirname(guard), { recursive: true });
+  fs.writeFileSync(guard, `${fs.readFileSync(path.join(REPO, 'tools', 'guard.mjs'), 'utf8').replace(/\r\n/g, '\n')}// the owner's older copy\n`);
+  const ap = await run(['install', '--tool', 'claude-code', '--home', home, '--apply', '--no-board']);
+  assert.equal(ap.code, 0, ap.err);
+  assert.match(ap.out, /kept \(hand-copied hook script, differs; --force replaces it, with a backup\): .*guard\.mjs/);
+  const builder = path.join(home, '.claude', 'agents', 'builder.md');
+  fs.appendFileSync(builder, 'edited\n');
+  const st = await run(['status', '--tool', 'claude-code', '--home', home]);
+  assert.equal(st.code, 1, st.out);
+  assert.match(st.out, /^differs \(first difference at line \d+; a hand-copied hook script, which install --apply keeps: install --apply --force replaces it, with a backup\): .*guard\.mjs$/m);
+  assert.match(st.out, /^edited since install, differs \(first difference at line \d+\): .*builder\.md$/m);
 });
 
 test('status: one extra file alone makes it out of date and says not installed by orc', async () => {
@@ -123,7 +272,10 @@ test('uninstall: shared .gemini keeps two manifests; uninstalling one leaves the
   assert.ok(!fs.existsSync(path.join(home, '.gemini', 'config', 'agents', 'refuter.md')));
   assert.ok(tree(home).some((f) => /config\/agents\/refuter\.md\.orc-backup-/.test(f)));
   assert.equal(cli('status', '--tool', 'gemini-cli').status, 0);
-  assert.match(spawnSync(process.execPath, [ORC, 'uninstall', '--tool', 'claude-code'], { env, encoding: 'utf8' }).stderr, /without --home/);
+  // With no --home, uninstall reads the (scratch) home folder like every other tool: no manifest there, nothing touched.
+  const noManifest = spawnSync(process.execPath, [ORC, 'uninstall', '--tool', 'claude-code'], { env, encoding: 'utf8' });
+  assert.equal(noManifest.status, 1);
+  assert.ok(noManifest.stderr.includes(`no install manifest at ${path.join(fakeHome, '.claude', '.orc-manifest.claude-code.json')}`), noManifest.stderr);
   assert.deepEqual(fs.readdirSync(fakeHome), [], 'the isolated HOME stays empty');
 });
 
@@ -236,6 +388,15 @@ test('junction: the tool root itself as a junction refuses install, uninstall an
   assert.equal(h.code, 1);
   assert.match(h.err, /\.claude is a symlink or junction/);
   assert.deepEqual(fs.readdirSync(c.outside), ['victim.txt']);
+  // hooks --tool antigravity writes <home>/.gemini/config/hooks.json: a .gemini junction is refused, add and remove.
+  const g = junctionHome('junc-gemini-hooks');
+  fs.symlinkSync(g.outside, path.join(g.home, '.gemini'), 'junction');
+  for (const extra of [[], ['--remove']]) {
+    const r = await run(['hooks', '--tool', 'antigravity', '--home', g.home, '--apply', ...extra]);
+    assert.equal(r.code, 1, extra.join(' '));
+    assert.match(r.err, /^hooks: .*\.gemini is a symlink or junction; refusing to follow it; nothing written$/);
+    assert.deepEqual(fs.readdirSync(g.outside), ['victim.txt'], 'nothing written outside the home');
+  }
 });
 
 test('junction: a home that is itself reached through a junction still installs and uninstalls', { skip }, async () => {

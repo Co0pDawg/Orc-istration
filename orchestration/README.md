@@ -4,13 +4,25 @@ Scope: one record per orchestrated task (a session where the orchestrator dispat
 
 ## Where
 
-`~/.claude/orchestration/log/<date>-<project>-<slug>.md`, from `orchestration/log/TEMPLATE.md`. User-level, not in any repo — the roster applies to every project. `node tools/orc.mjs costlog --session <id>` drafts a record from the board (`docs/cli.md`).
+`~/.orc/log/<date>-<project>-<slug>.md` (`ORC_DATA_DIR` when set), from `orchestration/log/TEMPLATE.md` in the setup checkout. User-level, not in any repo — the roster applies to every project. `node tools/orc.mjs costlog --session <id>` drafts a record from the board (`docs/cli.md`).
+
+The cost log records live tasks. To measure a change to the builder or refuter role, a rule or a model tier before keeping it, run the replay benchmark on fixed cases: `bench.md`. Unattended runs of labelled GitHub issues, outside any orchestrated task and the board, are `queue.md`.
+
+## How a dispatch ends
+
+Keep three things apart, in the cost log, on the board and in what you tell the user:
+
+- **The report**: what the agent said: a builder's DONE, BLOCKED, PARTIAL or QUESTION, a refuter's ACCEPT or REWORK, a scout's locations. Only a report settles a dispatch, and a reported failure stays a failure.
+- **The run ended**: the tool says the agent finished. A run that ended without a report is `no report`, never DONE and never a verdict.
+- **The process is gone**: the tool or the process list shows it. Until then a quiet or timed-out agent may still be running, and nothing else writes in its tree (rulebook, Test runs).
+
+In the Result column, write the report, or how the dispatch ended without one: `no report (exited)`, `no report (timed out)`, or `unknown (may still run)` when not even the end is proven.
 
 ## Record format
 
 Header lines: Date, Project, Branch, Task (ticket or one line), Outcome (shipped / partial / abandoned, and what verification passed).
 
-One table row per dispatch, in dispatch order. A resumed agent (SendMessage rework) is its own row with the token delta, not the cumulative figure the resume notification reports.
+One table row per dispatch, in dispatch order. A resumed agent (a rework sent to the same agent; your tool notes say how to resume one) is its own row with the token delta, not the cumulative figure the resume notification reports.
 
 | Column | Meaning |
 |---|---|
@@ -21,15 +33,15 @@ One table row per dispatch, in dispatch order. A resumed agent (SendMessage rewo
 | Tokens | subagent tokens from the completion notification |
 | Tools | tool uses |
 | Time | wall clock, minutes |
-| Result | what came back: rows located, ACCEPT/REWORK, DONE, etc. |
+| Result | what came back: rows located, ACCEPT/REWORK, DONE/BLOCKED/PARTIAL/QUESTION, or how it ended without a report (`no report (exited)`, `no report (timed out)`, `unknown (may still run)`; see How a dispatch ends) |
 | Value | `earned` / `marginal` / `waste` plus the reason — the verdict column. `earned` = the output changed what the orchestrator did next or caught a real defect; `marginal` = correct but the orchestrator could have done it in under five tool calls; `waste` = wrong, ignored, or duplicated |
 
 Below the table:
 
-- **Totals** — tokens and wall clock across dispatches, plus a `Orchestrator context: <start>k → <end>k` line read from the status line or `/context` at task start and when the record is written. Thirteen records in the first week all said `unmeasured`, which left the main question (did the orchestrator's share drop?) unanswerable; the line is mandatory from 2026-09-15.
+- **Totals** — tokens and wall clock across dispatches, plus a `Orchestrator context: <start>k → <end>k` line read where the tool notes' "Cost log" line says (the tool's context-size readout) at task start and when the record is written. Thirteen records in the first week all said `unmeasured`, which left the main question (did the orchestrator's share drop?) unanswerable; the line is mandatory from 2026-09-15.
 - **Loop signal** — what the builder→refuter loop actually caught: spec defects found by the builder, refuter must-fixes confirmed vs. rejected, SPEC VS INTENT entries, REWORK rounds. This is the precision/recall analog.
   - **Escaped defects** — one line per defect found after the loop accepted: what it was, who caught it (review panel, teammate, live run, owner), and why the loop missed it. Write `none` when there were none.
-- **Spec misses** — anything the orchestrator's marching orders got wrong that cost a dispatch or a rework round. These are the source material for tightening the marching orders in the rulebook (`AGENTS.md`).
+- **Spec misses** — anything the orchestrator's marching orders got wrong that cost a dispatch or a rework round. These are the source material for tightening the marching orders in the rulebook (`core/AGENTS.md`).
 
 ## First review (2026-09-15, 13 records)
 
@@ -60,7 +72,7 @@ After roughly five records, read the `Value` column per agent type and the Spec 
 
 Scope: something that went wrong or behaved oddly and that no existing rule covers, in any session (orchestrated, inline or sprint). The cost log takes only orchestrated tasks, the review calibration log takes only review-panel findings, and `docs/rulebook-notes.md` takes an incident only once it has a rule. Without a holding place, an oddity is either lost or turned into a rule on one sighting.
 
-`anomalies.md` in the folder that holds the cost logs (`~/.claude/orchestration/log/` in Claude Code): one append-only file, local and untracked. One line per entry:
+`anomalies.md` in the folder that holds the cost logs (`~/.orc/log/`, or `$ORC_DATA_DIR/log/`): one append-only file, local and untracked. One line per entry:
 
 `<date> | <project> | <what happened> | <what was expected> | <how it was caught> | <status>`
 
@@ -70,7 +82,8 @@ Before adding a line, search the file for the same cause. A second occurrence is
 
 | The repeat is | It becomes |
 |---|---|
-| A constraint ("never do X") | A rulebook line, with its incident in `docs/rulebook-notes.md` |
+| A constraint the tool can enforce (a command, a path, a branch) | A deny rule, hook or CI check, which holds without being read |
+| A constraint no tool can enforce ("never do X") | A rulebook line in plain words with its reason, and its incident in `docs/rulebook-notes.md` |
 | Something a script can check | A guard or a tool |
 | A multi-step procedure the user explains a third time | A skill |
 | A personal preference | A memory or a standing preference |

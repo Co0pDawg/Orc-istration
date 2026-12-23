@@ -1,0 +1,14 @@
+{
+  "name": "orc-istration",
+  "description": "Orc-istration marketplace: multi-agent build loop and pre-PR review panel for Claude Code.",
+  "owner": {
+    "name": "Co0pDawg"
+  },
+  "plugins": [
+    {
+      "name": "orc",
+      "source": "./plugins/orc",
+      "description": "Spec-first build loop (builder and refuter) and multi-lane pre-PR review panel for Claude Code."
+    }
+  ]
+}

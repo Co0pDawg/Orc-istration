@@ -6,11 +6,11 @@ Write a PR description for the current branch that follows the repo's PR guideli
 
 ## Step 1 - Establish the branch
 
-```bash
+```
 git rev-parse --abbrev-ref HEAD
 git status --short
-git rev-parse --abbrev-ref --symbolic-full-name @{u}
-git rev-list --count @{u}..HEAD
+git rev-parse --abbrev-ref --symbolic-full-name '@{u}'
+git rev-list --count '@{u}..HEAD'
 ```
 
 **Stop and report** when:
@@ -28,7 +28,7 @@ If `@{u}` does not resolve, or the count is non-zero, the remote lacks local com
 
 Start from `BASE` (Settings). If the rulebook routes some branches elsewhere (release or hotfix branches to the production branch, say), apply its rule to the branch name. Sanity-check with the counts:
 
-```bash
+```
 git fetch origin <BASE> <other candidate>
 git rev-list --count origin/<BASE>..HEAD
 git rev-list --count origin/<other candidate>..HEAD
@@ -36,9 +36,11 @@ git rev-list --count origin/<other candidate>..HEAD
 
 A branch far ahead of one candidate but a commit or two ahead of the other was cut from the second. If the rule and the counts disagree, or the branch name fits no rule, **ask** which branch to target. Getting this wrong can point a PR at production. Use the result everywhere below as `TARGET`.
 
+**Stacked branches.** This applies only when `TARGET` is another feature branch: never when it is `BASE`, the repo's default branch, or a long-lived branch (`main`, `master`, `develop`, a release or hotfix branch, any branch the rulebook names), which stays the target whatever pull requests it is the head of. Look up the pull request whose source is `TARGET`, in every state, not only the active ones Step 1 lists: `TRACKER pr-list -Source <TARGET> -Status all`, or `gh pr list --head <TARGET> --state all` on GitHub. If it is open, keep `TARGET` and add a `Depends on #<n>` line to the description. If it is merged (completed) or closed (abandoned), `TARGET` is a dead branch: take that pull request's own target as the new `TARGET` and repeat this check until it is a long-lived branch or the head of an open pull request. If the lookup fails or finds several, **ask**.
+
 ## Step 3 - Gather change context
 
-```bash
+```
 git diff origin/<TARGET>...HEAD --stat
 git log origin/<TARGET>..HEAD --pretty=format:"%s%n%b"
 ```
@@ -75,11 +77,11 @@ Follow the repo's PR guidelines (its rulebook or documentation map names them) f
 4. **Assert only what the diff shows.** Naming the tests the diff adds is fine; saying they pass is not. Everything that needs proving goes into How to test as a reviewer step.
 5. **Screenshots:** for a UI change, put `**[SCREENSHOT NEEDED: <what to capture>]**` where the image belongs (bold text, since some hosts hide HTML comments) and list every marker in the summary.
 6. **Review focus:** only when something is genuinely uncertain or easy to miss.
-7. **Notes:** from the diff only (schema or migration changes, new config keys, feature flags, shared-contract changes), a bullet only when the thing is present. Never write that something is absent.
+7. **Notes:** from the diff only (schema or migration changes, new config keys, feature flags, shared-contract changes), a bullet only when the thing is present. Never write that something is absent. Exception: use this session's second-review outcome if wrap-up ran here; else read the `## Second review` section from the latest of this branch's review run logs that has one (which files are this branch's, and which is latest: the "Second reviewer (Full)" step of `orchestration/wrap-up.md`; `branch-slug` replaces `/` with `-`). A later log without the section does not cancel it. When a Full change has no record anywhere, say so in your summary to the developer, never in the description. When it records a verdict or that the second review did not run (failure, unreadable config or uncommitted/empty diff), include a bullet naming the tool, reviewed commit and verdict, or why it did not run; omit the bullet when it records only a skip because no differing tool is configured.
 8. **ASCII punctuation only:** no em or en dashes, curly quotes or ellipsis characters; use ` - `, straight quotes and `...`. Write it right the first time: a description is visible from the moment the PR exists.
 9. End with any line the rulebook requires on every PR description.
 
-Write it to `<scratch>/pr-<branch-slug>.md` and print it in full. Check the budget with `wc -w -c <file>` and scan with `grep -n '[^ -~]' <file>`; any printed line holds a non-ASCII character. Regenerate the offending sentence rather than find-and-replacing in the file (a blind dash replace leaves doubled spaces).
+Write it to `<scratch>/pr-<branch-slug>.md` and print it in full. Check the budget and scan for non-ASCII characters with `node <checkout>/tools/orc.mjs text-check <file> --max-words 399 --max-bytes 4000 --ascii`: it prints the word and byte counts, then one `non-ascii: <line>: <text>` line per offending line, and exits 1 when the text is over budget or holds one. Regenerate the offending sentence rather than find-and-replacing in the file (a blind dash replace leaves doubled spaces).
 
 ## Step 6 - Create the draft PR
 

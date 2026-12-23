@@ -1,16 +1,16 @@
 # Pre-PR Review Procedure
 
-Version: 1.1.0 (bump on change: major = workflow reshape, minor = new behavior, patch = fix or wording; the metrics
+Version: 1.5.0 (bump on change: major = workflow reshape, minor = new behavior, patch = fix or wording; the metrics
 capture records it)
 
 The orchestrator's procedure for the review panel: a pre-submission review of every change a branch introduces
-relative to a base branch, run by read-only explorer agents over checklist lanes, with leads settled by a verifier,
+relative to a base branch, run by read-only explorer agents over checklist lanes and checked against a blind cold read of the diff, with leads
+settled by a verifier,
 one consolidated report, a run log for calibration and per-run metrics. It is tool-neutral; each tool's notes say how
-to dispatch an agent by roster name, override its tier for one dispatch, resume it and ask the user a question. In
-Claude Code, `/pre-pr-review` runs this file.
+to dispatch an agent by roster name, override its tier for one dispatch, resume it and ask the user a question, and
+name the command or skill that runs this file.
 
-`CHECKOUT` below is the setup checkout (the Orc-istration clone: the tool notes say where; the Claude Code commands
-use `$ORC_HOME` when set, else the rulebook's "Setup checkout (this machine)" line, else `~/.claude`). Every `review/...` path is relative to it. The review itself runs in the
+`CHECKOUT` below is the setup checkout (the Orc-istration clone). Find the Orc-istration checkout: the "Setup checkout (this machine)" line in the rulebook's tool notes, else `setupCheckout` in `config.json` (under `ORC_DATA_DIR` when set, else under `~/.orc/`), else ask the user. Call it CHECKOUT and confirm `CHECKOUT/review/PROCEDURE.md` exists there; if it does not, stop and say so. Every `review/...` path is relative to it. The review itself runs in the
 reviewed repo's working directory.
 
 **Arguments (all optional):**
@@ -18,7 +18,7 @@ reviewed repo's working directory.
 - Second token (if it looks like a branch name): base branch to compare against (e.g. `main`, `develop`). Default: the
   repo's default branch (`git symbolic-ref --short refs/remotes/origin/HEAD`, without `origin/`), else `main`.
 - Remaining tokens: scope filters — one or more of `code`, `errors`, `comments`, `types`, `tests`, `simplify`, `ui`,
-  `arch`, `secondary`, `tickets`. Omit to run all applicable lanes.
+  `arch`, `secondary`, `tickets`, `cold`. Omit to run all applicable lanes.
 - `lite` or `full`: the run mode for this run only (see [Lite mode](#lite-mode)). Neither one restricts the lanes.
 - A path to a ticket brief or ticket text file, or a ticket id the developer then pastes: the intent context for
   Step 1.
@@ -39,7 +39,7 @@ Parse the arguments to determine:
 Fetch first so the comparison is against the current remote base, not a stale local ref — a stale `origin/<BASE>`
 silently reviews the wrong diff:
 
-```bash
+```
 git fetch origin <BASE>
 git diff --name-only origin/<BASE>...<TARGET> -- . ':!.orc/'
 git diff origin/<BASE>...<TARGET> -- . ':!.orc/'
@@ -51,7 +51,7 @@ exclusion wherever an agent's prompt gives it a diff command.
 
 Also collect the change's intent:
 
-```bash
+```
 git log origin/<BASE>..<TARGET> --pretty=format:"%s%n%b"
 ```
 
@@ -103,9 +103,11 @@ explorers:
 | `review-docs-explorer` | High | comment-analyzer |
 | `review-checklist-explorer` | Mid | pr-test-analyzer, ui-test-reviewer, secondary-artifacts, ticket-coverage |
 | `review-design-explorer` | High | architecture-reviewer, type-design-analyzer, code-simplifier (large diffs only) |
-| `review-verifier` | High | settles leads, verifies findings and reviews severity (Step 3) |
+| `review-cold-reader` | Mid | cold-read (describes the diff blind; `review-verifier` compares and grades) |
+| `review-verifier` | High | settles leads, verifies findings, runs the cold-read comparison and reviews severity (Step 3) |
 
-An explorer runs only when at least one of its lanes is selected. Without scope filters `code-reviewer` is always
+An explorer runs only when at least one of its lanes is selected. `cold-read` is selected on every run (scope filters
+leave it out unless they name `cold`). Without scope filters `code-reviewer` is always
 selected, so `review-code-explorer` always runs; scope filters can leave it out (`errors comments` runs only the
 failure and docs explorers).
 
@@ -144,6 +146,7 @@ not restrict anything). `arch`, `secondary` and `tickets` are the exceptions: th
 | `arch` | `architecture-reviewer` |
 | `secondary` | `secondary-artifacts` |
 | `tickets` | `ticket-coverage` |
+| `cold` | `cold-read` |
 
 ### Lite mode
 
@@ -166,16 +169,16 @@ In lite mode, follow [Lite mode](#lite-mode) wherever it differs from this step.
 **Choose the tiers.** The procedure does not pin models; the developer chooses, and the default is each agent's own
 tier (its role file, the table in Step 2) with one adjustment. Ask with the tool's question mechanism, single choice:
 
-- **Default (Recommended):** each explorer and the verifier on its own tier, except `review-checklist-explorer` on High
+- **Default (Recommended):** each explorer, the cold reader and the verifier on its own tier, except `review-checklist-explorer` on High
   when the `ui-test-reviewer` lane is selected (UI test convention findings were lost when that lane ran on Mid).
-- **All Mid (lite):** every explorer and the verifier on Mid. Cheapest; weaker on docs and code-correctness lanes.
-- **All High:** every explorer and the verifier on High. Most thorough; the checklist explorer costs several times more.
+- **All Mid (lite):** every explorer, the cold reader and the verifier on Mid. Cheapest; weaker on docs and code-correctness lanes.
+- **All High:** every explorer, the cold reader and the verifier on High. Most thorough; the checklist explorer costs several times more.
 - **Role tiers only:** each agent on its role's tier, with no adjustment for the UI test lane.
 
 Do not ask when the answer is already known or no one can answer: lite mode pre-selects **All Mid**; a line
 `Orc review models: default|mid|high|role-tiers` in the developer's rulebook pre-selects that option; and when another
 workflow invoked this one or the session is non-interactive, use **Default**. Say the choice in one line. Pass the
-chosen tier as a per-dispatch model override on each explorer and verifier launch (the tool notes map tiers to
+chosen tier as a per-dispatch model override on each explorer, cold-reader and verifier launch (the tool notes map tiers to
 models), and omit it for agents that keep their own tier.
 
 Before launching, for every changed code file look for its exact sibling `<path>.md` in the same directory (per the
@@ -206,11 +209,50 @@ Each explorer's prompt holds:
 
 Note each explorer's agent id; lead routing resumes them.
 
+With `cold-read` selected, launch `review-cold-reader` in the same parallel batch. Its prompt holds **only**
+`CHECKOUT`, the diff command with `<TARGET>` replaced by its commit id (`git rev-parse <TARGET>`) and the changed-file
+list: no branch name (it often says what the change is for), commit messages, PR description, ticket brief, plan or
+area doc. Its reading is worth something only while it is blind. Some tools add context of their own to every agent
+(Claude Code adds git status with the branch and recent commit subjects); the reader reports on its `BLIND:` line
+whether it saw any intent, and the report carries that.
+
+### Routed agents
+
+Before launching, read `routing` from the shared `config.json` (under `ORC_DATA_DIR` when set, else `~/.orc/`). If `config.json` exists but cannot be read or parsed, tell the user and note it in the Step 4 report (never report it as no route), and launch in-session. Otherwise, a role's own `routing` entry is either a plain tool id string or a list of tool ids; its first tool is that string or the list's first item. Any explorer, `review-cold-reader` or `review-verifier` whose own `routing` entry names first a tool other than the one the orchestrator is running in is dispatched headlessly there; the `fallback` key alone never reroutes a role. With no config or no such entry, nothing changes.
+
+- **Command:** run from the reviewed repo's root, in the background where the tool can, saving stdout only to a file outside the reviewed repo (the tool's scratch folder, or the system temp folder when it has none) and stderr to a separate file there:
+  ```
+  node <CHECKOUT>/tools/orc.mjs dispatch --tool <that tool> --role <role> --brief <prompt file> --no-lint --timeout 1800
+  ```
+  `orc dispatch` prints `command:` and `stdin:` lines to stdout before streaming the tool's output, so skip those leading lines when reading the saved file; for a tool such as Antigravity that prints a JSON result object, take that object from the output (the last JSON object starting a line with a string `status`, as `dispatch` itself reads it) and use its `response` string as the report before any format check.
+- **Prompt file:** write it outside the reviewed repo (the tool's scratch folder, or the system temp folder when it has none). Put in it the same items an in-session prompt holds (for an explorer or `review-cold-reader`, the items above; for `review-verifier`, the lead-routing, cold-read, finding-verification or severity-review items below), plus explicit orders to report inline, change no file and write no board. Pass `--no-lint` because an explorer or verifier prompt is not a marching-orders brief.
+- **Tier override:** when Step 3's model choice overrides the agent's tier, pass `--model <slug>` with that tool's model for the chosen tier (from `models.json`, `~/.orc/models.json` or `models.local.json`, using `headless.<tier>` when defined for that tool). With `--tool`, `--model` replaces only the model passed to that tool and leaves the role's or tier's effort unchanged.
+- **No resume:** a routed agent cannot be resumed. Leads owned by a routed explorer go to `review-verifier`, and when `review-verifier` is routed each verifier step launches a fresh run.
+- **Fallback on failure:** if the run cannot start, exits non-zero or returns no report in the expected format, launch the same role in-session as usual and note `<role> ran in-session: <tool> failed (<reason>)` in both the Step 4 report and the Step 5 run log.
+- **Clean-tree check:** from the repo root, record before launching and compare after each routed agent ends (writing the check's output files outside the reviewed repo, in the tool's scratch folder or the system temp folder when it has none): `git rev-parse HEAD`; `git rev-parse --abbrev-ref HEAD`; `git status --porcelain --untracked-files=all -- . ':!.orc/'`; the `git hash-object` of a file written by `git diff HEAD --binary --output=<file outside the repo> -- . ':!.orc/'`; the `git hash-object` of a file written by `git diff --cached HEAD --binary --output=<file outside the repo> -- . ':!.orc/'`; and the `git hash-object` of each file listed by `git ls-files --others --exclude-standard -- . ':!.orc/'`. A configured run-log folder is excluded in place of `.orc/`, as in Step 1; then pass `':!.orc/tmp/'` as well, so temporary files there are never counted. Gitignored files are not covered. Run `git submodule status --recursive`; when it lists any submodule, say that submodule contents were not checked and report the check as inconclusive. If any of these commands fails, report the check as inconclusive, naming the command and path; never treat it as unchanged. Report any difference to the user and do not revert it.
+
 ### Waiting
 
-Wait for every explorer to complete before routing leads. While agents run and as results arrive, do **not** relay
+Wait for every explorer and the cold reader to complete before routing leads. While agents run and as results arrive, do **not** relay
 raw agent output or per-finding commentary into the conversation — at most a one-line status per agent
 (`review-code-explorer: done, 9 findings, 4 leads`). Findings appear only once, in the consolidated Step 4 report.
+
+### Cold-read comparison
+
+**The account** is what the change says about itself: the commit messages, the PR description when you hold one,
+and the `BRIEF`. With none of them (uncommitted work, per `review/selection.md`), there is nothing to compare: report
+`Cold read: not run (no account)` and skip this step; the cold reader's report is not used.
+
+Otherwise, when `review-cold-reader` returned a cold read, launch one `review-verifier` in **cold-read mode**, in
+parallel with lead routing: the cold read verbatim, the commit messages, the PR description or "no PR description
+yet", `CHECKOUT`, `BRANCH`, `BASE`, the diff command, the project's review rules path, the `BRIEF` path, and whether
+`ticket-coverage` ran. It compares the two accounts per `review/lanes/cold-read.md`, settles each difference against
+the code and returns `[cold-read]` findings and a `COLD READ GRADE:` line. Its findings are already verified and its
+severities come from the lane's own table: they skip finding verification and severity review, so the grade stays
+true to them. Wait for it before finding verification starts.
+
+If the cold reader or this verifier failed, returned nothing usable, or the verifier gave no `COLD READ GRADE:` line,
+say so in one line, report `Cold read: not run (<which agent>: <reason>)` and go on. Never compute a grade yourself.
 
 ### Lead routing
 
@@ -223,7 +265,8 @@ or asking them as questions. Settle every lead before the report:
 2. A lead whose `Owner` lane belongs to a **different** explorer that ran: resume that explorer with the batch of leads
    it owns (one message per explorer, using the id from Step 3): "Verify these leads with your context, per the
    explorer contract's *When resumed to verify leads* section." It keeps its context, so verification reuses what it
-   already read. In a tool that cannot resume an agent, these leads go to the verifier in step 3 instead.
+   already read. In a tool that cannot resume an agent, or when that explorer ran headlessly on another tool (an
+   explorer that fell back to an in-session run can still be resumed), these leads go to the verifier in step 3 instead.
 3. Every other lead (an explorer's own-lane lead, no owner, or an owner whose explorer did not run): one
    `review-verifier` agent, all leads in one batch, with `CHECKOUT`, `BRANCH`, `BASE`, the diff command, the project's
    review rules path and the `BRIEF` path. Run it in parallel with step 2's messages.
@@ -236,11 +279,12 @@ or asking them as questions. Settle every lead before the report:
 
 Explorers verify their own findings, but an explorer that is wrong about a caller or a guard is wrong with
 confidence, and a fix built on a wrong finding costs more than the check. Before severity review, send every `issue:`
-and `warning:` finding that did not come from a lead the verifier or an owning explorer already settled to
+and `warning:` finding that did not come from a lead the verifier or an owning explorer already settled, other than
+`[cold-read]` findings, to
 `review-verifier` in **findings mode**: one batch, each with its number, lane tag, severity, text, location and
 evidence, plus `CHECKOUT`, `BRANCH`, `BASE`, the diff command, the project's review rules path and the `BRIEF` path.
-Resume the lead-routing verifier if one ran and the tool can resume it; otherwise launch one. Skip the step when there
-are no issues or warnings.
+Resume the lead-routing verifier if one ran and can be resumed (not routed); otherwise launch one. Skip the step when
+there are no issues or warnings.
 
 - `CONFIRMED` findings stay, and `PLAUSIBLE` ones stay tagged `(plausible)`, each at the severity the verifier
   returns: a raise moves the finding to its new severity section with the verifier's reason (the verifier never
@@ -253,12 +297,13 @@ are no issues or warnings.
 
 ### Severity review
 
-After lead routing, send every remaining `suggestion:`, `nit:` and `question:` to `review-verifier` in
+After lead routing and the cold-read comparison, send every remaining `suggestion:`, `nit:` and `question:` (other
+than `[cold-read]` ones) to `review-verifier` in
 **severity-review** mode: one line each (number, lane tag, severity, text, location), with `CHECKOUT`, `BRANCH`,
-`BASE`, the diff command and the `BRIEF` path. Resume the lead-routing verifier if one ran and the tool can resume it;
-otherwise launch one. Apply every `RAISE` line: the item moves to its new severity section, keeps its lane tag, and
-carries the verifier's reason; a raised question becomes a finding with the question appended. The verifier never
-lowers or drops an item. Skip this step when there are no suggestions, nits or questions.
+`BASE`, the diff command and the `BRIEF` path. Resume the lead-routing verifier if one ran and can be resumed (not
+routed); otherwise launch one. Apply every `RAISE` line: the item moves to its new severity section, keeps its lane
+tag, and carries the verifier's reason; a raised question becomes a finding with the question appended. The verifier
+never lowers or drops an item. Skip this step when there are no suggestions, nits or questions.
 
 ---
 
@@ -313,11 +358,19 @@ approved | needs changes | informational — N issue / N warning / N suggestion 
 Leads: N raised, N confirmed, N plausible, N refuted
 Verification: N checked, N confirmed, N plausible, N refuted
 Severity review: N raised
+Cold read: <grade> — N omission / N contradiction / N unsupported, N dropped; blind | not blind (<what was seen>)
+Agents: <routed agents, e.g. review-failure-explorer on codex (silent-failure-hunter), or <role> ran in-session: <tool> failed (<reason>)>
 ```
 
 **Ticket coverage** (only with a `BRIEF`) has one row per id from the brief's Spec items table, plus the edge-case
 rows (`<id>a`) the agents added. **Static** is `ticket-coverage`'s status. Omit **Not verified** when it listed
 nothing. Omit **Runtime checks**, **Refuted by verification** and the `Verification:` line when they would be empty.
+`Cold read:` is the verifier's grade and counts (`dropped` is its count of differences that came from a wrong cold
+read), and the cold reader's `BLIND:` line; or `not run` with the reason. With a grade of `C` or worse, add under the
+Verdict block: "The description cannot stand in for the diff: rewrite it before opening the PR." With no PR
+description yet, say instead: "Cover these in the PR description." A cold read that was not blind keeps its grade,
+but say in one line that it may have missed what the leaked intent described.
+Include `Agents:` only when a role was routed (including fallbacks), and note any unreadable or unparseable `config.json` in the report; omit `Agents:` when every agent ran in-session without routing.
 The counts in the first Verdict line leave refuted findings out.
 
 ### Runtime checks
@@ -349,14 +402,15 @@ the report has **Runtime checks**, the log gets a `## Runtime checks` table with
 
 **Metrics.** Then capture the run's token, context and outcome metrics (`review/metrics.md`):
 
-```bash
+```
 node <CHECKOUT>/tools/orc.mjs metrics capture --workflow pre-pr-review --log <the run log> --mode <lite|full> --version <this file's version>
 ```
 
 Add `--session <id>` or `--transcript <path>` when the tool notes say how to find the current session. It prints the
 report's path; keep it as `METRICS`. The report is written into the reviewed repo (default `.orc/metrics/`) and stays
-uncommitted unless the repo commits its `.orc/` folder. When it exits 1, put its error line under the Step 4 report and
-carry on: metrics never block a review.
+uncommitted unless the repo commits its `.orc/` folder. Capture reads Claude Code transcripts only: outside Claude Code
+it prints `metrics: skipped (...)` and exits 0, so there is no `METRICS`, and the review goes on. When it exits 1, put
+its error line under the Step 4 report and carry on: metrics never block a review.
 
 ---
 
@@ -367,8 +421,8 @@ verdict cells, using the verdict values in `review/calibration.md`, at these mom
 
 - **A finding is fixed** (you apply the fix, or the user fixes it and tells you): it is confirmed, fixed in session.
   Accepting and fixing a finding *is* the confirmation — no separate sign-off needed. The verdict ends with its
-  source: `(developer)` when the developer asked for the fix or made it, `(agent)` when a workflow applied it on its
-  own, until the developer confirms it (then change it to `(developer)`). A `secondary-artifacts`
+  source, `(developer)` or `(agent)`, by the rule in `review/calibration.md` ("In-session capture"); a fix made under
+  a blanket instruction to fix every finding is `(agent)`. A `secondary-artifacts`
   `(out-of-repo)` finding is not fixed here; once the user accepts it, it is confirmed and handed to the artifact's
   owner.
 - **A finding is discussed and rejected**: false-positive (the finding was wrong) or wont-fix (right but not worth
@@ -381,13 +435,15 @@ verdict cells, using the verdict values in `review/calibration.md`, at these mom
   path rarely proves the defect impossible).
 - **The review concludes** (the user asks to commit, open a PR, or moves on): sweep remaining `suggestion:`/`nit:`
   rows to not-actioned — logged but not engaged with, excluded from precision math. `issue:`/`warning:` rows the user
-  never addressed stay pending; list them when closing so nothing blocking is silently dropped. After the sweep, run
-  the Step 5 metrics capture again with the same arguments so the report carries the final verdicts.
+  never addressed stay pending; list them when closing so nothing blocking is silently dropped, with the `(agent)` fixed
+  rows for the developer to confirm (`review/calibration.md`, "In-session capture"). After the sweep, run
+  the Step 5 metrics capture again with the same arguments so the report carries the final verdicts (outside Claude
+  Code it reports skipped again, and the review goes on).
 
-The verdict command (`/review-verdict` in Claude Code, or `review/calibration.md` followed by hand) remains available
+The verdict command (your tool notes name it; or `review/calibration.md` followed by hand) remains available
 for leftovers and corrections, but a session that fixes findings as it goes should end with nothing pending.
 
 **Calibration trigger.** After the sweep, apply the calibration trigger in `review/calibration.md`. When it trips,
-close with one line offering the calibration report (`/calibration-report` in Claude Code, or
+close with one line offering the calibration report (the command your tool notes name, or
 `node <CHECKOUT>/tools/orc.mjs calibration`). Do not run it unprompted, and do not mention the trigger when it has not
 tripped.

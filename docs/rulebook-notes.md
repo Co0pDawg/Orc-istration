@@ -1,8 +1,8 @@
 # Rulebook notes: the incidents behind the rules
 
-Reference material moved out of the rulebook (`AGENTS.md`) to keep it under Antigravity's 24,000-byte rules cap. Each
+Reference material moved out of the rulebook (`core/AGENTS.md`) to keep it under Antigravity's 24,000-byte rules cap. Each
 entry is the incident behind a rule, under the rule it explains, reworded without ticket numbers or product detail. The
-rules themselves live in the core rulebook (`AGENTS.md`) and the optional profile (`profiles/dotnet-azure-devops.md`).
+rules themselves live in the core rulebook (`core/AGENTS.md`) and the optional profile (`profiles/dotnet-azure-devops.md`).
 
 ## Marching orders
 - Board line, full `cards/<id>` path: on one ticket a builder looked the card up wrong, reported it missing and skipped every board write. [1 incident]
@@ -17,9 +17,12 @@ rules themselves live in the core rulebook (`AGENTS.md`) and the optional profil
 - After stopping a builder: on one feature the pause report said the database was untouched; the builder had already upgraded it and left a half-applied mutation. [1 incident]
 - Inline accept of a small rework: on the review-panel port (2026-11-16) the tooling refuter's must-fixes were two missing tests and one path guard. The orchestrator reran the tests after the last edit and both surviving mutants (now red) instead of a second refuter, which saved about 175k tokens.
 
+- Reproduce before fixing, and stop on fixes to fixes: the refuter role already assumed builders reproduce must-fixes, but the builder role never said so. On three tasks the loop went to a third round; on one of them the round-3 refuter found a regression the fix round itself had introduced, and one path-handling bug took three passes to close. [3 incidents]
+
 ## Test runs (learned 2026-09-14 — ~3 h of a 7 h review-fix loop was re-running suites)
 - Full suites once, at the end: on one PR they ran during the review panel, the panel forced code changes, and they ran again. [1 incident]
 - Test filter check: on one fix round the test filter missed two controller test classes; the builder noticed and widened it. [1 incident]
+- Silent agent check: background agents twice sat for hours on an unanswered permission prompt (about 11 hours once, overnight once) before anyone looked. [2 incidents]
 - Contradicting findings: the last one was a fixture artefact and cost only a comment.
 - Cross-cutting rule in one spec: two specs stating it independently drifted apart within one round. [1 incident]
 - Parallel builders by file ownership: zero overlap both times it was used. [2 runs]
@@ -86,7 +89,7 @@ A rule stays because its evidence holds, not because it is written down. On a mo
 - A new entry records its date and evidence count; older entries carry a date only where one was known.
 
 ## Examples and rationale moved later (original wording, by rule)
-A reason the rulebook carries again is dropped from this list (its board, inline-work, batching, handoff, live-app and data-precondition reasons are back in `AGENTS.md`).
+A reason the rulebook carries again is dropped from this list (its board, inline-work, batching, handoff, live-app and data-precondition reasons are back in `core/AGENTS.md`).
 - Data precondition, examples of the rows to name: (which senders populate a customer-id column, which users have two locations).
 - Never `dotnet test` a solution with a UI project: AcmeApp's UI-test project waits on an app forever.
 - Cross-cutting rule, example: "a missing weight reads as 0".
@@ -107,3 +110,8 @@ A reason the rulebook carries again is dropped from this list (its board, inline
 - Never pipe an app-starting step, why: the app inherits the pipe and the capture waits for it forever.
 - Showcase retakes, why grep the views: a shared image needs a new file name and view edits.
 - `git diff HEAD --binary`, why: plain `git diff` drops staged deletions.
+- Board times from the clock, why: estimated times once ran 30 minutes ahead.
+- Check the board before switching a shared checkout, why: a branch was once switched under another session's uncommitted edit.
+- Scrub specs cover every tracked file, why: a refuter found real feature titles in fixtures outside the named list.
+- Read a shared save function before speccing a write through it, why: a one-cell refresh would have added columns and overwritten the file's only backup; the refuter caught it, not the spec.
+- Make parallel builders' worktrees yourself (Claude Code), why: `isolation: "worktree"` failed once on a Windows checkout, and it names the path only at dispatch.

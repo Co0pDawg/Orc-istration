@@ -36,7 +36,7 @@ Check history before blaming the latest change: list the last 10 runs (`TRACKER 
 - **3c Unit test.** Read the test and the code under test. Date-dependent tests are the most common scheduled-run-only failure: month-end days (29 to 31), "tomorrow" crossing a month, build agents on UTC against developers in a local time zone.
 - **3d UI or end-to-end test.** Follow the repo's UI-test docs (its documentation map) for evidence: the step log, the failure attachments, sibling results. Asynchronous work (queued jobs, background handlers, outgoing mail) needs a wait sized to its dispatch interval, not a fixed sleep.
 
-For each failure decide: **test or pipeline at fault** (fix it) or **genuine product bug** (write a short plan: root cause, fix, files, verification; ask before touching product code, and read the area's mapped doc first). Never weaken an assertion just to pass.
+For each failure decide: **test or pipeline at fault** (fix it) or **genuine product bug** (write a short plan: root cause, fix, files, verification; ask before touching product code, and read the area's mapped doc first). Never weaken an assertion just to pass. Once the cause is confirmed, even when the fix is deferred, a failure whose cause is in code this branch changed and its review panel covered (product code, a test or a pipeline change) is an escaped defect unless a finding in that review's run log already names it (then set that finding's verdict to `confirmed`, noting CI, instead): append it to the `## Escaped defects` table of the branch's latest review run log (`orchestration/wrap-up.md`, "Run-log record"; `review/calibration.md`), with Found by `CI`, and ask the developer for the lane when it is unclear. A pre-existing flake or an agent or infrastructure fault is not one.
 
 ## Step 4 - Fix and verify locally
 
@@ -62,13 +62,13 @@ A pipeline that triggers on push may already have started one: check `TRACKER bu
 
 ## Step 7 - Monitor
 
-Wait with **one** background poll that exits on a terminal status, not repeated foreground checks, e.g. in bash:
+Wait with **one** background poll that exits on a terminal status, not repeated foreground checks. `orc poll` runs the tracker helper every 300 seconds until the build's `status` is `completed`, then prints the build, and gives up after 4 hours:
 
-```bash
-until s=$(<helper> build-get -Build <id> | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{const b=JSON.parse(d);console.log(b.status+' '+(b.result??''))})") && [[ "$s" == completed* ]]; do sleep 300; done; echo "$s"
+```
+node <checkout>/tools/orc.mjs poll --every 300 --timeout 14400 --until '\x22status\x22:\s*\x22completed\x22' -- <helper> build-get -Build <id>
 ```
 
-Continue only when it finishes. A transient helper failure inside the loop just means another iteration; if the poll itself dies, re-arm it. While waiting, do not start another fix for the same run.
+`<helper>` is the `Tracker helper` command, word by word. `poll` starts it without a shell, so the command names its interpreter, as in `pwsh -NoProfile -File <checkout>/tools/tracker/ado.ps1`. Read `result` from the printed build. Continue only when the poll finishes. A transient helper failure (a non-zero exit) just means another run, and `poll` prints that run's stderr once per distinct message: the same error on every run (a missing setting, an expired sign-in) is not transient, so stop the poll and fix it. Exit 124 means the timeout passed: read the last output and stderr it printed, check the run in the pipeline, and either re-arm the poll or report the run as still going. If the poll itself dies, re-arm it. While waiting, do not start another fix for the same run.
 
 ## Step 8 - Review and loop
 

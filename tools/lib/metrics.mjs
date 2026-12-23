@@ -16,9 +16,12 @@ export const DEFAULT_PRICES = {
   cacheWrite5mMultiplier: 1.25,
   cacheWrite1hMultiplier: 2.0,
   models: {
+    'claude-fable-5-2': { input: 8.0, output: 40.0, cacheRead: 0.2 },
     'claude-fable-5-1': { input: 10.0, output: 50.0, cacheRead: 0.25 },
+    'claude-opus-5-6': { input: 4.0, output: 20.0, cacheRead: 0.2 },
     'claude-opus-5-5': { input: 4.0, output: 20.0, cacheRead: 0.2 },
-    'claude-sonnet-5-5': { input: 2.0, output: 10.0, cacheRead: 0.2 },
+    'claude-sonnet-5-6': { input: 2.0, output: 10.0, cacheRead: 0.1 },
+    'claude-sonnet-5-5': { input: 2.0, output: 10.0, cacheRead: 0.1 },
     'claude-haiku-5-5': { input: 0.1, output: 0.5, cacheRead: 0.01 },
   },
 };
@@ -169,7 +172,7 @@ export function agentResult(agentType, texts, findingsModeAt = []) {
   const r = {};
   const verdicts = [...all.matchAll(/VERDICT:\s*\**\s*(ACCEPT|REWORK)\b(?!\s*\|)/g)].map((m) => m[1]);
   if (verdicts.length) r.verdicts = verdicts;
-  const statuses = [...all.matchAll(/STATUS:\s*\**\s*(DONE|BLOCKED|PARTIAL)\b(?!\s*\|)/g)].map((m) => m[1]);
+  const statuses = [...all.matchAll(/STATUS:\s*\**\s*(DONE|BLOCKED|PARTIAL|QUESTION)\b(?!\s*\|)/g)].map((m) => m[1]);
   if (statuses.length) r.statuses = statuses;
   if (agentType === 'review-verifier') {
     // A verifier resumed for finding verification or its severity review answers in later messages. Its lead verdicts
@@ -269,6 +272,22 @@ export function measureAgent(ev, since, until, roots, agentType) {
 // One lane's verdict counts, in the run report and in the report's Review lanes table.
 const laneCounter = () => ({ total: 0, confirmed: 0, falsePositive: 0, wontFix: 0, notActioned: 0, pending: 0, agent: 0 });
 
+// Read routed agents (`review-<role> on <tool>`) from a run log's `Agents:` header line, however the entries are joined.
+// A `<role> ran in-session: <tool> failed (<reason>)` fallback note has no `<role> on <tool>`, so it does not count.
+export function routedAgentsFromLog(text) {
+  const lines = String(text).split(/\r?\n/);
+  const end = lines.findIndex((line) => /^\s*\||^##\s/.test(line));
+  const header = (end < 0 ? lines : lines.slice(0, end)).map((line) => /^\s*Agents:\s*(.+)$/.exec(line)?.[1]).find(Boolean);
+  if (!header) return [];
+  // Lane lists and failure reasons sit in parentheses and may say "on <tool>" themselves: drop them, innermost first.
+  let bare = header;
+  for (let before = ''; before !== bare; ) {
+    before = bare;
+    bare = bare.replace(/\([^()]*\)/g, ' ');
+  }
+  return [...bare.matchAll(/\b(review-[a-z0-9-]+)\s+on\s+([a-z][a-z0-9-]*)/gi)].map((m) => ({ role: m[1], tool: m[2] }));
+}
+
 // The run log's verdict counts, in the report's shape (a non-canonical verdict counts as pending). A triaged verdict
 // carrying `(agent)` counts under `agent`, not confirmed / falsePositive / wontFix, through calibration's own bucket, so
 // precision here matches `calibration`. `verification` is the run log's Verification: line (finding verification), or
@@ -319,7 +338,7 @@ export function loopOutcomes(agents) {
   const statuses = agents.filter((a) => a.agentType === 'builder').flatMap((a) => a.result.statuses ?? []);
   if (statuses.length) {
     const n = (s) => statuses.filter((x) => x === s).length;
-    o.builder = { done: n('DONE'), blocked: n('BLOCKED'), partial: n('PARTIAL') };
+    o.builder = { done: n('DONE'), blocked: n('BLOCKED'), partial: n('PARTIAL'), question: n('QUESTION') };
   }
   // Lead verdicts only; findings-mode verdicts are summed apart, so each count covers one defined set.
   for (const [key, field] of [['verifier', 'leads'], ['verifierFindings', 'findings']]) {
@@ -467,9 +486,16 @@ function readReports(dir) {
   return out;
 }
 
-// capture: returns { report, file, warnings } (file is where it goes; the caller writes it unless printing).
-export function capture({ cwd, workflow, session, transcript, log, mode, version, out, now = Date.now(), projectsDir }) {
+export const SKIPPED = 'metrics: skipped (no Claude Code session; capture reads Claude Code transcripts only)';
+
+// capture: returns { report, file, warnings } (file is where it goes; the caller writes it unless printing), or
+// { skipped } with no --session, no --transcript, no CLAUDE_CODE_SESSION_ID and not inside Claude Code (`inClaudeCode`:
+// CLAUDECODE set).
+export function capture({ cwd, workflow, session, transcript, log, mode, version, out, now = Date.now(), projectsDir, inClaudeCode = false }) {
   if (!/^[\w:-]+$/.test(workflow ?? '')) throw new Error('metrics: capture needs --workflow <name> (pre-pr-review, or session for a whole transcript)');
+  // Outside Claude Code there is no session to read: a clean skip, not an error, so a review on another tool goes on.
+  // Inside Claude Code a missing session id is an error (findTranscript says so), not a silent skip.
+  if (!transcript && !session && !inClaudeCode) return { skipped: SKIPPED };
   const mainPath = transcript ? path.resolve(cwd, transcript) : findTranscript(session, projectsDir);
   if (!fs.existsSync(mainPath)) throw new Error(`metrics: transcript not found: ${mainPath}`);
   if (log && !fs.existsSync(path.resolve(cwd, log))) throw new Error(`metrics: run log not found: ${path.resolve(cwd, log)}`);
@@ -507,7 +533,17 @@ export function capture({ cwd, workflow, session, transcript, log, mode, version
     ...report,
   };
   const warnings = warning ? [warning] : [];
-  if (log) full.outcomes.findings = findingsFromLog(readText(path.resolve(cwd, log)), path.basename(log), warnings);
+  if (log) {
+    const logText = readText(path.resolve(cwd, log));
+    const logName = path.basename(log);
+    full.outcomes.findings = findingsFromLog(logText, logName, warnings);
+    const routed = routedAgentsFromLog(logText);
+    if (routed.length) {
+      full.partial = true;
+      full.routed = routed;
+      warnings.push(`metrics: ${logName}: run is partial (routed agents are outside Claude Code transcripts: ${routed.map((r) => `${r.role} on ${r.tool}`).join(', ')})`);
+    }
+  }
   return { report: full, file, warnings };
 }
 
@@ -593,7 +629,15 @@ export function loadRuns(dir) {
 export function metricsReport(runs, prices = DEFAULT_PRICES) {
   const L = [];
   const top = runs.filter((r) => !r.nestedIn);
-  const c = (r) => cost(r.totals?.tokensByModel, prices);
+  const rawCost = (r) => cost(r.totals?.tokensByModel, prices);
+  // A run is partial when it, or any run nested in it, had routed agents: its figures lack their cost.
+  const byId = new Map(runs.map((r) => [r.runId, r]));
+  const isPartial = (r, seen = new Set()) => {
+    if (r.partial) return true;
+    seen.add(r.runId);
+    return (r.childRuns ?? []).some((x) => byId.has(x.runId) && !seen.has(x.runId) && isPartial(byId.get(x.runId), seen));
+  };
+  const c = (r) => (isPartial(r) ? null : rawCost(r));
   L.push('# Agent workflow metrics', '');
   if (!runs.length) return `${[...L, 'No run reports found.'].join('\n')}\n`;
   const starts = runs.map((r) => r.startedUtc).sort();
@@ -644,7 +688,7 @@ export function metricsReport(runs, prices = DEFAULT_PRICES) {
     const acc = s((r) => r.outcomes.refuter.accept);
     const rw = s((r) => r.outcomes.refuter.rework);
     L.push('## Build loop', '');
-    L.push(`Across ${loops.length} runs with a refuter: ${acc} tasks accepted, ${fpct(s((r) => r.outcomes.refuter.acceptedFirstPass), acc)} on the first pass; ${rw} REWORK rounds (${num(rw / Math.max(1, acc), 2)} per accepted task); ${s((r) => r.outcomes.refuter.openRework)} REWORK still open at capture; ${s((r) => r.outcomes.builder?.blocked ?? 0)} builder BLOCKED reports.`, '');
+    L.push(`Across ${loops.length} runs with a refuter: ${acc} tasks accepted, ${fpct(s((r) => r.outcomes.refuter.acceptedFirstPass), acc)} on the first pass; ${rw} REWORK rounds (${num(rw / Math.max(1, acc), 2)} per accepted task); ${s((r) => r.outcomes.refuter.openRework)} REWORK still open at capture; ${s((r) => r.outcomes.builder?.blocked ?? 0)} builder BLOCKED and ${s((r) => r.outcomes.builder?.question ?? 0)} QUESTION reports.`, '');
   }
 
   // A re-run of a review on the same branch carries verdicts forward, so only the latest report per branch counts.
@@ -685,10 +729,14 @@ export function metricsReport(runs, prices = DEFAULT_PRICES) {
     const wfs = groupBy(rs, (r) => r.workflow).map(([w, g]) => `${w} ${g.length}`).join(', ');
     L.push(`| ${dev} | ${rs.length} | ${wfs} | ${fcost(sum(rs.map(c)))} |`);
   }
-  const unpriced = runs.filter((r) => c(r) === null);
+  const unpriced = runs.filter((r) => rawCost(r) === null);
   if (unpriced.length) {
     const models = [...new Set(unpriced.flatMap((r) => Object.keys(r.totals?.tokensByModel ?? {}).filter((m) => !prices.models?.[m])))];
     L.push('', `${unpriced.length} runs used a model missing from the price table and are left out of cost totals: ${models.join(', ')}.`);
+  }
+  const partial = runs.filter((r) => isPartial(r));
+  if (partial.length) {
+    L.push('', `${partial.length} partial run(s) had routed agents outside Claude Code transcripts and are left out of cost figures.`);
   }
   return `${L.join('\n')}\n`;
 }

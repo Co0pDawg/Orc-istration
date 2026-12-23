@@ -1,14 +1,14 @@
 // Marching-orders briefs: the template and the lint both read the numbered list under the rulebook's
-// "Marching orders" heading, so neither can drift from AGENTS.md.
+// "Marching orders" heading, so neither can drift from core/AGENTS.md.
 
 export const WRITER_ROLES = ['builder', 'refuter', 'debugger'];
 
-// [{n, text, label, writerOnly, refuterOnly}] from AGENTS.md. A "(refuters)" item is printed for every writer role but
+// [{n, text, label, writerOnly, refuterOnly}] from core/AGENTS.md. A "(refuters)" item is printed for every writer role but
 // must be filled only for a refuter; builders and debuggers may write `n/a`.
 export function parseMarchingOrders(agentsMd) {
   const lines = agentsMd.split('\n');
   const start = lines.findIndex((l) => /^#+\s+Marching orders\b/i.test(l));
-  if (start < 0) throw new Error('AGENTS.md has no "Marching orders" heading');
+  if (start < 0) throw new Error('core/AGENTS.md has no "Marching orders" heading');
   const items = [];
   for (const l of lines.slice(start + 1)) {
     if (/^#/.test(l)) break;
@@ -18,7 +18,7 @@ export function parseMarchingOrders(agentsMd) {
     const refuterOnly = /\(refuters?[;)]/i.test(m[2]);
     items.push({ n: Number(m[1]), text: m[2], label, writerOnly: refuterOnly || /\(builders?\/refuters?\)/i.test(m[2]), refuterOnly });
   }
-  if (!items.length) throw new Error('AGENTS.md "Marching orders" has no numbered items');
+  if (!items.length) throw new Error('core/AGENTS.md "Marching orders" has no numbered items');
   return items;
 }
 
@@ -29,6 +29,7 @@ export function briefTemplate(items, role) {
   forRole(items, role).forEach((item, i) => {
     out.push(`${i + 1}. ${item.text}`);
     if (/^board\b/i.test(item.label)) out.push('   BOARD: <board address> card cards/<card id> stage <label>');
+    else if (/^scope\b/i.test(item.label) && WRITER_ROLES.includes(role)) out.push('   <fill in>', '   Worktree: <path> on <branch> @ <HEAD commit>, <why this tree>');
     else out.push(item.refuterOnly && role && role !== 'refuter' ? '   n/a' : '   <fill in>');
   });
   return `${out.join('\n')}\n`;
@@ -40,6 +41,23 @@ const firstWord = (label) => label.split(/[\s/]+/)[0].toLowerCase();
 const COMMAND = /`[^`\n]+`|^\s*```|^\s*(?:[-*]\s+)?(npm|npx|node|git|python3?|pytest|dotnet|pwsh|powershell|cargo|go|make|gradle|mvn|yarn|pnpm|bash|sh)\s+\S/m;
 const CAP = /\d+\s*(lines?|words|characters|chars|bytes|tokens|items)\b|\b(cap|max(imum)?|at most)\b[^\n]*\d/i;
 const BOARD = /^BOARD: (?:none$|\S+(?: slug \S+)? card cards\/[\w.:@+~-]+ stage \S.*$)/;
+// Where a writer works: `Worktree: <path> on <branch> @ <commit>, <reason>`, the commit a 7-64 character hex hash (its
+// HEAD at dispatch), so a spec is never written against a tree nobody named. Backticks around a part are allowed.
+const WORKTREE_LINE = /^\s*(?:[-*]\s+)?Worktree:/;
+const WORKTREE = /^\s*(?:[-*]\s+)?Worktree: \S.*? on `?[^\s`]+`? @ `?(?:[0-9a-f]{7,64}|[0-9A-F]{7,64})`?, \S/;
+const WORKTREE_FORM = '"Worktree: <path> on <branch> @ <commit>, <reason>" (the commit a 7-64 character hex hash)';
+const QUOTED_LINE = /^\s*>/;
+// The lines that are the brief's own: not quoted with `>` and not inside a code fence (a carried report).
+function ownLines(lines) {
+  let fenced = false;
+  return lines.filter((l) => {
+    if (/^\s*```/.test(l)) {
+      fenced = !fenced;
+      return false;
+    }
+    return !fenced && !QUOTED_LINE.test(l);
+  });
+}
 
 // Returns one string per problem. Items: the rulebook's; with a role that is not a writer, writer-only items are
 // not required. Without a role every item is checked when present and the writer-only items are optional.
@@ -101,8 +119,15 @@ export function lintBrief(text, items, role) {
     }
     if (/^must verify/i.test(item.label) && !COMMAND.test(body)) problems.push(`item ${n} (${item.label}) names no command`);
     if (/^output/i.test(item.label) && !CAP.test(body)) problems.push(`item ${n} (${item.label}) states no cap`);
+    // A writer's Scope names its worktree; a scout or researcher (or no role) may leave it out.
+    if (/^scope\b/i.test(item.label) && WRITER_ROLES.includes(role) && !ownLines(got.body).some((l) => WORKTREE.test(l))) {
+      problems.push(`item ${n} (${item.label}) needs a Worktree line for a ${role}: ${WORKTREE_FORM}`);
+    }
   });
-  for (const l of lines) {
+  // A report carried inside the brief (quoted with `>` or inside a code fence) has its own BOARD and Worktree lines,
+  // which are not this brief's.
+  for (const l of ownLines(lines)) {
+    if (WORKTREE_LINE.test(l) && !WORKTREE.test(l)) problems.push(`Worktree line does not match ${WORKTREE_FORM}: ${l.trim()}`);
     if (/^\s*BOARD:/.test(l) && !BOARD.test(l.trim())) {
       problems.push(`BOARD line does not match "BOARD: <address> card cards/<id> stage <label>": ${l.trim()}`);
     }

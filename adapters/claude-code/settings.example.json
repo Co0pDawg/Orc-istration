@@ -1,0 +1,234 @@
+{
+  "model": "claude-opus-5-6[1m]",
+  "permissions": {
+    "deny": [
+      "Read(.env)",
+      "Read(.env.*)",
+      "Read(**/.credentials.json)",
+      "Read(~/.claude/.credentials.json)",
+      "Bash(gh *pr merge*--admin*)",
+      "PowerShell(gh *pr merge*--admin*)",
+      "Bash(gh pr -R*merge*--admin*)",
+      "PowerShell(gh pr -R*merge*--admin*)",
+      "Bash(gh pr --repo*merge*--admin*)",
+      "PowerShell(gh pr --repo*merge*--admin*)"
+    ],
+    "ask": [
+      "Bash(gh *pr merge*)",
+      "PowerShell(gh *pr merge*)",
+      "Bash(gh pr -R*merge*)",
+      "PowerShell(gh pr -R*merge*)",
+      "Bash(gh pr --repo*merge*)",
+      "PowerShell(gh pr --repo*merge*)",
+      "Bash(gh api */merge*)",
+      "PowerShell(gh api */merge*)",
+      "Bash(gh api *mergePullRequest*)",
+      "PowerShell(gh api *mergePullRequest*)",
+      "Bash(gh api *enablePullRequestAutoMerge*)",
+      "PowerShell(gh api *enablePullRequestAutoMerge*)",
+      "Bash(gh api *enqueuePullRequest*)",
+      "PowerShell(gh api *enqueuePullRequest*)"
+    ]
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell -NoProfile -NonInteractive -File \"<setup>/extras/worklog/log-event.ps1\" -Kind stop",
+            "timeout": 10,
+            "async": true
+          }
+        ]
+      },
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell -NoProfile -NonInteractive -File \"<setup>/extras/peon/peon-hook.ps1\"",
+            "timeout": 10,
+            "async": true
+          }
+        ]
+      },
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell -NoProfile -NonInteractive -File \"<setup>/extras/peon/peon-nag.ps1\" -Mode stop",
+            "timeout": 10,
+            "async": true
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell -NoProfile -NonInteractive -File \"<setup>/extras/worklog/log-event.ps1\" -Kind prompt",
+            "timeout": 10,
+            "async": true
+          }
+        ]
+      },
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell -NoProfile -NonInteractive -File \"<setup>/extras/peon/peon-nag.ps1\" -Mode stop",
+            "timeout": 10,
+            "async": true
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell -NoProfile -NonInteractive -File \"C:\\Users\\<you>\\.claude\\tools\\board-reminder.ps1\" -Mode relay",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|PowerShell|Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell -NoProfile -NonInteractive -File \"<setup>/extras/worklog/log-event.ps1\" -Kind tool",
+            "timeout": 10,
+            "async": true
+          }
+        ]
+      },
+      {
+        "matcher": "ArtifactData",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell -NoProfile -NonInteractive -File \"<setup>/extras/worklog/board-title.ps1\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Agent|ArtifactData|mcp__claude-artifacts__db_.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell -NoProfile -NonInteractive -File \"C:\\Users\\<you>\\.claude\\tools\\board-reminder.ps1\" -Mode relay",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell -NoProfile -NonInteractive -File \"<setup>/extras/peon/peon-hook.ps1\"",
+            "timeout": 10,
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell -NoProfile -NonInteractive -File \"<setup>/extras/peon/peon-hook.ps1\"",
+            "timeout": 10,
+            "async": true
+          }
+        ]
+      },
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell -NoProfile -NonInteractive -File \"<setup>/extras/peon/peon-nag.ps1\" -Mode start",
+            "timeout": 10,
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell -NoProfile -NonInteractive -File \"<setup>/extras/peon/peon-nag.ps1\" -Mode start",
+            "timeout": 10,
+            "async": true
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"C:\\Users\\<you>\\.claude\\tools\\guard.ps1\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell -NoProfile -NonInteractive -File \"C:\\Users\\<you>\\.claude\\tools\\board-reminder.ps1\" -Mode mark",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "enabledPlugins": {
+    "pr-review-toolkit@claude-plugins-official": true,
+    "frontend-design@claude-plugins-official": true,
+    "superpowers@claude-plugins-official": true,
+    "code-review@claude-plugins-official": true,
+    "code-simplifier@claude-plugins-official": true,
+    "mattpocock-skills@claude-plugins-official": true
+  },
+  "effortLevel": "low",
+  "env": {
+    "CLAUDE_CODE_SUBAGENT_MODEL": "claude-opus-5-6",
+    "CLAUDE_CODE_SUBAGENT_EFFORT": "high"
+  },
+  "modelSettings": {
+    "claude-fable-5-2": {
+      "effortLevel": "medium"
+    },
+    "claude-opus-5-6": {
+      "effortLevel": "medium"
+    },
+    "claude-sonnet-5-6": {
+      "effortLevel": "high"
+    }
+  },
+  "autoUpdatesChannel": "latest",
+  "theme": "dark-ansi",
+  "agentPushNotifEnabled": true
+}

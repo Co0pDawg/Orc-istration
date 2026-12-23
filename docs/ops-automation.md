@@ -2,6 +2,8 @@
 
 Generic pattern for jobs that run with nobody watching. Two jobs on this machine are the worked examples: a **build watcher** (every 6 hours; when the main integration pipeline has failed, it runs `claude -p` in a dedicated worktree to fix it and open a draft PR) and a **worktree cleanup** (daily; plain script, no model). The scripts are not copied here.
 
+`node tools/orc.mjs queue` is the shipped implementation of this outline for GitHub issues (`orchestration/queue.md`). Where it differs: it is a Node command, not a PowerShell wrapper, and leaves registering the scheduled task to you; the script, not the model, pushes the branch and opens the draft PR, so the model gets no `git push` or `gh` rule (it still runs tests, so the session is not a sandbox; `orchestration/queue.md` says what the backstops are); the worktree is cleaned with `git clean -ffdx`, ignored files included; the "is there work?" check is a labelled issue by an allowed author; markers are one JSON file per issue (`handled`, `blocked` or `failed`) and `--issue <n>` replaces `-Force` for a `failed` issue only (a `handled` or `blocked` issue is not rerun by it); and a usage-limit stop writes no marker, so the issue is retried on the next run.
+
 ## 1. Trigger: Task Scheduler
 
 Settings of the two example tasks, read from `schtasks /query /fo LIST /v`:
@@ -23,7 +25,8 @@ One PowerShell 7 script per job (`#Requires -Version 7`). Skeleton:
 ```powershell
 $ErrorActionPreference = 'Stop'
 $env:GIT_TERMINAL_PROMPT = '0'          # fail fast, never wait on a prompt
-$state = Join-Path $HOME '.claude\<job>'; New-Item -ItemType Directory -Force $state | Out-Null
+$orcHome = if ($env:ORC_DATA_DIR -and $env:ORC_DATA_DIR.Trim()) { $env:ORC_DATA_DIR } else { Join-Path $HOME '.orc' }
+$state = Join-Path $orcHome '<job>'; New-Item -ItemType Directory -Force $state | Out-Null
 Start-Transcript -Path (Join-Path $state 'job.log') -Append | Out-Null
 # 1. cheap check: is there work? return early if not (no model call)
 # 2. idempotency check
@@ -81,7 +84,7 @@ Give the job its own worktree outside the main checkout. Each run: fetch, check 
 ## 9. Checklist for a new job
 
 1. One-sentence goal and the cheap "is there work?" check; no work means exit without a model call.
-2. State folder `~/.claude/<job>/`, transcript, per-item log.
+2. State folder `~/.orc/<job>/` (or `$ORC_DATA_DIR/<job>/`), transcript, per-item log.
 3. Marker file and `-Force`.
 4. Dedicated worktree; forced detached checkout and clean each run.
 5. Prompt with numbered steps, existing-work check and explicit prohibitions.

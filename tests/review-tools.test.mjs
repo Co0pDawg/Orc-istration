@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { main } from '../tools/orc.mjs';
 import { parseRunLog, verdictOf, sourceOf, calibrationReport, aggregate, precision } from '../tools/lib/calibration.mjs';
 import { parseExpected } from '../tools/lib/corpus.mjs';
-import { readTranscript, measureAgent, redactPath, agentResult, loopOutcomes, findingsFromLog, runReport, findTranscript, cost, metricsReport, loadRuns, isoWeek } from '../tools/lib/metrics.mjs';
+import { DEFAULT_PRICES, readTranscript, measureAgent, redactPath, agentResult, loopOutcomes, findingsFromLog, routedAgentsFromLog, runReport, findTranscript, cost, metricsReport, loadRuns, isoWeek } from '../tools/lib/metrics.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FIX = path.join(REPO, 'tests', 'fixtures');
@@ -467,6 +467,8 @@ test('agentResult reads a resumed verifier: leads from its lead report, RAISE/KE
   assert.equal(b.leads, undefined);
   assert.deepEqual(b.severityReview, { raised: 0, kept: 2 });
   assert.deepEqual(agentResult('refuter', [{ text: 'VERDICT: ACCEPT | REWORK' }]), {}, 'a template line is not a verdict');
+  assert.deepEqual(agentResult('builder', [{ text: 'STATUS: QUESTION\nQUESTION: keep the old flag? (a) yes (b) no' }]), { statuses: ['QUESTION'] }, 'a QUESTION report is a status');
+  assert.deepEqual(agentResult('builder', [{ text: 'STATUS: DONE | BLOCKED | PARTIAL | QUESTION' }]), {}, 'the template line is not a status');
 });
 
 test('agentResult counts a verifier\'s lead verdicts and its findings-mode verdicts apart', () => {
@@ -504,10 +506,10 @@ test('loopOutcomes counts REWORK rounds and first-pass acceptance in dispatch or
   const o = loopOutcomes([
     { agentType: 'refuter', startedUtc: new Date(at(1)).toISOString(), result: { verdicts: ['REWORK', 'ACCEPT'] } },
     { agentType: 'refuter', startedUtc: new Date(at(2)).toISOString(), result: { verdicts: ['ACCEPT', 'REWORK'] } },
-    { agentType: 'builder', startedUtc: new Date(at(0)).toISOString(), result: { statuses: ['DONE', 'BLOCKED'] } },
+    { agentType: 'builder', startedUtc: new Date(at(0)).toISOString(), result: { statuses: ['DONE', 'BLOCKED', 'QUESTION'] } },
   ]);
   assert.deepEqual(o.refuter, { verdicts: 4, accept: 2, rework: 2, acceptedFirstPass: 1, openRework: 1 });
-  assert.deepEqual(o.builder, { done: 1, blocked: 1, partial: 0 });
+  assert.deepEqual(o.builder, { done: 1, blocked: 1, partial: 0, question: 1 });
 });
 
 test('findingsFromLog counts a non-canonical verdict as pending', () => {
@@ -531,7 +533,7 @@ test('a review run starts at its invocation; a later session capture links it as
   assert.deepEqual(parent.childRuns, [{ runId: 'child-run', workflow: 'pre-pr-review', file: 'x/child-run.json' }]);
   assert.equal(v.childRunId, 'child-run');
   assert.equal(parent.totals.tokens.context - parent.totals.ownTokens.context, v.tokens.context);
-  assert.deepEqual(parent.outcomes.builder, { done: 2, blocked: 0, partial: 0 });
+  assert.deepEqual(parent.outcomes.builder, { done: 2, blocked: 0, partial: 0, question: 0 });
   assert.equal(parent.outcomes.refuter.accept, 2);
   assert.equal(parent.outcomes.refuter.acceptedFirstPass, 1);
   assert.equal(parent.endedUtc, new Date(at(32)).toISOString());
@@ -612,6 +614,58 @@ test('metrics capture fails by name on a missing transcript, run log, workflow o
   assert.equal((await run(['metrics', 'nope'])).code, 1);
 });
 
+test('metrics capture outside Claude Code: no session, no transcript, no CLAUDE_CODE_SESSION_ID and no CLAUDECODE is a clean skip', async (t) => {
+  // This may run inside Claude Code: its session id and marker are removed, and the home that holds transcripts is a
+  // scratch one.
+  const saved = Object.fromEntries(['CLAUDE_CODE_SESSION_ID', 'CLAUDECODE', 'HOME', 'USERPROFILE'].map((k) => [k, process.env[k]]));
+  delete process.env.CLAUDE_CODE_SESSION_ID;
+  delete process.env.CLAUDECODE;
+  process.env.HOME = process.env.USERPROFILE = tempDir('metrics-home');
+  t.after(() => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+  const out = tempDir('metrics-skip');
+  const skip = 'metrics: skipped (no Claude Code session; capture reads Claude Code transcripts only)';
+  for (const extra of [[], ['--print'], ['--mode', 'lite', '--version', '1.1.1']]) {
+    const r = await run(['metrics', 'capture', '--workflow', 'pre-pr-review', '--out', out, ...extra]);
+    assert.strictEqual(r.code, 0, r.err);
+    assert.strictEqual(r.out, skip);
+    assert.strictEqual(r.err, '');
+  }
+  assert.deepStrictEqual(fs.readdirSync(out), [], 'writes nothing');
+  // Nothing is written anywhere: not a named folder that does not exist yet, nor the default one under the repo.
+  const never = path.join(out, 'never');
+  assert.strictEqual((await run(['metrics', 'capture', '--workflow', 'pre-pr-review', '--out', never])).code, 0);
+  assert.strictEqual(fs.existsSync(never), false, 'the --out folder is not created');
+  const defaultDir = path.join(REPO, '.orc', 'metrics');
+  const snapshot = () => (fs.existsSync(defaultDir) ? fs.readdirSync(defaultDir, { recursive: true }).sort() : null);
+  const before = snapshot();
+  assert.strictEqual((await run(['metrics', 'capture', '--workflow', 'pre-pr-review'])).code, 0);
+  assert.deepStrictEqual(snapshot(), before, 'the default folder is untouched');
+  // Arguments are still checked first, and a session or transcript that is given but not found stays an error.
+  assert.match((await run(['metrics', 'capture', '--out', out])).err, /metrics: capture needs --workflow/);
+  assert.match((await run(['metrics', 'capture', '--workflow', 'pre-pr-review', '--mode', 'half'])).err, /--mode must be lite or full/);
+  const gone = await run(['metrics', 'capture', '--workflow', 'pre-pr-review', '--session', 'no-such-session', '--out', out]);
+  assert.strictEqual(gone.code, 1);
+  assert.match(gone.err, /metrics: no transcript for session no-such-session under /);
+  const missing = await run(['metrics', 'capture', '--workflow', 'pre-pr-review', '--transcript', path.join(out, 'none.jsonl')]);
+  assert.strictEqual(missing.code, 1);
+  assert.match(missing.err, /metrics: transcript not found/);
+  // Inside Claude Code (CLAUDECODE=1) with no session id, it is an error as before, not a skip.
+  process.env.CLAUDECODE = '1';
+  const inside = await run(['metrics', 'capture', '--workflow', 'pre-pr-review', '--out', out]);
+  assert.strictEqual(inside.code, 1);
+  assert.strictEqual(inside.out, '');
+  assert.match(inside.err, /^metrics: no session id\. Run inside Claude Code \(CLAUDE_CODE_SESSION_ID\) or pass --session \/ --transcript\.$/);
+  delete process.env.CLAUDECODE;
+  process.env.CLAUDE_CODE_SESSION_ID = 'no-such-session';
+  assert.strictEqual((await run(['metrics', 'capture', '--workflow', 'pre-pr-review', '--out', out])).code, 1, 'a session from the environment is looked up');
+  assert.deepStrictEqual(fs.readdirSync(out), []);
+});
+
 // ---------- metrics report ----------
 
 test('cost prices every token class and refuses an unknown model', () => {
@@ -652,4 +706,154 @@ test('metrics report counts a nested run once and shows loop, lane and unpriced 
   const missing = await run(['metrics', 'report', '--dir', path.join(dir, 'none')]);
   assert.equal(missing.code, 1);
   assert.match(missing.err, /metrics: no metrics folder at/);
+});
+
+test('routedAgentsFromLog and metrics capture mark routed runs partial and warn; fallbacks do not count', async () => {
+  // Exact Agents: line shape from the real run log (.orc/reviews/2026-11-25-codex-second-review.md).
+  const realAgentsLine = 'Agents: review-code-explorer (code-reviewer, code-simplifier), review-failure-explorer on codex (silent-failure-hunter), review-docs-explorer (comment-analyzer), review-checklist-explorer (ticket-coverage), review-verifier';
+  const logWith = (agentsLine) => [
+    '# Review Log: codex-second-review → phase3-skills-guard',
+    '',
+    'Date: 2026-11-25',
+    agentsLine,
+    'Leads: 6 raised, 3 confirmed, 3 plausible, 0 refuted',
+    'Verification: 10 checked, 4 confirmed, 6 plausible, 0 refuted',
+    'Verdict: needs changes — 1 issue / 0 warning / 0 suggestion / 0 nit / 0 question',
+    '',
+    '| # | Severity | Agent | Finding (one line) | Where | Verdict |',
+    '|---|----------|-------|--------------------|-------|---------|',
+    '| 1 | issue | silent-failure-hunter | Sample finding | review/PROCEDURE.md:220 | _pending_ |',
+    '',
+  ].join('\n');
+
+  assert.deepStrictEqual(routedAgentsFromLog(logWith(realAgentsLine)), [
+    { role: 'review-failure-explorer', tool: 'codex' },
+  ]);
+  assert.deepStrictEqual(
+    routedAgentsFromLog(logWith('Agents: review-code-explorer (code-reviewer), review-failure-explorer on codex (silent-failure-hunter), review-verifier on antigravity (lite)')),
+    [
+      { role: 'review-failure-explorer', tool: 'codex' },
+      { role: 'review-verifier', tool: 'antigravity' },
+    ],
+  );
+  assert.deepStrictEqual(
+    routedAgentsFromLog(logWith('Agents: review-code-explorer (code-reviewer), review-failure-explorer ran in-session: codex failed (auth failed on codex), review-verifier')),
+    [],
+    'a ran in-session: fallback entry does not count',
+  );
+  assert.deepStrictEqual(
+    routedAgentsFromLog(logWith('Agents: review-code-explorer (code-reviewer), review-failure-explorer on codex (silent-failure-hunter), review-verifier ran in-session: antigravity failed (timeout)')),
+    [{ role: 'review-failure-explorer', tool: 'codex' }],
+    'mixed routed + fallback counts only the routed agent',
+  );
+  const codeOnCodex = [{ role: 'review-code-explorer', tool: 'codex' }];
+  for (const [form, why] of [
+    ['review-code-explorer on codex (code-reviewer, code-simplifier)', 'a lane list holds commas'],
+    ['review-code-explorer on codex (code-reviewer) review-verifier ran in-session: codex failed (exit 1)', 'a fallback note joined by a space'],
+    ['review-code-explorer on codex (code-reviewer). review-verifier ran in-session: codex failed (exit 1).', 'full stops'],
+    ['review-code-explorer on codex (findings (batch 2)) (lite)', 'nested and repeated parentheses'],
+    ['review-docs-explorer (comment-analyzer); review-code-explorer on codex', 'a semicolon, no lanes'],
+    ['review-verifier ran in-session: codex failed (review-verifier on codex timed out), review-code-explorer on codex', 'a reason that says "on codex"'],
+  ]) {
+    assert.deepStrictEqual(routedAgentsFromLog(logWith(`Agents: ${form}`)), codeOnCodex, why);
+  }
+  assert.deepStrictEqual(
+    routedAgentsFromLog(`${logWith('Agents: review-verifier')}\n## Notes\n\nAgents: review-code-explorer on codex\n`),
+    [],
+    'only the header line counts',
+  );
+
+  const dir = tempDir('metrics-routed');
+  const routedLog = path.join(dir, '2026-11-25-codex-second-review.md');
+  fs.writeFileSync(routedLog, logWith(realAgentsLine));
+  const captured = await run(['metrics', 'capture', '--workflow', 'pre-pr-review', '--transcript', MAIN, '--log', routedLog, '--print']);
+  assert.strictEqual(captured.code, 0, captured.err);
+  const report = JSON.parse(captured.out);
+  assert.strictEqual(report.partial, true);
+  assert.deepStrictEqual(report.routed, [{ role: 'review-failure-explorer', tool: 'codex' }]);
+  const warnLines = captured.err.split('\n').filter(Boolean);
+  assert.strictEqual(warnLines.length, 1, `expected one WARN line, got: ${captured.err}`);
+  assert.match(warnLines[0], /^WARN metrics: 2026-11-25-codex-second-review\.md:.*partial.*review-failure-explorer on codex/);
+
+  // Fallback-only log: no partial, no routed, no warning.
+  const fallbackLog = path.join(dir, '2026-11-25-fallback.md');
+  fs.writeFileSync(fallbackLog, logWith('Agents: review-code-explorer (code-reviewer), review-failure-explorer ran in-session: codex failed (exit 1), review-verifier'));
+  const fb = await run(['metrics', 'capture', '--workflow', 'pre-pr-review', '--transcript', MAIN, '--log', fallbackLog, '--print']);
+  assert.strictEqual(fb.code, 0, fb.err);
+  assert.strictEqual(fb.err, '');
+  const fbReport = JSON.parse(fb.out);
+  assert.strictEqual(Object.hasOwn(fbReport, 'partial'), false);
+  assert.strictEqual(Object.hasOwn(fbReport, 'routed'), false);
+
+  // Normal log with no routed agent: unchanged (no partial, no routed, no warning).
+  const normal = await run(['metrics', 'capture', '--workflow', 'pre-pr-review', '--transcript', MAIN, '--log', path.join(REVIEWS, '2026-01-05-feature-101-login.md'), '--print']);
+  assert.strictEqual(normal.code, 0, normal.err);
+  assert.strictEqual(normal.err, '');
+  const normalReport = JSON.parse(normal.out);
+  assert.strictEqual(Object.hasOwn(normalReport, 'partial'), false);
+  assert.strictEqual(Object.hasOwn(normalReport, 'routed'), false);
+});
+
+test('metricsReport counts builder BLOCKED and QUESTION reports on the Build loop line', () => {
+  const rep = runReport(MAIN, 'pre-pr-review', { until: at(60), roots: ROOTS }).report;
+  Object.assign(rep, { runId: 'run-q', developer: 'abc123', branch: 'feature/q', schemaVersion: 1 });
+  rep.outcomes.refuter = { verdicts: 1, accept: 1, rework: 0, acceptedFirstPass: 1, openRework: 0 };
+  rep.outcomes.builder = { done: 1, blocked: 2, partial: 0, question: 3 };
+  assert.match(metricsReport([rep]), /2 builder BLOCKED and 3 QUESTION reports\./);
+  delete rep.outcomes.builder;
+  assert.match(metricsReport([rep]), /0 builder BLOCKED and 0 QUESTION reports\./, 'no builder outcomes count as 0');
+});
+
+test('metricsReport leaves partial runs out of cost figures and says how many', () => {
+  const prices = { cacheWrite5mMultiplier: 1.25, cacheWrite1hMultiplier: 2, models: { 'claude-opus-5-5': { input: 4, output: 20, cacheRead: 0.2 } } };
+  const makeRun = (id, inputTokens, extra = {}) => {
+    const rep = runReport(MAIN, 'pre-pr-review', { until: at(60), roots: ROOTS }).report;
+    Object.assign(rep, { runId: id, developer: 'abc123', branch: 'feature/4242-x', schemaVersion: 1 }, extra);
+    rep.totals.tokensByModel = { 'claude-opus-5-5': { input: inputTokens, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0, output: 0, context: inputTokens } };
+    return rep;
+  };
+  // Normal run costs $4.00 (1M input tokens at $4/M); partial run would cost $40.00 (10M) if included.
+  const fullRun = makeRun('run-full', 1_000_000);
+  const partialRun = makeRun('run-partial', 10_000_000, { partial: true, routed: [{ role: 'review-failure-explorer', tool: 'codex' }] });
+  const md = metricsReport([fullRun, partialRun], prices);
+  assert.match(md, /API-equivalent cost of top-level runs: \$4\.00\./);
+  assert.match(md, /^\| pre-pr-review \| 2 \|[^|]+\|[^|]+\|[^|]+\|[^|]+\| \$4\.00 \| \$4\.00 \|/m);
+  assert.match(md, /^\| 2026-W02 \| pre-pr-review \| 2 \| \$4\.00 \|/m);
+  assert.match(md, /^\| abc123 \| 2 \| pre-pr-review 2 \| \$4\.00 \|$/m);
+  assert.match(md, /1 partial run\(s\) had routed agents outside Claude Code transcripts and are left out of cost figures\./);
+  assert.doesNotMatch(md, /missing from the price table/, 'a priced partial run is not reported as unpriced');
+
+  // A parent whose nested run is partial lacks that cost too, so it is left out and counted.
+  const parent = makeRun('run-parent', 20_000_000, { workflow: 'start', childRuns: [{ runId: 'run-partial', workflow: 'pre-pr-review' }] });
+  const nested = metricsReport([parent, { ...partialRun, nestedIn: 'run-parent' }], prices);
+  assert.match(nested, /API-equivalent cost of top-level runs: \$0\.00\./);
+  assert.match(nested, /2 partial run\(s\) had routed agents/);
+  assert.doesNotMatch(nested, /\$80\.00/);
+
+  // When every run is partial, median cost is n/a and total cost is $0.00, matching unpriced runs.
+  const onlyPartial = metricsReport([partialRun], prices);
+  assert.match(onlyPartial, /API-equivalent cost of top-level runs: \$0\.00\./);
+  assert.match(onlyPartial, /^\| pre-pr-review \| 1 \|[^|]+\|[^|]+\|[^|]+\|[^|]+\| n\/a \| \$0\.00 \|/m);
+  assert.match(onlyPartial, /1 partial run\(s\) had routed agents/);
+});
+
+test('the default price table covers every model the Claude Code example settings name', () => {
+  const example = JSON.parse(fs.readFileSync(new URL('../adapters/claude-code/settings.example.json', import.meta.url), 'utf8'));
+  const ids = [example.model.replace(/\[1m\]$/, ''), example.env.CLAUDE_CODE_SUBAGENT_MODEL, ...Object.keys(example.modelSettings)];
+  for (const id of ids) assert.ok(DEFAULT_PRICES.models[id], `${id} has no price`);
+});
+
+// From platform.claude.com/docs/en/about-claude/pricing, read 2026-12-22.
+test('the default prices of the current Claude models match the published list', () => {
+  const { models } = DEFAULT_PRICES;
+  assert.deepEqual(models['claude-fable-5-2'], { input: 8, output: 40, cacheRead: 0.2 });
+  assert.deepEqual(models['claude-opus-5-6'], { input: 4, output: 20, cacheRead: 0.2 });
+  assert.deepEqual(models['claude-sonnet-5-6'], { input: 2, output: 10, cacheRead: 0.1 });
+  assert.deepEqual(models['claude-sonnet-5-5'], { input: 2, output: 10, cacheRead: 0.1 });
+});
+
+test('the Claude Code example settings enable only official-marketplace plugins', () => {
+  const example = JSON.parse(fs.readFileSync(new URL('../adapters/claude-code/settings.example.json', import.meta.url), 'utf8'));
+  assert.equal(example.extraKnownMarketplaces, undefined);
+  for (const id of Object.keys(example.enabledPlugins)) assert.match(id, /@claude-plugins-official$/);
 });

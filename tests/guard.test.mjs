@@ -4,9 +4,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadRoles } from '../tools/orc.mjs';
+import { run as runGuard } from '../tools/guard.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MJS = path.join(REPO, 'tools', 'guard.mjs');
@@ -257,9 +258,13 @@ function envFor(c) {
   return { ...env, ...((typeof c.env === 'function' ? c.env() : c.env) ?? {}) };
 }
 
-function check(runner, c) {
-  const r = runner(payload(c), envFor(c));
+const check = (runner, c) => judge(c, runner(payload(c), envFor(c)));
+
+function judge(c, r) {
   assert.equal(r.status, 0, `${c.name}: exit ${r.status}; stderr ${r.stderr}`);
+  // A git probe that timed out is judged as "no branch": a row whose answer matches that fallback would pass
+  // without testing its path, so a timeout fails the row instead.
+  assert.doesNotMatch(r.stderr ?? '', /git did not answer/, `${c.name}: the guard's git probe timed out`);
   if (c.expect === 'allow') {
     assert.equal(r.stdout.trim(), '', `${c.name}: expected no decision, got ${r.stdout}`);
     return;
@@ -272,31 +277,76 @@ function check(runner, c) {
   assert.ok(!out.permissionDecisionReason.includes('\n'), 'one line');
 }
 
-const viaNode = (input, env) => spawnSync(process.execPath, [MJS], { input, env, encoding: 'utf8' });
-const POWERSHELL = spawnSync('powershell', ['-NoProfile', '-Command', 'exit 0'], { encoding: 'utf8' }).status === 0;
-const viaPs = (input, env) =>
-  spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', PS1], { input, env, encoding: 'utf8' });
-
-const RUNNERS = [
-  ['guard.mjs', viaNode, false],
-  ['guard.ps1', viaPs, POWERSHELL ? false : 'powershell is not on this machine'],
-];
-
-for (const [label, runner, skip] of RUNNERS) {
-  test(`${label}: deny, ask and allow over the payload table`, { skip }, () => {
-    // Every row runs, so one failure does not hide the next.
-    const failures = [];
-    for (const c of CASES.filter((x) => !x.platform || x.platform === process.platform)) {
-      try {
-        check(runner, c);
-      } catch (e) {
-        failures.push(e.message.split('\n')[0]);
-      }
-    }
-    assert.deepEqual(failures, []);
+// The same cold-started process with the payload on stdin, as the hook runs it, without blocking: the payload
+// table runs its cases side by side. A process still running after CASE_TIMEOUT_MS is killed and reported as
+// timedOut, so a hung guard fails its case instead of hanging the run.
+const CASE_TIMEOUT_MS = 60_000;
+const spawnAsync = (cmd, args, input, env) =>
+  new Promise((resolve) => {
+    const p = spawn(cmd, args, { env });
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => {
+      p.kill();
+      p.stdout.destroy();
+      p.stderr.destroy();
+      resolve({ status: null, stdout, stderr, timedOut: true });
+    }, CASE_TIMEOUT_MS);
+    p.stdout.setEncoding('utf8').on('data', (d) => (stdout += d));
+    p.stderr.setEncoding('utf8').on('data', (d) => (stderr += d));
+    p.stdin.on('error', () => {});
+    p.on('error', (e) => {
+      clearTimeout(timer);
+      resolve({ status: null, stdout, stderr: `${stderr}${e.message}` });
+    });
+    p.on('close', (status) => {
+      clearTimeout(timer);
+      resolve({ status, stdout, stderr });
+    });
+    p.stdin.end(input);
   });
 
-  test(`${label}: denies every role marked access: read-only in roles/*.md, and only those`, { skip }, () => {
+const PS_ARGS = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', PS1];
+const viaNode = (input, env) => spawnSync(process.execPath, [MJS], { input, env, encoding: 'utf8' });
+const viaNodeAsync = (input, env) => spawnAsync(process.execPath, [MJS], input, env);
+const POWERSHELL = spawnSync('powershell', ['-NoProfile', '-Command', 'exit 0'], { encoding: 'utf8' }).status === 0;
+const viaPs = (input, env) => spawnSync('powershell', PS_ARGS, { input, env, encoding: 'utf8' });
+const viaPsAsync = (input, env) => spawnAsync('powershell', PS_ARGS, input, env);
+
+const RUNNERS = [
+  ['guard.mjs', viaNode, viaNodeAsync, false],
+  ['guard.ps1', viaPs, viaPsAsync, POWERSHELL ? false : 'powershell is not on this machine'],
+];
+
+// Cases in flight at once: each is its own process, and PowerShell spends most of a case starting up.
+const POOL = 6;
+
+for (const [label, runner, runnerAsync, skip] of RUNNERS) {
+  test(`${label}: deny, ask and allow over the payload table`, { skip }, async () => {
+    // Every row runs, so one failure does not hide the next; failures are listed in table order. Each row starts
+    // as "not run" and is cleared only once judged, so a row the pool never reaches fails the test.
+    const cases = CASES.filter((x) => !x.platform || x.platform === process.platform);
+    const failures = cases.map((c) => `${c.name}: not run`);
+    let next = 0;
+    const worker = async () => {
+      while (next < cases.length) {
+        const i = next++;
+        const c = cases[i];
+        try {
+          const r = await runnerAsync(payload(c), envFor(c));
+          if (r.timedOut) throw new Error(`${c.name}: no answer within ${CASE_TIMEOUT_MS / 1000} s; the process was killed`);
+          judge(c, r);
+          failures[i] = null;
+        } catch (e) {
+          failures[i] = e.message.split('\n')[0];
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(POOL, cases.length) }, worker));
+    assert.deepEqual(failures.filter((f) => f !== null), []);
+  });
+
+  test(`${label}: denies every role marked access: read-only in core/roles/*.md, and only those`, { skip }, () => {
     const roles = loadRoles(REPO);
     assert.ok(roles.some((r) => r.access === 'read-only') && roles.some((r) => r.access !== 'read-only'), 'roles of both kinds');
     for (const r of roles) {
@@ -338,18 +388,204 @@ for (const [label, runner, skip] of RUNNERS) {
 
 test('both example files wire the guard on PreToolUse for Bash and PowerShell; settings denies secret reads', () => {
   for (const [file, pattern] of [
-    ['settings.example.json', /tools\\guard\.ps1"$/],
-    ['hooks.node.example.json', /tools\/guard\.mjs"$/],
+    ['adapters/claude-code/settings.example.json', /tools\\guard\.ps1"$/],
+    ['adapters/claude-code/hooks.node.example.json', /tools\/guard\.mjs"$/],
   ]) {
-    const groups = JSON.parse(fs.readFileSync(path.join(REPO, file), 'utf8')).hooks.PreToolUse.filter((g) => g.hooks.some((h) => pattern.test(h.command)));
+    const groups = JSON.parse(fs.readFileSync(path.join(REPO, ...file.split('/')), 'utf8')).hooks.PreToolUse.filter((g) => g.hooks.some((h) => pattern.test(h.command)));
     assert.equal(groups.length, 1, file);
     assert.equal(groups[0].matcher, 'Bash|PowerShell', file);
   }
   // The shipped PowerShell line runs the script under any execution policy, as the tests here do.
-  const ps = JSON.parse(fs.readFileSync(path.join(REPO, 'settings.example.json'), 'utf8')).hooks.PreToolUse.flatMap((g) => g.hooks).find((h) => /guard\.ps1/.test(h.command));
+  const ps = JSON.parse(fs.readFileSync(path.join(REPO, 'adapters', 'claude-code', 'settings.example.json'), 'utf8')).hooks.PreToolUse.flatMap((g) => g.hooks).find((h) => /guard\.ps1/.test(h.command));
   assert.match(ps.command, /^powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "/);
-  const example = JSON.parse(fs.readFileSync(path.join(REPO, 'settings.example.json'), 'utf8'));
-  assert.deepEqual(example.permissions.deny, ['Read(.env)', 'Read(.env.*)', 'Read(**/.credentials.json)', 'Read(~/.claude/.credentials.json)']);
+  const example = JSON.parse(fs.readFileSync(path.join(REPO, 'adapters', 'claude-code', 'settings.example.json'), 'utf8'));
+  const secrets = ['Read(.env)', 'Read(.env.*)', 'Read(**/.credentials.json)', 'Read(~/.claude/.credentials.json)'];
+  assert.deepEqual(example.permissions.deny.slice(0, 4), secrets);
+  // A merge outside `orc automerge` reaches the owner by any of gh's forms, and --admin never runs. Claude Code matches
+  // a rule against the whole command, `*` standing for any text.
+  const hits = (rules, shell, cmd) => rules.some((r) => {
+    const [, tool, pattern] = /^(\w+)\((.*)\)$/.exec(r);
+    return tool === shell && new RegExp(`^${pattern.split('*').map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`).test(cmd);
+  });
+  const merges = ['gh pr merge', 'gh pr merge 5 --merge', 'gh -R o/r pr merge 5', 'gh --repo o/r pr merge 5', 'gh pr -R o/r merge 5', 'gh pr --repo=o/r merge 5'];
+  const api = ['gh api -X PUT repos/o/r/pulls/5/merge', ...['mergePullRequest', 'enablePullRequestAutoMerge', 'enqueuePullRequest'].map((n) => `gh api graphql -f query=mutation{${n}(input:{})}`)];
+  const harmless = ['gh pr view 5', 'gh pr create --draft --title "Merge lanes"', 'gh pr ready 5', 'gh api repos/o/r/pulls/5'];
+  for (const shell of ['Bash', 'PowerShell']) {
+    for (const cmd of [...merges, ...api]) assert.ok(hits(example.permissions.ask, shell, cmd), `${shell} asks: ${cmd}`);
+    for (const cmd of merges) assert.ok(hits(example.permissions.deny, shell, `${cmd} --admin`), `${shell} denies: ${cmd} --admin`);
+    for (const cmd of harmless) assert.ok(!hits([...example.permissions.ask, ...example.permissions.deny], shell, cmd), `${shell} leaves alone: ${cmd}`);
+  }
+});
+
+// ---------- Antigravity PreToolUse payloads ----------
+
+function antigravityPayload(c) {
+  return JSON.stringify({
+    conversationId: 'c',
+    workspacePaths: [R[c.cwd]],
+    hookEventName: 'PreToolUse',
+    cwd: R[c.cwd],
+    toolCall: {
+      id: 't1',
+      name: 'run_command',
+      args: { CommandLine: typeof c.cmd === 'function' ? c.cmd() : c.cmd, WaitMsBeforeAsync: 500, toolSummary: 'cmd' },
+    },
+    stepIdx: 3,
+  });
+}
+
+function judgeAntigravity(c, stdout, stderr, status = 0) {
+  assert.strictEqual(status, 0, `${c.name}: exit ${status}; stderr ${stderr}`);
+  assert.doesNotMatch(stderr ?? '', /git did not answer/, `${c.name}: the guard's git probe timed out`);
+  if (c.expect === 'allow') {
+    assert.strictEqual(stdout.trim(), '', `${c.name}: allow must print nothing, got ${stdout}`);
+    return;
+  }
+  assert.notStrictEqual(stdout.trim(), '', `${c.name}: expected ${c.expect}, got no decision; stderr ${stderr}`);
+  const out = JSON.parse(stdout);
+  assert.deepStrictEqual(Object.keys(out).sort(), ['decision', 'reason'], `${c.name}: Antigravity shape only`);
+  assert.strictEqual(out.decision, c.expect, `${c.name}: ${out.reason}`);
+  assert.match(out.reason, c.reason, c.name);
+  assert.ok(!out.reason.includes('\n'), 'one line');
+}
+
+test('guard.mjs (Antigravity): deny, ask and allow over the payload table for POSIX and Windows splitters', async () => {
+  // Every row with no agent and no tool-specific field runs with the POSIX splitter (linux).
+  const posixCases = CASES.filter((c) => !c.agent && !c.tool && (!c.platform || c.platform === process.platform));
+  assert.ok(posixCases.length > 50, 'covered the POSIX rows');
+  for (const c of posixCases) {
+    const warns = [];
+    const out = runGuard(antigravityPayload(c), envFor(c), (m) => warns.push(m), 'linux');
+    judgeAntigravity(c, out, warns.join('\n'));
+  }
+  // Every PowerShell row with no agent runs with the Windows splitter (win32).
+  const psCases = CASES.filter((c) => !c.agent && c.tool === 'PowerShell');
+  assert.ok(psCases.length > 20, 'covered the PowerShell rows');
+  for (const c of psCases) {
+    const warns = [];
+    const out = runGuard(antigravityPayload(c), envFor(c), (m) => warns.push(m), 'win32');
+    judgeAntigravity(c, out, warns.join('\n'));
+  }
+  // Platform picks the splitter: PowerShell assignment syntax only fires on win32; Bash backslash-newline only on POSIX.
+  const psAssign = antigravityPayload({ cwd: 'main', cmd: '$r = git commit -m x' });
+  assert.strictEqual(JSON.parse(runGuard(psAssign, envFor({}), () => {}, 'win32')).decision, 'deny');
+  assert.strictEqual(runGuard(psAssign, envFor({}), () => {}, 'linux'), '');
+  const bashCont = antigravityPayload({ cwd: 'main', cmd: 'git \\\n  commit -m x' });
+  assert.strictEqual(JSON.parse(runGuard(bashCont, envFor({}), () => {}, 'linux')).decision, 'deny');
+  assert.strictEqual(runGuard(bashCont, envFor({}), () => {}, 'win32'), '');
+  // Subprocess run on the host platform, including the real-shaped Antigravity PreToolUse payload.
+  const hostCases = process.platform === 'win32' ? psCases : posixCases;
+  const failures = hostCases.map((c) => `${c.name}: not run`);
+  let next = 0;
+  const worker = async () => {
+    while (next < hostCases.length) {
+      const i = next++;
+      const c = hostCases[i];
+      try {
+        const r = await viaNodeAsync(antigravityPayload(c), envFor(c));
+        if (r.timedOut) throw new Error(`${c.name}: timed out`);
+        judgeAntigravity(c, r.stdout, r.stderr, r.status);
+        failures[i] = null;
+      } catch (e) {
+        failures[i] = e.message.split('\n')[0];
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(POOL, hostCases.length) }, worker));
+  assert.deepStrictEqual(failures.filter((f) => f !== null), []);
+  // Real-shaped payload (data precondition) through a real subprocess.
+  const realPayload = JSON.stringify({
+    conversationId: 'c',
+    workspacePaths: [R.main],
+    hookEventName: 'PreToolUse',
+    cwd: R.main,
+    toolCall: { id: 't1', name: 'run_command', args: { CommandLine: 'git commit -m x', WaitMsBeforeAsync: 500, toolSummary: 'commit' } },
+    stepIdx: 3,
+  });
+  const realRes = viaNode(realPayload, envFor({}));
+  assert.strictEqual(realRes.status, 0, realRes.stderr);
+  assert.strictEqual(realRes.stderr, '');
+  assert.deepStrictEqual(JSON.parse(realRes.stdout), {
+    decision: 'deny',
+    reason: 'guard: protected-branch: git commit on main is blocked; create a branch first',
+  });
+});
+
+test('guard.mjs (Antigravity): non-run_command allowed, read-only-role gap, and fail-open on unknown payloads', () => {
+  const env = envFor({});
+  // Any Antigravity tool other than run_command is allowed silently, even if args hold a blocked command.
+  for (const name of ['read_file', 'edit_file', 'write_file', 'search_web']) {
+    const p = JSON.stringify({
+      conversationId: 'c',
+      hookEventName: 'PreToolUse',
+      cwd: R.main,
+      toolCall: { id: 't1', name, args: { CommandLine: 'git commit -m x', Path: 'file.txt' } },
+      stepIdx: 1,
+    });
+    const r = viaNode(p, env);
+    assert.strictEqual(r.status, 0, name);
+    assert.strictEqual(r.stdout, '', `${name}: allow prints nothing`);
+    assert.strictEqual(r.stderr, '', `${name}: no stderr warning`);
+  }
+  // Read-only-role gap: denied under Claude Code (refuter on feature branch), allowed under Antigravity (no agent identity).
+  const claudeRefuter = viaNode(payload({ cwd: 'wt', agent: 'refuter', cmd: 'git commit -m x' }), env);
+  assert.strictEqual(JSON.parse(claudeRefuter.stdout).hookSpecificOutput.permissionDecision, 'deny');
+  const agyRefuter = viaNode(JSON.stringify({
+    conversationId: 'c',
+    hookEventName: 'PreToolUse',
+    cwd: R.wt,
+    agent_type: 'refuter',
+    toolCall: { id: 't1', name: 'run_command', args: { CommandLine: 'git commit -m x' } },
+    stepIdx: 1,
+  }), env);
+  assert.strictEqual(agyRefuter.status, 0);
+  assert.strictEqual(agyRefuter.stdout, '', 'read-only-role rule does not apply under Antigravity');
+  assert.strictEqual(agyRefuter.stderr, '');
+  // Missing args.CommandLine on run_command: fail open with one guard stderr line.
+  const noCmdLine = viaNode(JSON.stringify({
+    hookEventName: 'PreToolUse',
+    cwd: R.main,
+    toolCall: { id: 't1', name: 'run_command', args: {} },
+  }), env);
+  assert.strictEqual(noCmdLine.status, 0);
+  assert.strictEqual(noCmdLine.stdout, '');
+  assert.match(noCmdLine.stderr.trim(), /^guard: no toolCall\.args\.CommandLine.*allowed$/);
+  assert.strictEqual(noCmdLine.stderr.trim().split('\n').length, 1);
+  // Payloads of neither shape: fail open with one guard: ... allowed line on stderr.
+  for (const raw of ['{}', '{"foo":"bar"}', 'null', '[]', '{"toolCall":{}}']) {
+    const r = viaNode(raw, env);
+    assert.strictEqual(r.status, 0, raw);
+    assert.strictEqual(r.stdout, '', raw);
+    assert.match(r.stderr.trim(), /^guard: .*allowed$/, raw);
+    assert.strictEqual(r.stderr.trim().split('\n').length, 1, raw);
+  }
 });
 
 after(() => fs.rmSync(R.root, { recursive: true, force: true }));
+
+test('guard.mjs: under ORC_HEADLESS=1 an Antigravity ask is refused; a Claude Code ask and an interactive Antigravity ask are unchanged', () => {
+  const agy = JSON.stringify({ hookEventName: 'PreToolUse', cwd: R.wt, toolCall: { id: 't1', name: 'run_command', args: { CommandLine: 'git add -A' } } });
+  const claude = JSON.stringify({ hook_event_name: 'PreToolUse', cwd: R.wt, tool_name: 'Bash', tool_input: { command: 'git add -A' } });
+  const interactive = JSON.parse(runGuard(agy, {}, () => {}));
+  assert.strictEqual(interactive.decision, 'ask');
+  const headless = JSON.parse(runGuard(agy, { ORC_HEADLESS: '1' }, () => {}));
+  assert.strictEqual(headless.decision, 'deny');
+  assert.match(headless.reason, /^guard: broad-add: .* \(headless run: nobody can answer, so it is refused\)$/);
+  assert.strictEqual(JSON.parse(runGuard(claude, { ORC_HEADLESS: '1' }, () => {})).hookSpecificOutput.permissionDecision, 'ask', 'Claude Code already treats a headless ask as a deny');
+  // An allow stays silent and a deny keeps its reason.
+  const commit = JSON.stringify({ hookEventName: 'PreToolUse', cwd: R.wt, toolCall: { id: 't2', name: 'run_command', args: { CommandLine: 'git status' } } });
+  assert.strictEqual(runGuard(commit, { ORC_HEADLESS: '1' }, () => {}), '');
+});
+
+test('guard.mjs: ~ is USERPROFILE on Windows and HOME elsewhere, when the two differ', () => {
+  // R.root holds the repo on main; the other home holds no repo, so following it would find no branch and allow.
+  const otherHome = fs.mkdtempSync(path.join(os.tmpdir(), 'orc-guard-otherhome-'));
+  const env = process.platform === 'win32' ? { USERPROFILE: R.root, HOME: otherHome } : { HOME: R.root, USERPROFILE: otherHome };
+  for (const cmd of ['cd ~/repo && git commit -m x', 'git -C ~/repo commit -m x']) {
+    const out = runGuard(JSON.stringify({ hook_event_name: 'PreToolUse', cwd: R.wt, tool_name: 'Bash', tool_input: { command: cmd } }), env, () => {});
+    assert.notStrictEqual(out, '', `${cmd}: expected a deny`);
+    assert.strictEqual(JSON.parse(out).hookSpecificOutput.permissionDecision, 'deny', cmd);
+    assert.match(JSON.parse(out).hookSpecificOutput.permissionDecisionReason, /commit on main/, cmd);
+  }
+  fs.rmSync(otherHome, { recursive: true, force: true });
+});
