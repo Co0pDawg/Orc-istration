@@ -12,10 +12,19 @@ Sprint mode overrides the lite modes (`Orc orchestration: lite`, `Orc review: li
 
 **Bug hunt.** When the job is to find and fix bugs in code that already exists, rather than to build something ("a bug hunt sprint", "60 minutes to fix this legacy app", or a brief that hands over a repo and tickets), follow [`sprint/bug-hunt.md`](sprint/bug-hunt.md) with this file: it says what it replaces here. When a brief asks for both, ask which matters more.
 
+## The project folder (before the clock)
+
+Settle where the sprint lives before noting the start time, so the user sees its files and nothing else:
+
+- **A folder the user named or opened for the sprint** is the project folder, also when it is already a repo (an exercise folder on an interviewer's machine).
+- **A new build started anywhere else,** such as from a session in an unrelated repo, gets a new folder with its own git repository, beside the user's other projects and outside that repo. Ask where when no place is obvious.
+- **Work on an existing code base** uses that repo; when it is the user's own, a separate checkout of it.
+- **When the user's app shows files per project,** add the folder there (in Orca, with its CLI: `repo add --path <folder>`) and ask the user to open a session in it. Give them the line to paste: the minutes, the task and any brief. That session runs the sprint and starts the clock; this one stops. When they would rather stay, or cannot move, run it from here with full paths and tell them where the files are.
+
 ## Start (the first minutes)
 
 1. Note the start time and the deadline (12-hour clock). Every status line to the user carries the elapsed time, for example `[12/45 min]`.
-2. Give the sprint its own project folder, so the user sees its files and nothing else. A new build gets its own git repository in a new folder, never inside the repo the session happens to be in; work on an existing code base uses that repo, in its own checkout when it is the user's. When the user's app shows files per project, add the folder there before the clock starts and run the sprint from a session opened in it (in Orca, with its CLI: `repo add --path <folder>`). When the session cannot move, say so and give the path. Then create a branch (never `main` or `develop`). Create `sprint-events.json` at the project root (see "The events file" below).
+2. Create a branch (never `main` or `develop`). Create `sprint-events.json` at the project root (see "The events file" below).
 3. Say who does the work, in one or two lines, before any question or build: which model builds (the orchestrator inline, or a builder), which model reviews, and why. When `routing` in the shared `config.json` puts another tool first for a role, name that tool and, unless it is the sprint's reviewer, say the sprint is not using it, because sprint roles run in-session (see "Waived for the sprint"), so the user can ask for it. Say it again when a role changes hands mid-sprint.
 4. Run Discover (below), or take the given brief.
 5. Then restate the goal in one sentence and the demo you will show at the end. The sprint delivers a package, not only a build: the working app plus whatever polish the clock allows (see "Leftover time" below).
