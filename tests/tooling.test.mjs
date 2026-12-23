@@ -687,7 +687,7 @@ test('costlog counts REWORK rounds and first-pass ACCEPT from the cards\' verdic
   assert.match(md, /\| imp-i6 \| Widget docs \| builder \| 0 \| 1000 \|  \|  \|  \|/);
   assert.match(md, /\| imp-i7 \| Widget audit \| .* \| REWORK \|/);
   assert.match(md, /^- REWORK rounds: 4 - TODO check: 2 progress line\(s\) with an unread verdict word$/m);
-  assert.match(md, /^- First-pass ACCEPT: 2 of 5 tasks - TODO check/m);
+  assert.match(md, /^- First-pass ACCEPT: 1 of 4 tasks - TODO check/m);
   assert.match(md, /^- Refuter must-fixes: TODO /m);
   assert.match(md, /^- SPEC VS INTENT entries: TODO /m);
   assert.match(md, /^- Escaped defects: TODO /m);

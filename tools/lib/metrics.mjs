@@ -617,35 +617,45 @@ function agentSuccess(type, as) {
   return '';
 }
 
+// A list that is absent, or holds only objects: anything else would break the reports that read it.
+const objects = (x) => x === undefined || (Array.isArray(x) && x.every((v) => v !== null && typeof v === 'object'));
+
 export function loadRuns(dir) {
   if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error(`metrics: no metrics folder at ${dir}`);
-  const runs = readReports(dir).filter((r) => r.schemaVersion === SCHEMA_VERSION && r.startedUtc);
+  const runs = readReports(dir).filter((r) => r.schemaVersion === SCHEMA_VERSION && r.startedUtc && objects(r.agents) && objects(r.childRuns));
   const parentOf = {};
-  for (const r of runs) for (const c of r.childRuns ?? []) if (c.runId) parentOf[c.runId] = r.runId;
+  // Two captures of one window can list each other: the second link would leave both nested and neither counted.
+  const isUnder = (id, ancestor) => {
+    for (let at = id; at; at = parentOf[at]) if (at === ancestor) return true;
+    return false;
+  };
+  for (const r of runs) for (const c of r.childRuns ?? []) if (c.runId && !isUnder(r.runId, c.runId)) parentOf[c.runId] = r.runId;
   for (const r of runs) r.nestedIn = parentOf[r.runId] ?? null;
   return runs;
 }
 
 // Overlapping capture windows of one session each hold the same agent, so one record per `${sessionId}:${agentId}`
-// is kept: the fullest window's. An agent tagged with a childRunId is taken from the child's own report, when that
-// report is among `runs`.
+// is kept: the fullest window's. An agent tagged with a childRunId is taken from the child's own report when that
+// holds it, else from the tagged copy.
 export function uniqueAgents(runs) {
   const kept = new Map();
+  const tagged = new Map();
   const loose = [];
   const loaded = new Set(runs.map((r) => r.runId));
   for (const r of runs) {
     for (const a of r.agents ?? []) {
-      if (a.childRunId && loaded.has(a.childRunId)) continue;
       const rec = { ...a, runId: r.runId };
       if (!r.sessionId || !a.agentId) {
-        loose.push(rec);
+        if (!a.childRunId || !loaded.has(a.childRunId)) loose.push(rec);
         continue;
       }
+      const into = a.childRunId ? tagged : kept;
       const key = `${r.sessionId}:${a.agentId}`;
-      const prev = kept.get(key);
-      if (!prev || (a.tokens?.context ?? 0) > (prev.tokens?.context ?? 0)) kept.set(key, rec);
+      const prev = into.get(key);
+      if (!prev || (a.tokens?.context ?? 0) > (prev.tokens?.context ?? 0)) into.set(key, rec);
     }
   }
+  for (const [key, rec] of tagged) if (!kept.has(key)) kept.set(key, rec);
   return [...kept.values(), ...loose];
 }
 

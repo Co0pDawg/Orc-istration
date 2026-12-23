@@ -58,7 +58,7 @@ export function parseTokens(cell = '') {
     rest = rest.slice(m[0].length);
   } while (/^\+\s*~?\s*\d/.test(rest) && (rest = rest.replace(/^\+\s*/, '')));
   // A resumed agent's running total holds tokens another row already counts.
-  if (/^\(?cumulative\b/i.test(rest)) return { kind: 'unparsed' };
+  if (/^(?:cumulative\b|\((?![^)]*\b(?:delta|not)\b)[^)\d]*\bcumulative\b)/i.test(rest)) return { kind: 'unparsed' };
   return { kind: 'number', n: Math.round(n) };
 }
 
@@ -151,7 +151,7 @@ const LOOP_LINES = [
 ];
 
 // `none known; the in-game check has not run`: a check that is still to come or was skipped, so the line is not a zero.
-const PENDING = /\b(?:pending|awaiting|not yet|yet to|still to)\b|(?:\b(?:not|never)|n't)(?:\s+(?:yet|been))*\s+(?:run|ran|started|happened|done|tested|checked|performed)\b|\b(?:review|check|test)\s+(?:was\s+)?skipped\b|\bnothing\s+(?:(?:has\s+)?been\s+|was\s+)?run\b|\bno\b[^.;,]*\b(?:review|check|test)\s+yet\b/i;
+const PENDING = /\b(?:pending|awaiting|not yet|yet to|still to)\b|(?:\b(?:not|never)|n't)(?:\s+(?:yet|been))*\s+(?:run|ran|started|happened|done|tested|checked|performed)\b|\b(?:review|check|test)s?\s+(?:(?:was|were)\s+)?skipped\b|\bskipped\b[^.;,]*\b(?:review|check|test)s?\b|\bnothing\s+(?:(?:has\s+)?been\s+|was\s+)?run\b|\bno\b[^.;,]*\b(?:review|check|test)\s+yet\b/i;
 
 const count = (v) => {
   const m = /^(\d+)\b/.exec(v);
@@ -396,7 +396,7 @@ export function statsReport({ logs: logsDir, board: boardSource, metrics: metric
     ['Cost logs', costLogs.readable ? String(logs.length) : 'skipped: no folder (--logs)', costLogs.readable ? skippedText([[costLogs.other, 'not a cost log'], [costLogs.unreadable, 'unreadable'], undatedNote(costLogs.undated)]) : 'n/a'],
     ['Board export', board.data ? `${bstats.keptSessions} of ${bstats.sessions} sessions` : `skipped: ${board.skip}`, board.data ? skippedText([undatedNote(bstats.undated)]) : 'n/a'],
     ['Review run logs', reviews.readable ? String(reviews.files.length) : 'skipped: no folder (--reviews)', reviews.readable ? skippedText([[reviews.other, 'not a run log'], [reviews.unreadable, 'unreadable'], undatedNote(reviews.undated)]) : 'n/a'],
-    ['Metrics reports', metrics.readable ? String(metrics.runs.length) : 'skipped: no folder (--metrics)', metrics.readable ? skippedText([[metrics.files - metrics.runs.length, 'not a schema-1 run report']]) : 'n/a'],
+    ['Metrics reports', metrics.readable ? String(metrics.runs.length) : 'skipped: no folder (--metrics)', metrics.readable ? skippedText([[metrics.files - metrics.runs.length, 'not a readable schema-1 run report']]) : 'n/a'],
   ]);
   const left = [costLogs.readable && `${costLogs.filtered} cost log(s)`, bstats && `${bstats.sessions - bstats.keptSessions - bstats.undated} board session(s)`, reviews.readable && `${reviews.filtered} review log(s)`].filter(Boolean);
   if (filters.length) L.push(`Left out by the filters: ${left.join(', ') || 'nothing'}. Metrics reports are not filtered.`, '');

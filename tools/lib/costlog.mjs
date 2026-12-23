@@ -109,13 +109,15 @@ export function costlog(data, sessionId) {
   let tokenSum = 0;
   let tokensKnown = cards.length > 0;
   const verdictsByCard = [];
+  const firstVerdicts = []; // of the cards with no unread line before it
   let unreadLines = 0;
   for (const [id, c] of cards) {
     const n = rows.filter((r) => r.card === id).length;
     const stages = Array.isArray(c.stages) ? c.stages.map((s) => `${s.label}: ${s.state}`).join(', ') : '';
-    const { verdicts, unread } = readVerdicts(c);
+    const { verdicts, unread, unreadFirst } = readVerdicts(c);
     unreadLines += unread;
     if (verdicts.length) verdictsByCard.push(verdicts);
+    if (verdicts.length && !unreadFirst) firstVerdicts.push(verdicts[0]);
     if (typeof c.tokens === 'number') tokenSum += c.tokens;
     else tokensKnown = false;
     out.push(`| ${cell(id)} | ${cell(c.title)} | ${cell(c.agent ?? '')} | ${n} | ${c.tokens ?? 'TODO'} | ${cell(c.commit ?? '')} | ${cell(stages)} | ${verdicts.join(', ')} |`);
@@ -126,7 +128,7 @@ export function costlog(data, sessionId) {
   // No verdict line on any card means the board does not hold these counts: TODO, never 0.
   const noVerdicts = 'TODO (no card progress line starts with "verdict")';
   const reworkRounds = verdictsByCard.length ? verdictsByCard.flat().filter((v) => v === 'REWORK').length : noVerdicts;
-  const firstPass = verdictsByCard.length ? `${verdictsByCard.filter((v) => v[0] === 'ACCEPT').length} of ${verdictsByCard.length} tasks` : noVerdicts;
+  const firstPass = firstVerdicts.length ? `${firstVerdicts.filter((v) => v === 'ACCEPT').length} of ${firstVerdicts.length} tasks` : verdictsByCard.length ? 'TODO' : noVerdicts;
   out.push('', '## Totals', '');
   out.push(`- Tokens: ${tokensKnown ? tokenSum : 'TODO'} (sum of card tokens${tokensKnown ? '' : '; a card has no numeric tokens'})`);
   out.push(`- Wall clock: ${mins} min across ${rows.length} dispatch(es)${open ? `; ${open} without an end event (TODO)` : ''}`);

@@ -10,7 +10,7 @@ import { isolateHome } from './helpers.mjs';
 import { main } from '../tools/orc.mjs';
 import { statsFilter, parseTokens, resultStatus, engineOf, roleOf, parseLoopSignal, parseCostLog, boardStats, readBoard, verdictCounts, coldRead, foundByClass, statsReport } from '../tools/lib/stats.mjs';
 import { cardVerdicts, costlog } from '../tools/lib/costlog.mjs';
-import { uniqueAgents } from '../tools/lib/metrics.mjs';
+import { loadRuns, uniqueAgents } from '../tools/lib/metrics.mjs';
 
 isolateHome();
 const tempDir = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `orc-stats-${name}-`));
@@ -185,6 +185,11 @@ test('parseTokens reads every Tokens cell form and counts the rest as unparsed, 
   assert.deepStrictEqual(parseTokens('300K'), { kind: 'number', n: 300000 });
   assert.deepStrictEqual(parseTokens('1.25M'), { kind: 'number', n: 1250000 });
   assert.deepStrictEqual(parseTokens('~700k (120k+97k)'), { kind: 'number', n: 700000 }, 'a note after the figure');
+  assert.deepStrictEqual(parseTokens('42k + 86k + ~1.5k'), { kind: 'number', n: 129500 }, 'a sum');
+  assert.deepStrictEqual(parseTokens('27,423 (300,699 cumulative)'), { kind: 'number', n: 27423 }, 'a delta with the running total noted');
+  assert.deepStrictEqual(parseTokens('27,423 (delta, not cumulative)'), { kind: 'number', n: 27423 });
+  assert.deepStrictEqual(parseTokens("9,000 (in row 5's total)"), { kind: 'in-row' });
+  for (const total of ['300k cumulative', '387,732 (exact, cumulative)', '12k (cumulative)', '1k + 2k cumulative']) assert.deepStrictEqual(parseTokens(total), { kind: 'unparsed' }, total);
   assert.deepStrictEqual(parseTokens('n/a'), { kind: 'none' });
   assert.deepStrictEqual(parseTokens('see card'), { kind: 'card' });
   assert.deepStrictEqual(parseTokens('(in 3)'), { kind: 'in-row' });
@@ -260,7 +265,7 @@ test('parseLoopSignal reads v2 lines and escape sub-bullets; an unparsed value s
   assert.equal(lines(['- Escaped defects: none']).escapeClass, 'none');
   assert.equal(lines(['- Escaped defects: not yet known (no second review)']).escapeClass, 'not yet known');
   assert.equal(lines(['- Escaped defects: none so far; the in-game check has not run']).escapeClass, 'not yet known');
-  for (const v of ['none known; the boot test has not run', 'none known; nothing run in game.', 'none known; not yet run in game', 'none known; in-game check pending', 'none - second review skipped, no in-game check yet', 'none - in-game check not performed', "none; the second review hasn't run"]) {
+  for (const v of ['none known; the boot test has not run', 'none known; nothing run in game.', 'none known; not yet run in game', 'none known; in-game check pending', 'none - second review skipped, no in-game check yet', 'none - in-game check not performed', 'none - skipped the second review', '0 - in-game checks were skipped', "none; the second review hasn't run"]) {
     const l = lines([`- Escaped defects: ${v}`]);
     assert.deepStrictEqual([l.escapeClass, l.escaped], ['not yet known', null], v);
   }
@@ -375,7 +380,7 @@ test('a costlog draft reads back: the board Result form, and a note when a verdi
   const draft = costlog({ sessions: { '2026-12-01-acme': session }, cards: { c: { session: '2026-12-01-acme', title: 'Build', progress: [{ text: 'refuter REWORK' }, { text: 'verdict ACCEPT' }] } } }, '2026-12-01-acme');
   const log = parseCostLog(draft);
   assert.deepStrictEqual([log.isCostLog, log.unparsedRows, log.rows.map((r) => [r.role, r.result])], [true, 0, [['builder', 'DONE']]]);
-  assert.match(draft, /^- First-pass ACCEPT: 1 of 1 tasks - TODO check: 1 progress line\(s\) with an unread verdict word$/m);
+  assert.match(draft, /^- First-pass ACCEPT: TODO - TODO check: 1 progress line\(s\) with an unread verdict word$/m);
 });
 
 test('uniqueAgents takes a nested agent from its child report, and keeps it when that report is not loaded', () => {
@@ -383,6 +388,14 @@ test('uniqueAgents takes a nested agent from its child report, and keeps it when
   const parent = { runId: 'parent', sessionId: 's', agents: [a] };
   assert.equal(uniqueAgents([parent]).length, 1);
   assert.deepStrictEqual(uniqueAgents([parent, { runId: 'child', sessionId: 's', agents: [{ agentId: 'x', tokens: { context: 5 } }] }]).map((r) => r.runId), ['child']);
+  // Two captures of one window list each other as children: each agent still counts once, and one run stays on top.
+  const dir = tempDir('cycle');
+  const run = (runId, child) => JSON.stringify({ schemaVersion: 1, runId, startedUtc: '2026-12-02T10:00:00Z', sessionId: 's', childRuns: [{ runId: child }], agents: [{ agentId: 'x', childRunId: child }, { agentId: 'y', childRunId: child }] });
+  write(dir, { 'a.json': run('a', 'b'), 'b.json': run('b', 'a'), 'bad.json': JSON.stringify({ schemaVersion: 1, runId: 'bad', startedUtc: '2026-12-02T10:00:00Z', agents: [null] }) });
+  const runs = loadRuns(dir);
+  assert.equal(runs.length, 2, 'a report whose agents are not objects is left out');
+  assert.equal(runs.filter((r) => !r.nestedIn).length, 1);
+  assert.deepStrictEqual(uniqueAgents(runs).map((r) => r.agentId).sort(), ['x', 'y']);
 });
 
 test('statsReport names what it left out: parser warnings, agents with no token count, unread rows and lines', () => {
@@ -451,7 +464,7 @@ test('stats prints every section in order from all four sources, with the counts
   assert.match(md, /^\| Cost logs \| 3 \| 1 \(1 not a cost log\) \|$/m);
   assert.match(md, /^\| Board export \| 2 of 4 sessions \| 1 \(1 with no leading date while --since or --until is set\) \|$/m);
   assert.match(md, /^\| Review run logs \| 3 \| 2 \(1 not a run log, 1 with no leading date while --since or --until is set\) \|$/m);
-  assert.match(md, /^\| Metrics reports \| 2 \| 1 \(1 not a schema-1 run report\) \|$/m);
+  assert.match(md, /^\| Metrics reports \| 2 \| 1 \(1 not a readable schema-1 run report\) \|$/m);
   assert.match(md, /Left out by the filters: 1 cost log\(s\), 1 board session\(s\), 0 review log\(s\)\. Metrics reports are not filtered\./);
 
   // Dispatch rows: the old log is filtered out; the per-card-only log adds none.
