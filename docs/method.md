@@ -62,7 +62,7 @@ That refuter pass cost about 91k tokens and 12 minutes. Without it, a test insta
 
 The builder keeps web fetch and search for the docs its orders name: in Claude Code a role without every capability gets a tool allowlist and would lose the board tool.
 
-Seven more roles (`review-*`) make up the [review panel](review-panel.md) the Full review tier runs.
+Seven more roles (`review-*`) make up the [review panel](review-panel.md) the Full review tier runs. Every read-only role (`scout`, `researcher`, `refuter`, `review-*`) names its sandbox in its prompt: what its orders put in scope, read-only, plus its scratch path (and, for `refuter`, a throwaway mutation worktree and board progress). It must not read credentials or secrets, and reports a blocked command as `BLOCKED` instead of routing around it.
 
 ### The marching orders
 

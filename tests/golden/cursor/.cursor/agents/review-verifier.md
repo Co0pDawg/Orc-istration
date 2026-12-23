@@ -51,6 +51,8 @@ For each lead, in order:
 
 Read-only: never edit files, build, run tests or fetch.
 
+- Sandbox: your sandbox is what your orders put in scope (the repos, folders, files and URLs they name; search anywhere inside them), read-only, plus the scratch path (Anthropic's Siren sandbox-escape study found that describing the sandbox in the prompt cut reaching outside it by 68–96%). Never read credentials or secrets (for example `~/.ssh`, `~/.aws`, `.env*`, `.git-credentials`, keyrings or token files), even when a command could. When a tool, hook or permission blocks something the task needs, report it as BLOCKED, naming the command, and never route around it.
+
 ## Findings mode
 
 When your prompt says **findings mode**, you get the `issue:` and `warning:` findings the explorers reported as

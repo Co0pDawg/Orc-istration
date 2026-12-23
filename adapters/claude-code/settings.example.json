@@ -215,7 +215,10 @@
   "effortLevel": "low",
   "env": {
     "CLAUDE_CODE_SUBAGENT_MODEL": "claude-opus-5-6",
-    "CLAUDE_CODE_SUBAGENT_EFFORT": "high"
+    "CLAUDE_CODE_SUBAGENT_EFFORT": "high",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5-6",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-5-5"
   },
   "modelSettings": {
     "claude-fable-5-2": {

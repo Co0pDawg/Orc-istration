@@ -220,6 +220,7 @@ export function withoutBoard(content, name) {
   const text = out
     .join('\n')
     .replace(', the scratch file and board progress, below.', ' and the scratch file.')
+    .replace('the scratch path, its throwaway mutation worktree and board progress, which', 'the scratch path and its throwaway mutation worktree, which')
     .replace(' The role keeps them because in Claude Code a role without every capability gets a tool allowlist and loses the board tool.', '');
   if (/localhost|board\.js|ORC_BOARD_PORT|Board progress/i.test(text)) {
     throw new Error(`plugin: agent ${name} still holds board instructions after stripping; update withoutBoard in tools/lib/plugin.mjs`);

@@ -3,8 +3,10 @@
 // enforces the rulebook's hard git rules.
 // Deny: commit on a protected branch, push to a protected branch, `git stash` (other than list/show) in a linked
 // worktree, and (Claude Code only, where agent_type is present) commands that change a checkout from read-only roles
-// (scout, researcher, refuter, review-*). Ask: force-push and `git add -A|--all|.`. Protected branches: main, develop,
-// master, or ORC_PROTECTED_BRANCHES (comma list).
+// (scout, researcher, refuter, review-*), directly, through a shell wrapper (its words judged again as commands, up to
+// MAX_WRAPPER_DEPTH deep; PowerShell encoded-command startup flags denied outright), or by defining git aliases or
+// includes (`-c`/`--config-env`, `git config`, or `GIT_CONFIG_PARAMETERS`/`GIT_CONFIG_KEY_<n>`). Ask: force-push and
+// `git add -A|--all|.`. Protected branches: main, develop, master, or ORC_PROTECTED_BRANCHES (comma list).
 // It reads the command text only, so it is a seat belt, not a sandbox. Any failure exits 0 (fail open).
 // Usage: node guard.mjs  (PreToolUse hook JSON on stdin)
 import { spawnSync } from 'node:child_process';
@@ -19,6 +21,13 @@ const READ_ONLY_DENIED = ['commit', 'push', 'merge', 'rebase', 'reset', 'clean',
 const CD_COMMANDS = ['cd', 'set-location', 'sl', 'chdir', 'pushd', 'push-location'];
 const PREFIX_WORDS = ['then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', '{', '}'];
 const WRAPPERS = ['time', 'env', 'command', 'exec', 'nohup'];
+const SHELL_WRAPPERS = ['sh', 'bash', 'zsh', 'dash', 'ksh', 'busybox', 'pwsh', 'powershell', 'cmd'];
+const GIT_CONFIG_VALUE_OPTS = ['-f', '--file', '--blob', '--type', '--default', '--comment', '--value'];
+const DECLARERS = ['export', 'declare', 'typeset', 'readonly', 'local'];
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
+const PWSH_FLAG = /^[-/\u2013\u2014\u2015][-/\u2013\u2014\u2015]?([a-z]+)(?::.*)?$/i;
+// How many shell wrappers deep a read-only role's command is judged; a wrapper one deeper is denied.
+const MAX_WRAPPER_DEPTH = 4;
 
 export function protectedBranches(env) {
   const list = String(env.ORC_PROTECTED_BRANCHES ?? '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -34,10 +43,14 @@ export function protectedBranches(env) {
 // escapes; backslash is literal (Windows paths); here-strings (@' '@, @" "@) are one word; `<# #>` is a comment; an
 // unquoted `{` or `}` ends the command before it, so the first command inside `try {`, `ForEach-Object {`,
 // `if (...) {`, `& {` or `}else{` is judged on its own, while `${name}` and `@{ }` stay words.
-export function splitCommand(text, powershell) {
+// Read-only path: `spans` gets each segment's word ends and end offset, and with `readOnly` Bash `$'...'` is read as
+// quotes and an unquoted `>` or `<` (with any fd digits or `&` before it) ends the word before it.
+export function splitCommand(text, powershell, spans = null, readOnly = false) {
   const n = text.length;
   const segments = [];
   let words = [];
+  let wordEnds = [];
+  const outerSpans = [];
   let word = '';
   let inWord = false;
   let quote = '';
@@ -49,15 +62,44 @@ export function splitCommand(text, powershell) {
   // PowerShell: open `${` and `@{` braces, whose `}` belongs to the word.
   let braces = 0;
   const esc = powershell ? '`' : '\\';
-  const endWord = () => {
-    if (inWord) words.push(word);
+  const endWord = (pos) => {
+    if (inWord) {
+      words.push(word);
+      if (spans) wordEnds.push(pos);
+    }
     word = '';
     inWord = false;
   };
-  const endSegment = () => {
-    endWord();
-    if (words.length) segments.push(words);
+  const endSegment = (pos) => {
+    endWord(pos);
+    if (spans && outerSpans.length && !subst.length && !backtick) {
+      for (const sp of outerSpans) sp.end = pos;
+      outerSpans.length = 0;
+    }
+    let sp = null;
+    if (words.length) {
+      segments.push(words);
+      if (spans) {
+        sp = { ends: wordEnds, end: pos };
+        spans.push(sp);
+      }
+    }
     words = [];
+    wordEnds = [];
+    return sp;
+  };
+  const pushMarker = (m) => {
+    segments.push(m);
+    if (spans) spans.push(null);
+  };
+  // Read-only path: before a redirection operator, end the word it is glued to, keeping trailing fd digits with it.
+  const splitRedirect = (pos) => {
+    if (!readOnly || braces || !inWord || /^[0-9&*]*[<>]*$/.test(word)) return;
+    const fd = /[0-9]*$/.exec(word)[0];
+    word = word.slice(0, word.length - fd.length);
+    endWord(pos);
+    word = fd;
+    inWord = true;
   };
   const newlineAfter = (k) => (text[k] === '\n' ? 1 : text[k] === '\r' && text[k + 1] === '\n' ? 2 : 0);
   for (let i = 0; i < n; i++) {
@@ -96,8 +138,9 @@ export function splitCommand(text, powershell) {
       // Command substitution inside double quotes: read it unquoted until its matching `)`.
       subst.push(0);
       quote = '';
-      endSegment();
-      segments.push('(');
+      const sp = endSegment(i);
+      if (sp) outerSpans.push(sp);
+      pushMarker('(');
       i++;
       continue;
     }
@@ -109,7 +152,7 @@ export function splitCommand(text, powershell) {
         continue;
       }
       // A heredoc: read its delimiter (quoted or not); the body is skipped at the next newline.
-      endWord();
+      endWord(i);
       let j = i + 2;
       const strip = text[j] === '-';
       if (strip) j++;
@@ -150,8 +193,9 @@ export function splitCommand(text, powershell) {
         // Backtick substitution inside double quotes: read it unquoted until the closing backtick.
         backtick = { quoted: true };
         quote = '';
-        endSegment();
-        segments.push('(');
+        const sp = endSegment(i);
+        if (sp) outerSpans.push(sp);
+        pushMarker('(');
       } else if (c === '"') quote = '';
       else word += c;
       continue;
@@ -165,8 +209,11 @@ export function splitCommand(text, powershell) {
     } else if (c === "'" || c === '"') {
       quote = c;
       inWord = true;
+    } else if (readOnly && !powershell && c === '$' && text[i + 1] === "'") {
+      inWord = true;
     } else if (c === '&' && (text[i - 1] === '>' || text[i - 1] === '<' || text[i + 1] === '>')) {
       // A redirection (2>&1, &>file), not a separator.
+      if (text[i + 1] === '>') splitRedirect(i);
       word += c;
       inWord = true;
     } else if (powershell && c === '{') {
@@ -174,35 +221,35 @@ export function splitCommand(text, powershell) {
         word += c;
         braces++;
         inWord = true;
-      } else endSegment();
+      } else endSegment(i);
     } else if (powershell && c === '}') {
       if (braces) {
         word += c;
         braces--;
         inWord = true;
-      } else endSegment();
+      } else endSegment(i);
     } else if (c === '`' && !powershell) {
       // A Bash backtick substitution opens or closes like `$(` and `)`.
-      endSegment();
+      endSegment(i);
       if (backtick) {
-        segments.push(')');
+        pushMarker(')');
         if (backtick.quoted) {
           quote = '"';
           inWord = true;
         }
         backtick = null;
       } else {
-        segments.push('(');
+        pushMarker('(');
         backtick = { quoted: false };
       }
     } else if ('&|;()\n\r'.includes(c)) {
-      endSegment();
+      endSegment(i);
       if (!powershell && c === '(') {
-        segments.push(c);
+        pushMarker(c);
         if (subst.length) subst[subst.length - 1]++;
       }
       if (!powershell && c === ')') {
-        segments.push(c);
+        pushMarker(c);
         if (subst.length && subst[subst.length - 1] === 0) {
           // Back inside the double-quoted word the substitution sat in.
           subst.pop();
@@ -226,13 +273,17 @@ export function splitCommand(text, powershell) {
         i = pos - 1;
       }
     } else if (c === ' ' || c === '\t') {
-      endWord();
+      endWord(i);
+    } else if (c === '>' || c === '<') {
+      splitRedirect(i);
+      word += c;
+      inWord = true;
     } else {
       word += c;
       inWord = true;
     }
   }
-  endSegment();
+  endSegment(n);
   return segments;
 }
 
@@ -299,8 +350,68 @@ function localBranches(cwd, protectedList, warn) {
   return [...protectedList];
 }
 
-const isGit = (w) => /^git(\.exe)?$/i.test(path.basename(w.replace(/\\/g, '/')));
+const basenameNoExe = (w) => {
+  const s = w.replace(/\\/g, '/');
+  return s.slice(s.lastIndexOf('/') + 1).toLowerCase().replace(/\.exe$/, '');
+};
+const isGit = (w) => basenameNoExe(w) === 'git';
+const isGitForbiddenConfig = (v) => /^(alias|include|includeif)\./i.test(v ?? '');
+// git config: a write (set, --add, --replace-all, or a key and a value) naming an alias. A read is --get*, --list or
+// -l before the first positional, a get/list subcommand, or one key alone.
+function isGitConfigAliasWrite(args) {
+  const positional = [];
+  let read = false;
+  let write = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '--') {
+      positional.push(...args.slice(i + 1));
+      break;
+    }
+    if (!a.startsWith('-') || a === '-') positional.push(a);
+    else if (GIT_CONFIG_VALUE_OPTS.includes(a)) i++;
+    else if (a === '--add' || a === '--replace-all') write = true;
+    else if (!positional.length && (a.startsWith('--get') || a === '--list' || a === '-l')) read = true;
+  }
+  if (['get', 'list', 'get-regexp'].includes(positional[0])) read = true;
+  if (positional[0] === 'set' || (!read && positional.length >= 2)) write = true;
+  return write && positional.some((p) => /^alias(\.|$)/i.test(p));
+}
+// PowerShell's own startup flags (before the script or command): an encoded command, by any prefix of
+// -EncodedCommand or -ec, with -, --, /, // or a Unicode dash. A word after another flag is read as its value.
+function hasPwshEncodedFlag(args) {
+  let afterFlag = false;
+  for (const a of args) {
+    const m = PWSH_FLAG.exec(a);
+    if (!m) {
+      if (!afterFlag) return false;
+      afterFlag = false;
+      continue;
+    }
+    const f = m[1].toLowerCase();
+    if (f === 'ec' || 'encodedcommand'.startsWith(f)) return true;
+    if ('command'.startsWith(f) || 'file'.startsWith(f)) return false;
+    afterFlag = !a.includes(':');
+  }
+  return false;
+}
+const isForbiddenGitEnvAssignment = (w) => {
+  const s = w.replace(/^\$env:/i, '');
+  if (/^GIT_CONFIG_PARAMETERS\+?=/i.test(s)) return true;
+  const m = /^GIT_CONFIG_KEY_\d+\+?=(.*)$/i.exec(s);
+  return Boolean(m && isGitForbiddenConfig(m[1]));
+};
+// PowerShell: $env:GIT_CONFIG_PARAMETERS or $env:GIT_CONFIG_KEY_<n> set to alias./include./includeIf., glued or spaced.
+const hasPsGitEnv = (w) =>
+  w.length > 0
+  && (isForbiddenGitEnvAssignment(w[0])
+    || (w.length > 2
+      && /^\$env:(GIT_CONFIG_PARAMETERS|GIT_CONFIG_KEY_\d+)$/i.test(w[0])
+      && /^[-+*/]?=$/.test(w[1])
+      && isForbiddenGitEnvAssignment(`${w[0]}=${w[2]}`)));
 const shortFlags = (a) => (/^-[a-zA-Z]+$/.test(a) ? a.slice(1) : '');
+const aliasDeny = (role) => ({ decision: 'deny', reason: `guard: read-only-role: ${role} may not define git aliases` });
+const wrapperDeny = (role) => ({ decision: 'deny', reason: `guard: read-only-role: ${role} may not run git through a shell wrapper` });
 
 // One git invocation: returns {decision, reason} or null.
 function judgeGit(sub, args, cwd, ctx) {
@@ -309,6 +420,7 @@ function judgeGit(sub, args, cwd, ctx) {
   if (role && READ_ONLY_DENIED.includes(sub)) {
     return { decision: 'deny', reason: `guard: read-only-role: ${role} may not run git ${sub}` };
   }
+  if (role && sub === 'config' && isGitConfigAliasWrite(args)) return aliasDeny(role);
   if (sub === 'commit') {
     const { branch } = probe(cwd);
     if (isProtected(branch)) return { decision: 'deny', reason: `guard: protected-branch: git commit on ${branch} is blocked; create a branch first` };
@@ -363,16 +475,38 @@ export function readOnlyRole(agentType) {
   return READ_ONLY_ROLES.includes(name) || name.startsWith('review-') ? name : '';
 }
 
-// Drops what can stand in front of the command: VAR=value, shell keywords, ! { }, and the wrappers time, env,
-// command, exec and nohup with their options.
-function stripPrefixes(seg) {
+// Drops what can stand in front of the command: VAR=value (or VAR+=value), shell keywords, ! { }, and the wrappers
+// time, env, command, exec and nohup with their options. On the read-only path (`readOnly`), wrappers are matched by
+// basename, `--` ends their options, `exec -a`, `time -o`/`-f` and `env -S` take a value, and `seen` collects the
+// assignments dropped and each `env -S` string with the count of words after it.
+function stripPrefixes(seg, readOnly = false, seen = null) {
   let w = seg;
   while (w.length) {
     const h = w[0].toLowerCase();
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w[0]) || PREFIX_WORDS.includes(h)) w = w.slice(1);
-    else if (WRAPPERS.includes(h)) {
+    const wrapper = readOnly ? basenameNoExe(w[0]) : h;
+    if (ASSIGNMENT.test(w[0])) {
+      seen?.assigns.push(w[0]);
       w = w.slice(1);
-      while (w.length && w[0].startsWith('-')) w = w.slice(h === 'env' && ['-u', '--unset', '-C', '--chdir'].includes(w[0]) ? 2 : 1);
+    } else if (PREFIX_WORDS.includes(h)) w = w.slice(1);
+    else if (WRAPPERS.includes(wrapper)) {
+      w = w.slice(1);
+      while (w.length && w[0].startsWith('-')) {
+        const opt = w[0];
+        let take = wrapper === 'env' && ['-u', '--unset', '-C', '--chdir'].includes(opt) ? 2 : 1;
+        let split = '';
+        if (readOnly && wrapper === 'env') {
+          if (opt === '-S' || opt === '--split-string') {
+            split = w[1] ?? '';
+            take = 2;
+          } else if (opt.startsWith('--split-string=')) split = opt.slice('--split-string='.length);
+          else if (/^-S./.test(opt)) split = opt.slice(2);
+        } else if (readOnly && ((wrapper === 'exec' && opt === '-a') || (wrapper === 'time' && ['-o', '-f', '--output', '--format'].includes(opt)))) {
+          take = 2;
+        }
+        w = w.slice(take);
+        if (split) seen?.splits.push({ text: split, rest: w.length });
+        if (readOnly && opt === '--') break;
+      }
     } else break;
   }
   return w;
@@ -385,13 +519,13 @@ const TARGET = String.raw`(?:\[[^\]]+\])*\$(?:\{[^}]+\}|[A-Za-z0-9_:]+)(?:\.[A-Z
 const TARGETS = new RegExp(`^${TARGET}(?:,${TARGET})*$`);
 const LISTED = new RegExp(`^(?:${TARGET})?(?:,${TARGET})*,$`);
 const GLUED = new RegExp(`^${TARGET}(?:,${TARGET})*[-+*/]?=(?!=)(.+)$`);
-function dropAssignment(words) {
+function dropAssignment(words, readOnly = false, seen = null) {
   let w = words;
   for (;;) {
     let i = 0;
     while (i < w.length && LISTED.test(w[i])) i++;
     if (i + 1 < w.length && TARGETS.test(w[i]) && /^[-+*/]?=$/.test(w[i + 1])) {
-      w = stripPrefixes(w.slice(i + 2));
+      w = stripPrefixes(w.slice(i + 2), readOnly, seen);
       continue;
     }
     const m = i < w.length ? GLUED.exec(w[i]) : null;
@@ -438,13 +572,49 @@ export function decide(hook, env, warn = () => {}, platform = process.platform) 
   const parsed = parsePayload(hook, warn, platform);
   if (!parsed) return null;
   const { command, role, ps } = parsed;
-  if (!/git/i.test(command)) return null;
   const startDir = typeof hook.cwd === 'string' && hook.cwd ? hook.cwd : process.cwd();
-  const ctx = { probe: makeProbe(warn), protectedList: protectedBranches(env), role, warn };
+  const ctx = { probe: makeProbe(warn), protectedList: protectedBranches(env), role, warn, env, memo: new Map() };
+  return judgeText(command, ps, startDir, ctx, 0);
+}
+
+// Read-only roles only: the texts a shell wrapper may run, each with the parser to read it (true for PowerShell):
+// each word after the shell word other than a redirection, and the raw text from each of those words to the end of
+// the segment. For cmd, ^ escapes and a leading /c, /k or /r are dropped.
+function wrapperCandidates(shell, words, rawFrom, shellIdx) {
+  const ps = shell === 'pwsh' || shell === 'powershell';
+  const fix = shell === 'cmd' ? (t) => t.replace(/\^/g, '').trimStart().replace(/^\/\/?[ckr]/i, '') : (t) => t;
+  const out = [];
+  for (let j = 1; j < words.length; j++) {
+    // A redirection is no command (a bare operator also takes its target); a <<< here-string is kept.
+    const r = /^(\d|\*|&)?>>?|^<(?!<)/.exec(words[j]);
+    if (r) {
+      if (r[0] === words[j]) j++;
+      continue;
+    }
+    out.push([fix(words[j]), ps], [fix(rawFrom(shellIdx + j)), ps]);
+  }
+  return out.filter(([t]) => t.trim());
+}
+
+// A read-only-role verdict for a text a wrapper runs, judged once per text, parser, folder and depth.
+function judgeWrapped(text, ps, cwd, ctx, depth) {
+  const key = `${depth}\0${ps ? 1 : 0}\0${cwd}\0${text}`;
+  if (!ctx.memo.has(key)) ctx.memo.set(key, judgeText(text, ps, cwd, ctx, depth));
+  const v = ctx.memo.get(key);
+  return Boolean(v && v.decision === 'deny' && v.reason.startsWith('guard: read-only-role:'));
+}
+
+// One command text at a wrapper depth (0 for the hook's own command).
+function judgeText(command, ps, startDir, ctx, depth) {
+  const { role, env } = ctx;
+  if (!/git/i.test(command) && (!role || !/sh|cmd|busybox/i.test(command))) return null;
   let cwd = startDir;
   const subshells = [];
   let ask = null;
-  for (const seg of splitCommand(command, ps)) {
+  const spans = role ? [] : null;
+  const segments = splitCommand(command, ps, spans, Boolean(role));
+  for (let idx = 0; idx < segments.length; idx++) {
+    const seg = segments[idx];
     if (seg === '(') {
       subshells.push(cwd);
       continue;
@@ -453,7 +623,28 @@ export function decide(hook, env, warn = () => {}, platform = process.platform) 
       if (subshells.length) cwd = subshells.pop();
       continue;
     }
-    const words = ps ? dropAssignment(stripPrefixes(seg)) : stripPrefixes(seg);
+    const seen = role ? { assigns: [], splits: [] } : null;
+    let words = stripPrefixes(seg, Boolean(role), seen);
+    if (role && ps && hasPsGitEnv(words)) return aliasDeny(role);
+    if (ps) {
+      words = dropAssignment(words, Boolean(role), seen);
+      if (role) words = stripPrefixes(words, true, seen);
+    }
+    if (role) {
+      if (seen.assigns.some(isForbiddenGitEnvAssignment) || (DECLARERS.includes(words[0]) && words.slice(1).some(isForbiddenGitEnvAssignment))) {
+        return aliasDeny(role);
+      }
+      const sp = spans[idx];
+      const rawFrom = (j) => (sp && j > 0 && j <= sp.ends.length ? command.slice(sp.ends[j - 1], sp.end) : seg.slice(j).join(' '));
+      const candidates = seen.splits.map((s) => [`${s.text} ${rawFrom(seg.length - s.rest)}`, false]);
+      const shell = words.length ? basenameNoExe(words[0]) : '';
+      if (SHELL_WRAPPERS.includes(shell)) {
+        if ((shell === 'pwsh' || shell === 'powershell') && hasPwshEncodedFlag(words.slice(1))) return wrapperDeny(role);
+        candidates.push(...wrapperCandidates(shell, words, rawFrom, seg.length - words.length));
+      }
+      if (candidates.length && depth >= MAX_WRAPPER_DEPTH) return wrapperDeny(role);
+      if (candidates.some(([text, childPs]) => judgeWrapped(text, childPs, cwd, ctx, depth + 1))) return wrapperDeny(role);
+    }
     if (!words.length) continue;
     const head = words[0].toLowerCase();
     if (CD_COMMANDS.includes(head)) {
@@ -466,8 +657,13 @@ export function decide(hook, env, warn = () => {}, platform = process.platform) 
     let i = 1;
     while (i < words.length && words[i].startsWith('-')) {
       const o = words[i];
+      let config = null;
       if (o === '-C') dir = resolveDir(dir, words[++i] ?? '.', env);
-      else if (['-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env'].includes(o)) i++;
+      else if (o === '-c' || o === '--config-env') config = words[++i];
+      else if (o.startsWith('--config-env=')) config = o.slice('--config-env='.length);
+      else if (o.startsWith('-c')) config = o.slice(2);
+      else if (['--git-dir', '--work-tree', '--namespace', '--exec-path'].includes(o)) i++;
+      if (role && isGitForbiddenConfig(config)) return aliasDeny(role);
       i++;
     }
     const sub = words[i];

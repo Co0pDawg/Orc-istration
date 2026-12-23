@@ -166,7 +166,7 @@ A hook that reads each shell command before it runs, so the hard git rules hold 
 
 - **Blocks:** a commit on a protected branch or a push to one (`main`, `develop` and `master` unless you set others), `git stash` in a linked worktree, and a listed set of state-changing git commands (commit, push, reset, checkout and others) when they come from a read-only role such as the refuter (Claude Code only).
 - **Asks first:** any force-push, and `git add -A`, `git add --all` or `git add .`.
-- **It is a seat belt, not a sandbox.** It fails open on its own errors, and a script, an alias or a `bash -c` string can get past it. Everything it reads and cannot catch: [docs/git-guard.md](docs/git-guard.md).
+- **It is a seat belt, not a sandbox.** It fails open on its own errors, and a script, or outside the read-only roles an alias or a `bash -c` string, can get past it. Everything it reads and cannot catch: [docs/git-guard.md](docs/git-guard.md).
 
 ## Works with
 

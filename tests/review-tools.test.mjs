@@ -673,6 +673,8 @@ test('cost prices every token class and refuses an unknown model', () => {
   const M = 1e6;
   assert.ok(Math.abs(cost({ m: { input: M, cacheWrite5m: M, cacheWrite1h: M, cacheRead: M, output: M } }, prices) - (4 + 5 + 8 + 0.2 + 20)) < 1e-9);
   assert.equal(cost({ other: { input: 1, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0, output: 0 } }, prices), null);
+  assert.ok(Math.abs(cost({ 'claude-fable-5-2': { input: M, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: M, output: M } }, DEFAULT_PRICES) - 48.2) < 1e-9);
+  assert.ok(Math.abs(cost({ 'claude-sonnet-5-5': { input: 0, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: M, output: 0 } }, DEFAULT_PRICES) - 0.1) < 1e-9);
   assert.equal(isoWeek(Date.UTC(2026, 0, 1)), '2026-W01');
   assert.equal(isoWeek(Date.UTC(2027, 0, 1)), '2026-W53');
 });

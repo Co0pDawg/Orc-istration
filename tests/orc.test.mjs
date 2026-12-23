@@ -72,7 +72,12 @@ test('roles parse and validate', () => {
   assert.equal(parseRole(base).tier, 'low');
   assert.throws(() => parseRole(base.replace('tier: low', 'tier: huge')), /unknown tier/);
   assert.throws(() => parseRole(base.replace('  - read', '  - teleport')), /unknown capability/);
-  for (const r of roles) if (r.access === 'read-only') assert.match(r.body, /never edit/i, r.name);
+  for (const r of roles) {
+    if (r.access === 'read-only') {
+      assert.match(r.body, /never edit/i, r.name);
+      assert.match(r.body, /Sandbox:.*credentials or secrets.*BLOCKED/i, r.name);
+    }
+  }
 });
 
 test('golden snapshots, tool allowlists, read-only roles', async () => {
