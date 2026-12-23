@@ -15,7 +15,7 @@ This repo builds and installs an orchestration setup (a rulebook, a roster of ag
 - After editing a source, run `node tools/orc.mjs golden`, review `git diff tests/golden plugins/orc .claude-plugin`, then `npm test` and `node tools/orc.mjs check`.
 - Every user-facing change updates `README.md` and `docs/cli.md` in the same change.
 - Every user-facing change adds a line under `## [Unreleased]` in `CHANGELOG.md`.
-- Open pull requests as drafts, merge only by the two routes in `orchestration/wrap-up.md` step 8, and never commit to `main`.
+- Open pull requests as drafts; `orchestration/wrap-up.md` step 8 says when the owner's are marked ready and the only two routes to merge. Never commit to `main`.
 - Keep this file short and free of product rules: a tool that opens this repo loads it, and the product rulebook must not load twice.
 
 ## More
