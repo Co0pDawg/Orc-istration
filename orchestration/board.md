@@ -23,7 +23,7 @@ The protocol is the "Writing protocol" section of the board's `README.md`: read 
 2. **Dispatch**: set the card's `agent`, append `{at, text: "<agent> dispatched on #<task>", card}`, update `now` and `status`. Put `BOARD: <address> card cards/<id> stage <label>` in the brief (artifact backend: add `slug <uuid>` after the address).
 3. **Check-in** and **heartbeat**: append to that dispatch event's `sub` only when something changed. Schedule a check every 20 to 30 minutes for a dispatch expected to run past about 30 minutes.
 4. **Report**: write `tokens` from the completion notice (a routed headless run: from the tool's output, `orchestration/brief.md` Routed dispatch). In that same write, read the card and correct any stage the agent did not move. Append the outcome as a top-level event naming the card (`refuter ACCEPT`, `builder done: 40 tests pass`).
-5. **Commit**: set the card's `commit` and append an event naming the hash. **PR opened**: set the session's `pr: {id, url, status: "draft"}`.
+5. **Commit**: set the card's `commit` and append an event naming the hash. **PR opened**: set the session's `pr: {id, url, status: "draft"}`; **PR marked ready**: set its `status` to `"ready"`.
 6. **Finish**, also when the task is abandoned or handed off: session `status: "Done"`, `completed`, a closing `now` and a final event.
 
 ## Refuters, scouts and researchers

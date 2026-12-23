@@ -128,7 +128,7 @@ Each of these is a standing rule that sprint mode turns off for this task only:
 
 - The orchestrator reads the final diff before calling it done.
 - The app is run once, for real, before the deadline.
-- No commits to `main` or `develop`; PRs are drafts.
+- No commits to `main` or `develop`; PRs open as drafts.
 - Confirm anything destructive or outward-facing.
 - No migrations against a non-local database.
 - No secrets in the code or the commit.

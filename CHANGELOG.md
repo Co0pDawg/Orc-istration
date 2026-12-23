@@ -13,6 +13,7 @@ Versions follow [Semantic Versioning](https://semver.org/): while the version is
 
 ### Changed
 
+- A pull request in a repo under your own GitHub account is marked ready for review once its CI and reviews have passed, so "ready" means it is your turn. PRs still open as drafts, stay drafts in any other repo, and only you (or opt-in `automerge`) merge.
 - Rulebook rules state what to do rather than what not to do where that reads as clearly (one writer per file, migrations against a local database only, a builder round needs a must-fix beyond nits). The Claude Code notes drop their copy of the no-model-in-skills rule, which the rulebook already states.
 - The rulebook follows the Dec 2026 Claude Code best-practices advice. Past-incident stories in `core/AGENTS.md` and the Claude Code notes move to `docs/rulebook-notes.md`, leaving each rule with a one-clause reason. The sprint-mode bullet now only points to `orchestration/sprint.md`. The anomaly log promotes a repeat to a deny rule, hook or CI check before a written rule. The Claude Code example settings deny `gh pr merge`, and `docs/tools-and-limits.md` gains an "Enforcement in Claude Code" section with deny rules, the guard, a per-project Stop-hook example and auto-mode pointers.
 - Redundant tests are now checked for: the builder extends an existing test before adding one (`core/roles/builder.md`), and the refuter (SHOULD-FIX) and the `pr-test-analyzer` lane (`suggestion:`) flag a new test that repeats another, only when they can name the overlapping test.

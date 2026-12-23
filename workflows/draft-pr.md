@@ -2,7 +2,7 @@
 
 Write a PR description for the current branch that follows the repo's PR guidelines, then open it as a **draft** PR linked to its work items. Without a tracker helper, or when PR creation is blocked, leave the description in a markdown file for the developer to paste. Describe committed work only; never draft from uncommitted changes. Settings, tracker calls and files follow `workflows/README.md`.
 
-**The output is a draft for a person to own.** Never open a PR as active, never mark one ready, and never hide that the description was generated.
+**The output is a draft for a person to own.** Never open a PR as active, never mark one ready in this workflow (`orchestration/wrap-up.md` says when a PR in the user's own repo becomes ready), and never hide that the description was generated.
 
 ## Step 1 - Establish the branch
 
@@ -103,7 +103,7 @@ Never `git add`, commit or push in this workflow. If `pr-create` fails because t
 
 ## Safety
 
-1. Only ever a draft; never active, never marked ready.
+1. This workflow only ever leaves a draft; never active, never marked ready.
 2. With a tracker, never create a PR without its work items.
 3. Never commit or push.
 4. Never run builds, tests or the app.
