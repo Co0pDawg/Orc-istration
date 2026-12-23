@@ -90,7 +90,7 @@ Every `install` ends with a pointer to the per-project coding-standards setup, n
 | `fallback` | The tool tried after a role's own routing entry |
 | `routing` | Role name to a tool id or a list of tool ids: a fallback chain tried in order by `dispatch` without `--tool` (the first available tool runs; a list never runs both); also read by `brief lint`, `review/PROCEDURE.md` and `orchestration/wrap-up.md` as below, and by sprint mode, which only reports it |
 | `autoMerge` | `{ "tier": "light", "limit": 10 }`: opt-in for `automerge` (off when absent). `tier` is required (`"light"` is the only accepted value); `limit` is optional, a whole number from 1 to 1000 (default 10), capping how many data rows (`pending` or `merged`) `automerge --apply` logs in `~/.orc/log/automerge.md` before refusing |
-| `sprint` | `{ "reviewer": { "tool": "codex", "model": "<slug>" } }`: the tool, and optionally the model, that reviews in sprint mode (`orchestration/sprint.md`). `tool` needs a headless recipe (`claude-code`, `codex` or `antigravity`); without `model`, the sprint uses the tool's Mid model. The orchestrator applies it, no command does; without `sprint`, reviews run in the session |
+| `sprint` | `{ "reviewer": { "tool": "codex", "model": "<slug>" } }`: the tool, and optionally the model, that reviews in sprint mode (`orchestration/sprint.md`). `tool` needs a headless recipe (`claude-code`, `codex` or `antigravity`; `doctor` warns about any other, and the sprint then reviews in-session); without `model`, the sprint uses the tool's Mid model. The orchestrator applies it, no command does; without `sprint`, reviews run in the session |
 
 ```json
 {

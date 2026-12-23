@@ -312,10 +312,18 @@ test('config.json: sprint.reviewer takes a tool and an optional model; an unknow
     [null, shape], ['codex', shape], [{}, shape], [{ reviewer: 'codex' }, shape],
     [{ reviewer: {} }, 'sprint.reviewer.tool: must be a tool id'],
     [{ reviewer: { tool: 'codex', model: ' ' } }, 'sprint.reviewer.model: must be a model slug'],
+    [{ reviewer: { tool: 'codex', model: 42 } }, 'sprint.reviewer.model: must be a model slug'],
     [{ reviewer: { tool: 'codex', effort: 'SECRET-VAL' } }, 'sprint.reviewer: unknown key "effort"'],
     [{ reviewer: { tool: 'codex' }, clock: 45 }, 'sprint: unknown key "clock"'],
   ]) {
     assert.throws(() => load({ version: 1, sprint }), (e) => e.message.includes(problem) && !e.message.includes('SECRET'), JSON.stringify(sprint));
+  }
+});
+
+test('doctor warns when sprint.reviewer names a tool dispatch cannot run', async () => {
+  for (const [tool, warns] of [['cursor', true], ['codex', false]]) {
+    const d = await run(['doctor', '--home', tempDir('home')], dataDir({ version: 1, sprint: { reviewer: { tool } } }));
+    assert.equal(/^WARN sprint: sprint\.reviewer\.tool: no headless recipe for cursor/m.test(d.out), warns, d.out);
   }
 });
 
