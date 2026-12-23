@@ -16,9 +16,12 @@ export const DEFAULT_PRICES = {
   cacheWrite5mMultiplier: 1.25,
   cacheWrite1hMultiplier: 2.0,
   models: {
+    'claude-fable-5-2': { input: 8.0, output: 40.0, cacheRead: 0.2 },
     'claude-fable-5-1': { input: 10.0, output: 50.0, cacheRead: 0.25 },
+    'claude-opus-5-6': { input: 4.0, output: 20.0, cacheRead: 0.2 },
     'claude-opus-5-5': { input: 4.0, output: 20.0, cacheRead: 0.2 },
-    'claude-sonnet-5-5': { input: 2.0, output: 10.0, cacheRead: 0.2 },
+    'claude-sonnet-5-6': { input: 2.0, output: 10.0, cacheRead: 0.1 },
+    'claude-sonnet-5-5': { input: 2.0, output: 10.0, cacheRead: 0.1 },
     'claude-haiku-5-5': { input: 0.1, output: 0.5, cacheRead: 0.01 },
   },
 };
