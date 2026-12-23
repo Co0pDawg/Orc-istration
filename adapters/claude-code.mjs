@@ -36,7 +36,7 @@ const procedureNotes = {
     notes: 'On Claude Code, the Full review tier is `/pre-pr-review`, and the orchestrator\'s context size for the cost log comes from the status line or `/context`.',
   },
   sprint: {
-    notes: 'On Claude Code, the round of questions in "Grill the brief" is one `AskUserQuestion` call. The refuter dispatch is `subagent_type: "refuter"` with `model: "sonnet"`. Before the clock starts, pre-approve the stack\'s read-only and build commands in `permissions.allow` of the user-level `~/.claude/settings.json`; `/fewer-permission-prompts` helps only in an existing project with past sessions, and only for read-only calls. `/fast` speeds up the orchestrator\'s own output.',
+    notes: 'On Claude Code, the round of questions in "Grill the brief" is one `AskUserQuestion` call. The in-session refuter dispatch, used when no other tool reviews and as its fallback, is `subagent_type: "refuter"` with `model: "sonnet"`. Before the clock starts, pre-approve the stack\'s read-only and build commands in `permissions.allow` of the user-level `~/.claude/settings.json`; `/fewer-permission-prompts` helps only in an existing project with past sessions, and only for read-only calls. `/fast` speeds up the orchestrator\'s own output.',
   },
   'repo-standards': {
     notes: [

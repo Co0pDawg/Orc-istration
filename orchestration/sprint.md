@@ -14,11 +14,11 @@ Sprint mode overrides the lite modes (`Orc orchestration: lite`, `Orc review: li
 
 1. Note the start time and the deadline (12-hour clock). Every status line to the user carries the elapsed time, for example `[12/45 min]`.
 2. Create a branch (never `main` or `develop`). Create `sprint-events.json` at the project root (see "The events file" below).
-3. Run Discover (below), or take the given brief.
-4. Then restate the goal in one sentence and the demo you will show at the end. The sprint delivers a package, not only a build: the working app plus whatever polish the clock allows (see "Leftover time" below).
-5. Copy `<setup>/orchestration/sprint/theme/` into the project (for example `src/theme/`). The story page needs it, and so does any UI. Its README also describes a hidden look picker.
-6. Write the plan as at most 3 vertical slices, each runnable on its own and each naming the ACs it delivers. Slice 1 is the thinnest end-to-end path (a walking skeleton). Show it as the visible checklist.
-7. Say who does the work, in one or two lines with the plan: which model builds (the orchestrator inline, or a builder), which model reviews, and why. When `routing` in `~/.orc/config.json` puts another tool first for a role, name that tool and, unless it is the sprint's reviewer, say the sprint is not using it, because sprint roles run in-session (see "Waived for the sprint"), so the user can ask for it. Say it again when a role changes hands mid-sprint.
+3. Say who does the work, in one or two lines, before any question or build: which model builds (the orchestrator inline, or a builder), which model reviews, and why. When `routing` in the shared `config.json` puts another tool first for a role, name that tool and, unless it is the sprint's reviewer, say the sprint is not using it, because sprint roles run in-session (see "Waived for the sprint"), so the user can ask for it. Say it again when a role changes hands mid-sprint.
+4. Run Discover (below), or take the given brief.
+5. Then restate the goal in one sentence and the demo you will show at the end. The sprint delivers a package, not only a build: the working app plus whatever polish the clock allows (see "Leftover time" below).
+6. Copy `<setup>/orchestration/sprint/theme/` into the project (for example `src/theme/`). The story page needs it, and so does any UI. Its README also describes a hidden look picker.
+7. Write the plan as at most 3 vertical slices, each runnable on its own and each naming the ACs it delivers. Slice 1 is the thinnest end-to-end path (a walking skeleton). Show it as the visible checklist.
 
 ## Discover (on the clock, before the slices)
 
@@ -52,9 +52,9 @@ The user reads it back and the client agrees; record that agreement in the file.
 A finished brief still has gaps, and finding them before building is part of the work the user is judged on. Read it against how the domain normally works, not only for what it leaves out: look for a rule that contradicts usual practice, a field a rule needs but no entity has, a limit that several records could pass together, a state nothing sets, and a word with two readings.
 
 - **Ask one round of at most 4 questions**, through the tool's question prompt, before writing feature code. Ask only what would change the code, highest cost of a wrong guess first. Each question says what the brief says, what is unclear and what each answer changes, with your recommendation first. Fewer than 4 is fine; when nothing would change the code, say so and go on.
-- **Keep the clock moving.** While the questions are open, do only work no answer can change: the project skeleton, the install, the theme copy.
+- **Keep the clock moving.** A question prompt can hold your turn until it is answered, so first start the work no answer can change (the project skeleton, the install, the theme copy) in the background, then ask. Tell the user the minute by which you need the answers, and that skipping a question accepts your recommendation.
 - **Live:** mark the questions the user should put to the interviewer or client, worded so they can be read aloud. The user relays the answers.
-- **Record it.** Each answer goes into `REQUIREMENTS.md` as a settled decision with who settled it, and as an event. A smaller gap, or a question left unanswered at the timebox mark, becomes an open assumption with the default you chose.
+- **Record it.** Each answer goes into `REQUIREMENTS.md` as a settled decision with who settled it, and as an event. A smaller gap, or a question skipped or still unanswered when the prompt returns, becomes an open assumption with the default you chose.
 
 ## The events file
 
@@ -83,15 +83,15 @@ For the default 45 minutes, discovery ends by about minute 8 (about a sixth of t
 | ~20 min | Slice 1 runs end to end and is committed |
 | Core done | The last slice is committed: note the time ("core complete at 32 min"), in practice mode reveal the hidden list and the score, then give the walkthrough and start the polish ladder |
 | T-10 | Feature freeze: no new slices or code rungs, only fixes to what exists |
-| T-5 | Final diff read done, app run once, committed |
+| T-5 | Walkthrough up to date, final diff read done, app run once, committed |
 
 If a slice is not done at its mark, cut its scope rather than move the mark. At T-10, an unfinished slice or rung is reverted or left behind a clear "not done" note, never shipped half-wired.
 
 ## Walkthrough: teach the user what was built
 
-The agents can finish long before the user understands the result, and the user is the one who has to explain it and vouch for it. So the build is followed by a walkthrough written for the user, not for the repo's next reader. Give it as soon as the core is complete and the last slice's must-fixes are applied, before anyone asks the user a question about the code. The polish ladder runs while the user reads.
+The agents can finish long before the user understands the result, and the user is the one who has to explain it and vouch for it. So the build is followed by a walkthrough written for the user, not for the repo's next reader. Give it as soon as the core is complete and the last slice's must-fixes are applied, before anyone asks the user a question about the code. The polish ladder runs while the user reads: start its next code rung in a background builder before you offer the check below, since each question ends your turn.
 
-Write `WALKTHROUGH.md` from the code as committed, not from the plan or from memory, and show it in the chat in full; a path alone does not count. It takes about 5 minutes to read, in plain words, with every domain or technical term explained the first time it appears:
+Write `WALKTHROUGH.md` from the code as committed, not from the plan or from memory, commit it with the subject "Walkthrough", and show it in the chat in full; a path alone does not count. It takes about 5 minutes to read, in plain words, with every domain or technical term explained the first time it appears:
 
 1. **In one minute.** What it does, for whom, and the one rule that matters most, in 3 to 5 sentences the user could say aloud.
 2. **One run, start to finish.** The main flow followed with real values: each step, what the system stores or decides, and what comes back. Take the values from an actual run.
@@ -109,7 +109,7 @@ Then **check that it landed**, in the chat only. Offer it, and skip it when the 
 
 `WALKTHROUGH.md` holds only what anyone reading the repo may see. Practice questions, answers and coaching stay in the chat.
 
-At T-5, bring the file up to date with what the ladder changed, line numbers included, and tell the user in a few lines what is different since they read it.
+Before the final commit (between T-10 and T-5, or before ending early), bring the file up to date with what the ladder changed, line numbers included, commit it, and tell the user in a few lines what is different since they read it.
 
 ## Leftover time: the polish ladder
 
@@ -117,16 +117,19 @@ Finishing the slices early is not the end of the sprint: the clock is the budget
 
 1. **Review fixes.** Fix the refuters' logged should-fixes, each with a test (a redundant-test should-fix is folded or dropped instead).
 2. **Edge-case tests.** The bad inputs and boundaries the refuters probed by hand become tests.
-3. **API and usage docs.** The stack's usual form: OpenAPI or Swagger for a web API, `--help` text for a command-line tool, a `.http` file or a curl demo script.
-4. **A small UI or mockup**, when it shows the work better: one page served by the app that drives the main flow, styled with the copied theme. Say in the report that it goes beyond the brief.
-5. **README.** What it does, how to run and test it, the design decisions and trade-offs, and what would come next.
-6. **Sprint report** (`SPRINT.md` or the README's last section): whether the requirements were discovered or given, each AC mapped to its code and test, the ACs met out of the total, in practice mode the hidden list revealed at core complete and the score (hidden criteria found out of the total), a timeline from `git log` (slice and rung commits with times), when the core was complete, the tests, the refuters' verdicts, the self-corrections from the events file, what was cut, and a plain statement of how AI was used and who drove. The rung also produces the story page, "How this was built". Write `story-meta.json` at the project root: `title`, `clock` (minutes), `start`, `deadline`, `coreComplete` (ISO times with offset), `acs` (each `{"id", "text", "status": "met" | "not met"}`), `tests` (`{"passed", "total"}`) and, in practice mode, `hidden` (`{"found", "total"}`, the score). Then run `node <setup>/orchestration/sprint/make-story.mjs --events sprint-events.json --meta story-meta.json --out docs/story.html`. It fills the template's `sprint-events` block with `sprint-events.json` as recorded and escapes it so no event text can break out of the block. It checks every event: `at` is an ISO time with an explicit offset (`Z`, `+HH:MM` or `-HH:MM`), `kind` is one of the six kinds, `title` is a non-empty string, and `late`, if present, is `true` or `false`. It checks the meta: `start`, `deadline` and `coreComplete`, if present, are ISO times with an offset; `acs`, if present, is an array of objects with a non-empty `id`, a string `text` and a `status` of exactly `"met"` or `"not met"`; `tests` and `hidden`, if present, hold non-negative integers, with `found` no more than `total`. On the first violation it exits 1 and names the field, such as `events[3].at`. A `correction` missing `caughtBy`, `fix` or `guard` gets a warning on stderr, and the page is still written. Open `docs/story.html` once to check it renders. The page loads nothing else, so it works opened from disk; adjust its theme link if the theme is not at `src/theme/`.
+3. **Break it on purpose** (mutation testing). Pick 10 to 20 single-line changes to the rules that guard money, data, access and concurrency (drop a condition, move a limit by one, skip a state check), apply each in its own throwaway copy, and run the tests. A change no test notices is a gap: add the missing test, or say why the change cannot cause a wrong result. Never mutate the project's own tree. Report how many were caught before and after.
+4. **Test it from outside.** For a web API with a schema, contract testing: a tool such as Schemathesis sends generated requests to the running app and checks the answers against its own schema. For a UI, one end-to-end run of the main flow (Playwright or the stack's equivalent). Run it against a throwaway database, and install the tool outside the project. Fix crashes and wrong answers; list the rest as known limits.
+5. **API and usage docs.** The stack's usual form: OpenAPI or Swagger for a web API, `--help` text for a command-line tool, a `.http` file or a curl demo script.
+6. **A small UI or mockup**, when it shows the work better: one page served by the app that drives the main flow, styled with the copied theme. Say in the report that it goes beyond the brief.
+7. **README.** What it does, how to run and test it, the design decisions and trade-offs, and what would come next.
+8. **Sprint report** (`SPRINT.md` or the README's last section): whether the requirements were discovered or given, each AC mapped to its code and test, the ACs met out of the total, in practice mode the hidden list revealed at core complete and the score (hidden criteria found out of the total), a timeline from `git log` (slice and rung commits with times), when the core was complete, the tests, the mutation result, the refuters' verdicts with the tool and model that gave each one, the self-corrections from the events file, what was cut, and a plain statement of how AI was used and who drove. The rung also produces the story page, "How this was built". Write `story-meta.json` at the project root: `title`, `clock` (minutes), `start`, `deadline`, `coreComplete` (ISO times with offset), `acs` (each `{"id", "text", "status": "met" | "not met"}`), `tests` (`{"passed", "total"}`) and, in practice mode, `hidden` (`{"found", "total"}`, the score). Then run `node <setup>/orchestration/sprint/make-story.mjs --events sprint-events.json --meta story-meta.json --out docs/story.html`. It fills the template's `sprint-events` block with `sprint-events.json` as recorded and escapes it so no event text can break out of the block. It checks every event: `at` is an ISO time with an explicit offset (`Z`, `+HH:MM` or `-HH:MM`), `kind` is one of the six kinds, `title` is a non-empty string, and `late`, if present, is `true` or `false`. It checks the meta: `start`, `deadline` and `coreComplete`, if present, are ISO times with an offset; `acs`, if present, is an array of objects with a non-empty `id`, a string `text` and a `status` of exactly `"met"` or `"not met"`; `tests` and `hidden`, if present, hold non-negative integers, with `found` no more than `total`. On the first violation it exits 1 and names the field, such as `events[3].at`. A `correction` missing `caughtBy`, `fix` or `guard` gets a warning on stderr, and the page is still written. Open `docs/story.html` once to check it renders. The page loads nothing else, so it works opened from disk; adjust its theme link if the theme is not at `src/theme/`.
+9. **The review panel** (`review/PROCEDURE.md` in the setup checkout), only with 20 minutes or more left before T-10 and the user's yes, because it is the most expensive rung. Fix what it confirms before T-10 and log the rest in the sprint report.
 
 Rules for the ladder:
 
 - Polish never changes behaviour the brief defines unless a test covers the change.
 - Before rung 1, the last slice's refuter report is in and its must-fixes are applied (by the builder, resumed, or inline). A REWORK still pending for the last slice comes first: there is no next slice to queue it behind.
-- Each rung gets the same treatment as a slice: a commit, and a refuter when it changes code (rungs 1 to 4). Docs-only rungs get the orchestrator's read.
+- Each rung gets the same treatment as a slice: a commit, and a refuter when it changes code (rungs 1 to 6). Docs-only rungs get the orchestrator's read.
 - Builders for separate rungs (tests, a UI page, docs) own separate files, so parallel builders in their own worktrees can pay off here when 20 minutes or more are left; otherwise keep one builder.
 - The freeze and the T-5 mark still hold. Stop starting code rungs at T-10. The docs-only rungs (README, sprint report) and the walkthrough update may be written between T-10 and T-5, since they record what exists rather than add to it.
 
@@ -137,10 +140,14 @@ Rules for the ladder:
 - **One writer at a time.** The orchestrator edits only while no builder is running.
 - **Pipelining.** While the builder works on slice N+1, a refuter reviews slice N statically from its commit (`git show <slice-N sha>`), never from the working tree the builder is editing. Its targeted test runs after the builder stops, or in a checkout the orchestrator makes with `git worktree add <path> <sha>` and passes to the refuter.
 - **Refuter.** Mid tier (a per-dispatch tier override; your tool notes say how), static read plus the slice's targeted test, report capped at 15 lines, must-fixes only (anything that breaks the demo, loses data, or is a security hole). Should-fixes and nits are logged, not actioned during the slices; they are the first rung of the polish ladder.
-- **Refuter on another tool.** When `sprint.reviewer` is set in `~/.orc/config.json`, or the user names a tool or model for the reviews, that is the sprint's refuter; the user's word in the session wins.
-  - Make it a checkout at the slice's commit (`git worktree add --detach <path> <sha>`) and, from there and in the background, run `node "<setup>/tools/orc.mjs" dispatch --tool <tool> --model <model> --role refuter --brief '<file>' --no-lint --timeout <seconds>` (leave out `--model` when none is set). Give it a timeout that ends before the next mark on the timebox, and never past T-10.
-  - It cannot be resumed, so a second look is a new dispatch with the earlier report quoted in the brief.
-  - When it cannot start, times out or returns no report, use the in-session refuter for that slice and tell the user in one line. A slice never goes unreviewed because a tool was missing.
+- **Refuter on another tool.** When `sprint.reviewer` is set in the shared `config.json` (under `ORC_DATA_DIR` when set, else `~/.orc/`), or the user names another tool for the reviews, that is the sprint's refuter; the user's word in the session wins. A model of the tool you are running in is only a per-dispatch override of the in-session refuter. When `config.json` exists but cannot be read or parsed, tell the user and review in-session.
+  - **Checkout:** `git worktree add --detach <path outside the project> <sha>`. It has no installed dependencies: install them there, or name the project's interpreter by absolute path in the brief. Remove it with `git worktree remove <path>` once the report is read.
+  - **Run**, from that checkout, in the background, with stdout and stderr saved to separate files outside the project: `node "<setup>/tools/orc.mjs" dispatch --tool <tool> --model <model> --role refuter --brief '<file>' --no-lint --timeout <seconds>`. With no model set, pass the tool's Mid model from `models.json` (`~/.orc/models.json` overrides it).
+  - **Time:** cap it at about a ninth of the clock (5 minutes of 45), and end it early enough to fit an in-session review before the next mark. When that does not fit, review in-session at once.
+  - **Verdict:** the brief asks for one line, `VERDICT: ACCEPT` or `VERDICT: REWORK`. A test the reviewer lists as `NOT RUN`, or that its sandbox refused, is not a defect: run it yourself. It cannot be resumed, so a second look is a new dispatch with the earlier report quoted in the brief.
+  - **Fallback:** a run that cannot start, exits non-zero, times out or returns no verdict line did not review the slice. Use the in-session refuter, keeping any concrete must-fix the partial report named; this overrides the run's own `next:` line. Read the reason at the end of stderr and tell the user in one line: the tool, the reason, any reset time, and who reviews now.
+  - **After a usage limit or a failed start,** stay with the in-session refuter for the rest of the sprint. After a timeout, try the tool once more on the next slice.
+  - **Record it:** each `review` event names the tool and model that did the review, and a fallback gets its own event with the reason.
 - **Rework.** At most one REWORK round per slice. A REWORK for slice N is queued and sent to the builder when it finishes N+1. Anything left after that round the orchestrator fixes inline (with no builder running) or cuts.
 - **Parallel builders.** Only with clean file ownership and their own worktrees (make each with `git worktree add`; the tool notes say how). Usually not worth the setup for the slices inside 45 minutes; the polish ladder is the exception above.
 - **Tests.** During the slices, smoke and happy-path tests that prove the demo; edge cases wait for the ladder's rung 2. No full-suite runs until the end, and then only if the suite takes under 2 minutes.
@@ -155,7 +162,7 @@ Each of these is a standing rule that sprint mode turns off for this task only:
 - scouts and researchers: the orchestrator greps and reads docs inline;
 - the inline threshold: ~10 tool calls instead of ~5;
 - marching-orders items 6 to 11 in a brief (a headless `orc dispatch` then needs `--no-lint`), so `routing` is not consulted: sprint roles run in-session, except a refuter set by `sprint.reviewer` or named by the user;
-- the Light/Full pre-PR review (the review panel, `review/PROCEDURE.md`): replaced by the per-slice refuter and the orchestrator's diff read; run the review panel after the clock if the work will ship;
+- the Light/Full pre-PR review (the review panel, `review/PROCEDURE.md`): replaced by the per-slice refuter and the orchestrator's diff read; run the review panel after the clock if the work will ship, or as the ladder's last rung;
 - the 2-round REWORK limit: it is 1;
 - the end-of-task full suite when it takes 2 minutes or more;
 - live-app verification by its own builder, worktree and DB copy: the orchestrator runs the app once itself, on a local or throwaway database;
