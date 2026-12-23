@@ -1,6 +1,6 @@
 # Pre-PR Review Procedure
 
-Version: 1.5.0 (bump on change: major = workflow reshape, minor = new behavior, patch = fix or wording; the metrics
+Version: 1.6.0 (bump on change: major = workflow reshape, minor = new behavior, patch = fix or wording; the metrics
 capture records it)
 
 The orchestrator's procedure for the review panel: a pre-submission review of every change a branch introduces
@@ -70,7 +70,7 @@ line and continue — the lanes skip the checks that depend on it.
 Injecting the *why* eliminates the largest category of irrelevant review comments. When the developer gave a ticket —
 a brief file, ticket text in the conversation, a pasted work item, or a PR description — write the ticket brief every
 agent reads to `<scratchpad>/ticket-brief-<branch-slug>.md` (slug = branch name with `/` replaced by `-`; `<scratchpad>` is
-the tool's session scratch folder, or `.orc/tmp/` in the reviewed repo when the tool has none):
+the tool's session scratch folder, or `.orc/tmp/` beside the run logs (`review/calibration.md`, "Location") when the tool has none):
 
 1. A header: branch, base, and where the text came from.
 2. A **Spec items** table (`| Id | Item | Source |`), one row per checkable requirement: `S1`..`Sn` from the
@@ -407,7 +407,7 @@ node <CHECKOUT>/tools/orc.mjs metrics capture --workflow pre-pr-review --log <th
 ```
 
 Add `--session <id>` or `--transcript <path>` when the tool notes say how to find the current session. It prints the
-report's path; keep it as `METRICS`. The report is written into the reviewed repo (default `.orc/metrics/`) and stays
+report's path; keep it as `METRICS`. The report is written beside the run logs (default `.orc/metrics/` in the repo's main checkout) and stays
 uncommitted unless the repo commits its `.orc/` folder. Capture reads Claude Code transcripts only: outside Claude Code
 it prints `metrics: skipped (...)` and exits 0, so there is no `METRICS`, and the review goes on. When it exits 1, put
 its error line under the Step 4 report and carry on: metrics never block a review.

@@ -460,6 +460,20 @@ const git = (cwd, args) => {
 
 export const repoTop = (cwd) => git(cwd, ['rev-parse', '--show-toplevel']);
 
+// The checkout whose .orc/ holds the run logs, metrics and bench results. For a linked worktree it is the main checkout,
+// so the logs outlive the worktree and leave nothing in it that blocks its cleanup. A repo that tracks .orc/ keeps them
+// in the worktree, to be committed with the branch; so does a bare repo, which has no main checkout.
+export function orcTop(cwd) {
+  const top = repoTop(cwd);
+  if (!top) return null;
+  const [dir, common] = (git(top, ['rev-parse', '--git-dir', '--git-common-dir']) ?? '').split('\n');
+  if (!common || path.resolve(top, dir) === path.resolve(top, common)) return top;
+  if (git(top, ['ls-files', '--', '.orc'])) return top;
+  const [first, ...rest] = (git(top, ['worktree', 'list', '--porcelain']) ?? '').split('\n\n')[0].split('\n');
+  const main = first.replace(/^worktree /, '');
+  return rest.includes('bare') || !fs.existsSync(main) ? top : main;
+}
+
 export function findTranscript(id, projectsDir = path.join(os.homedir(), '.claude', 'projects')) {
   if (!id) throw new Error('metrics: no session id. Run inside Claude Code (CLAUDE_CODE_SESSION_ID) or pass --session / --transcript.');
   if (!/^[\w.-]+$/.test(id)) throw new Error(`metrics: --session ${id} is not a session id`);
@@ -500,7 +514,8 @@ export function capture({ cwd, workflow, session, transcript, log, mode, version
   if (!fs.existsSync(mainPath)) throw new Error(`metrics: transcript not found: ${mainPath}`);
   if (log && !fs.existsSync(path.resolve(cwd, log))) throw new Error(`metrics: run log not found: ${path.resolve(cwd, log)}`);
   const top = repoTop(cwd) ?? cwd;
-  const outDir = path.resolve(cwd, out ?? path.join(top, '.orc', 'metrics'));
+  const logTop = orcTop(cwd) ?? cwd;
+  const outDir = path.resolve(cwd, out ?? path.join(logTop, '.orc', 'metrics'));
   const roots = [top];
   for (const l of (git(cwd, ['worktree', 'list', '--porcelain']) ?? '').split('\n')) {
     const m = /^worktree (.+)$/.exec(l);
@@ -519,12 +534,13 @@ export function capture({ cwd, workflow, session, transcript, log, mode, version
   const runId = `${stamp}-${workflow.replace(/:/g, '-')}-${slug}-${developer.slice(0, 6)}`;
   const file = path.join(outDir, started.toISOString().slice(0, 7), `${runId}.json`);
   // Repo-relative only when the file sits inside the repo; anything else would carry a home or scratchpad path.
-  const rel = path.relative(top, file).replace(/\\/g, '/');
-  const inside = rel && !rel.startsWith('../') && rel !== '..' && !path.isAbsolute(rel) && !path.win32.isAbsolute(rel);
+  const rel = [top, logTop]
+    .map((t) => path.relative(t, file).replace(/\\/g, '/'))
+    .find((r) => r && !r.startsWith('../') && r !== '..' && !path.isAbsolute(r) && !path.win32.isAbsolute(r));
   const full = {
     schemaVersion: SCHEMA_VERSION,
     runId,
-    file: inside ? rel : `<out>/${started.toISOString().slice(0, 7)}/${runId}.json`,
+    file: rel ?? `<out>/${started.toISOString().slice(0, 7)}/${runId}.json`,
     developer,
     ticket,
     branch,
