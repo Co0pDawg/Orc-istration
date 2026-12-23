@@ -6,12 +6,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { briefCard } from './brief.mjs';
 import { orcHome } from './config.mjs';
-import { cost, DEFAULT_PRICES, readTranscript, measureAgent } from './metrics.mjs';
+import { claudeProjects, cost, DEFAULT_PRICES, readTranscript, measureAgent } from './metrics.mjs';
 import { readText } from './text.mjs';
 
 export const ledgerFile = (env = process.env) => path.join(orcHome(env), 'usage', 'dispatches.jsonl');
 
-const minutesBetween = (a, b) => {
+// Whole minutes from one time to another, or null when either is missing or unreadable.
+export const minutesBetween = (a, b) => {
   const d = (Date.parse(b) - Date.parse(a)) / 60000;
   return Number.isFinite(d) ? Math.round(d) : null;
 };
@@ -50,7 +51,7 @@ function sessionFile(files, briefText, since) {
     try {
       const text = fs.readFileSync(f, 'utf8');
       const first = Date.parse(/"timestamp":\s*"([^"]+)"/.exec(text)?.[1] ?? '');
-      return first >= since - LOOKBACK_MS && text.includes(needle);
+      return first >= since && text.includes(needle);
     } catch {
       return false;
     }
@@ -58,7 +59,8 @@ function sessionFile(files, briefText, since) {
   return hits.length === 1 ? hits[0] : null;
 }
 
-// Codex: uncached input plus output, the figure `codex exec` itself prints as "tokens used".
+// Codex: uncached input plus output, the figure `codex exec` itself prints as "tokens used". The counts are running
+// totals: for a run killed while it wrote the last one, the one before is kept, about a turn too low.
 export function codexTokens(text) {
   let total = null;
   for (const line of text.split('\n')) {
@@ -66,7 +68,7 @@ export function codexTokens(text) {
     try {
       total = JSON.parse(line).payload?.info?.total_token_usage ?? total;
     } catch {
-      // a line cut off mid-write
+      // the cut-off last count
     }
   }
   if (!total) return null;
@@ -82,8 +84,10 @@ export function headlessTokens({ toolId, briefText, since, result = null, env = 
     return f ? codexTokens(fs.readFileSync(f, 'utf8')) : null;
   }
   if (toolId === 'claude-code') {
-    const f = sessionFile(recentJsonl(path.join(env.CLAUDE_CONFIG_DIR?.trim() || path.join(home, '.claude'), 'projects'), since, 1), briefText, since);
-    return f ? measureAgent(readTranscript(f), -Infinity, Infinity, [], 'headless').finalContextTokens : null;
+    const f = sessionFile(recentJsonl(claudeProjects(env, home), since, 1), briefText, since);
+    // A run stopped before its first answer (a usage limit) has a transcript with no turn in it: no count, not zero.
+    const a = f && measureAgent(readTranscript(f), -Infinity, Infinity, [], 'headless');
+    return a?.turns ? a.finalContextTokens : null;
   }
   return null;
 }
@@ -94,13 +98,17 @@ export function appendLedger(entry, env = process.env) {
   fs.appendFileSync(file, `${JSON.stringify(entry)}\n`);
 }
 
-// Ledger entries that started in [since, until] for one Claude session or one of the task's cards. A line that is not
-// an entry is counted in `bad`.
+const DAY_MS = 24 * 3600000;
+// Ledger entries of one of the task's cards, run in [since, until] or within a day of it (the ledger is never cleared, so
+// a card id used again must not bring an old run back; a session with no start time takes them all), and those with no card that this Claude session started
+// in [since, until]. Outside Claude Code an entry with no card has nothing to match on: those in the window are
+// returned in `unplaced`, never dropped in silence. A line that is not an entry is counted in `bad`.
 export function readLedger({ since, until, sessionId = null, cards = [], env = process.env }) {
   const file = ledgerFile(env);
   const entries = [];
+  const unplaced = [];
   let bad = 0;
-  if (!fs.existsSync(file)) return { entries, bad };
+  if (!fs.existsSync(file)) return { entries, unplaced, bad };
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
     if (!line.trim()) continue;
     let e = null;
@@ -114,10 +122,14 @@ export function readLedger({ since, until, sessionId = null, cards = [], env = p
       bad++;
       continue;
     }
-    if (at < since || at > until) continue;
-    if (e.card ? cards.includes(e.card) : sessionId !== null && e.sessionId === sessionId) entries.push(e);
+    if (e.card) {
+      if (cards.includes(e.card) && (since === Infinity || (at >= since - DAY_MS && at <= until + DAY_MS))) entries.push(e);
+    } else if (at >= since && at <= until) {
+      if (sessionId !== null && e.sessionId === sessionId) entries.push(e);
+      else if (sessionId === null && !e.sessionId) unplaced.push(e);
+    }
   }
-  return { entries, bad };
+  return { entries, unplaced, bad };
 }
 
 // ---------- one task ----------
@@ -166,7 +178,9 @@ function agentType(file) {
   }
 }
 
-// {rows, orchestrator, warnings, shared} for one task. `transcript` is null outside Claude Code: then only the ledger is
+const names = (text, id) => new RegExp(`(?<![\\w-])${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(text);
+
+// {rows, orchestrator, warnings, shared, unplaced} for one task. `transcript` is null outside Claude Code: then only the ledger is
 // read and `orchestrator` is null. A row: {agent, model, purpose, card, start, end, tokens, tools, minutes, cost, routed}.
 // `tokens` is the agent's context when it finished plus its last answer, the figure Claude Code shows in a completion
 // notice, so it compares with older logs. `cost` is in US dollars at API list prices, or null.
@@ -174,7 +188,8 @@ function agentType(file) {
 // One Claude Code session can run several tasks at once, so each agent goes to one of them, whole: to the task whose
 // card its brief names, else to the task in whose window it started. When that start also falls in the window of another
 // board session (`others`: [{id, since, until}]) that this transcript's commands name, nothing on disk says which task it was: the
-// row's `alsoFits` lists those sessions, and the draft asks. `shared` counts the agents of other tasks active in
+// row's `alsoFits` lists those sessions, and the draft asks. With no transcript every other open session is a rival. An
+// agent that never got an answer (a usage limit) keeps a row with no count. `shared` counts the agents of other tasks active in
 // this window; the orchestrator's own turns cannot be split between them.
 export function taskUsage(transcript, { since, until, cards = [], others = [], prices = DEFAULT_PRICES, env = process.env }) {
   const rows = [];
@@ -182,17 +197,17 @@ export function taskUsage(transcript, { since, until, cards = [], others = [], p
   let shared = 0;
   let orchestrator = null;
   const commands = transcript && others.length ? toolInputs(transcript) : '';
-  const rivals = others.filter((o) => commands.includes(o.id));
+  const rivals = transcript ? others.filter((o) => names(commands, o.id)) : others;
   const alsoFits = (card, start) => (card ? [] : rivals.filter((o) => Date.parse(start) >= o.since && Date.parse(start) <= o.until).map((o) => o.id));
+  if (since === Infinity) warnings.push('the board session has no readable start time, so only agents whose brief names one of its cards are counted');
   const sessionId = transcript ? path.basename(transcript, '.jsonl') : env.CLAUDE_CODE_SESSION_ID ?? null;
   if (transcript) {
     const o = measureAgent(readTranscript(transcript), since, until, [], 'orchestrator');
-    orchestrator = { turns: o.turns, model: o.model, start: o.initialContextTokens, end: o.finalContextTokens, peak: o.peakContextTokens, cost: cost(o.tokensByModel, prices) };
+    orchestrator = { turns: o.turns, model: o.model, first: o.startedUtc, start: o.initialContextTokens, end: o.finalContextTokens, peak: o.peakContextTokens, cost: cost(o.tokensByModel, prices) };
     const dir = path.join(path.dirname(transcript), sessionId, 'subagents');
     for (const f of fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => /^agent-.*\.jsonl$/.test(n)).sort() : []) {
       const file = path.join(dir, f);
       const a = measureAgent(readTranscript(file), -Infinity, Infinity, [], 'agent');
-      if (!a.turns) continue;
       const prompt = firstPrompt(file);
       const start = prompt.at ?? a.startedUtc;
       const mine = prompt.card ? cards.includes(prompt.card) : Date.parse(start) >= since && Date.parse(start) <= until;
@@ -204,15 +219,15 @@ export function taskUsage(transcript, { since, until, cards = [], others = [], p
       if (!type) warnings.push(`${f} has no readable .meta.json, so its agent type is unknown`);
       rows.push({
         agent: type ?? 'unknown',
-        model: a.model,
+        model: a.turns ? a.model : null,
         purpose: description,
         card: prompt.card,
         start,
         end: a.endedUtc,
-        tokens: a.finalContextTokens,
-        tools: Object.values(a.toolCalls).reduce((n, x) => n + x, 0),
+        tokens: a.turns ? a.finalContextTokens : null,
+        tools: a.turns ? Object.values(a.toolCalls).reduce((n, x) => n + x, 0) : null,
         minutes: minutesBetween(start, a.endedUtc),
-        cost: cost(a.tokensByModel, prices),
+        cost: a.turns ? cost(a.tokensByModel, prices) : null,
         routed: false,
         alsoFits: alsoFits(prompt.card, start),
       });
@@ -238,5 +253,6 @@ export function taskUsage(transcript, { since, until, cards = [], others = [], p
   }
   if (ledger.bad) warnings.push(`${ledger.bad} line(s) of ${path.basename(ledgerFile(env))} are not dispatch records`);
   rows.sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
-  return { rows, orchestrator, warnings, shared };
+  if (orchestrator && Number.isFinite(since)) orchestrator.late = minutesBetween(new Date(since).toISOString(), orchestrator.first);
+  return { rows, orchestrator, warnings, shared, unplaced: ledger.unplaced };
 }

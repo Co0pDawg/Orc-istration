@@ -4,7 +4,7 @@ Scope: one record per orchestrated task (a session where the orchestrator dispat
 
 ## Where
 
-`~/.orc/log/<date>-<project>-<slug>.md` (`ORC_DATA_DIR` when set), from `orchestration/log/TEMPLATE.md` in the setup checkout. User-level, not in any repo — the roster applies to every project. `node tools/orc.mjs costlog --session <id>` drafts a record from the board (`docs/cli.md`).
+`~/.orc/log/<date>-<project>-<slug>.md` (`ORC_DATA_DIR` when set), from `orchestration/log/TEMPLATE.md` in the setup checkout. User-level, not in any repo — the roster applies to every project. `node tools/orc.mjs costlog --session <id>` drafts a record from the board, the session transcript and the dispatch ledger (`docs/cli.md`).
 
 The cost log records live tasks. To measure a change to the builder or refuter role, a rule or a model tier before keeping it, run the replay benchmark on fixed cases: `bench.md`. Unattended runs of labelled GitHub issues, outside any orchestrated task and the board, are `queue.md`.
 
@@ -39,7 +39,7 @@ One table row per dispatch, in dispatch order. The per-dispatch table is mandato
 
 Below the table:
 
-- **Totals** — tokens and wall clock across dispatches, plus an `Orchestrator context: <start>k → <end>k` line and an `Orchestrator share: <n>% of cost` line. `costlog` reads both from the session transcript. Asking the orchestrator to copy them off the status line never worked, because it cannot see the status line, and most records said `not read`. The share is of cost at API list prices, since the orchestrator rereads a large cached context every turn and a token sum would count that at full weight. A tool with no transcript writes `unmeasured (<tool>)`. `costlog check <file>` fails a log that leaves a figure out.
+- **Totals** — tokens and wall clock across dispatches, plus an `Orchestrator context: <start>k → <end>k` line and an `Orchestrator share: <n>% of cost` line. `costlog` reads both from the session transcript. Asking the orchestrator to copy them off the status line never worked, because it cannot see the status line, and most records said `not read`. The share is of cost at API list prices, since the orchestrator rereads a large cached context every turn and a token sum would count that at full weight. A tool with no transcript writes `unmeasured (<tool>)`. `costlog check <file>` fails a log with a `TODO`, a dispatch without a token count, or either of these lines missing (a tool with no transcript needs no share line).
 - **Loop signal** — what the builder→refuter loop actually caught. This is the precision/recall analog. Each line starts with its label, then a number or a fixed word, so a tool can read it; any prose goes after ` - `:
   - `- Spec defects found by builder: <none | list>`
   - `- Refuter must-fixes: <n> confirmed, <n> rejected`
@@ -58,7 +58,7 @@ Below the table:
 
 Run a review every 10 records or so (the same cadence as re-testing single-incident rules, `docs/rulebook-notes.md`). Answer each question from the records since the last review; every one is a yes/no or a number, so the review takes minutes, not a session.
 
-1. **Did the orchestrator's share stay under target?** Read the `Orchestrator share` lines. Target: the orchestrator under 20% of the task's cost. A record missing the line failed the format.
+1. **Did the orchestrator's share stay under target?** Read the `Orchestrator share` lines. Target: the orchestrator under 20% of the task's cost. A record missing the line failed the format, unless its context is `unmeasured (<tool>)`.
 2. **Did any dispatch die on a rate or session limit?** Target: zero. If any, was the cap of three high-tier agents in flight broken, or is the cap too high?
 3. **Did defects escape the loop?** Count the Escaped defects sub-bullets. For each, did the marching orders carry the data precondition and the intent? If they did, the refuter missed it; if not, the spec did.
 4. **Are scouts worth keeping?** Value column for scouts. If half or more are `marginal`, replace scouts with the orchestrator's own grep.

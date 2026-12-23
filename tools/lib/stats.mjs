@@ -84,7 +84,8 @@ const ENGINES = [
 // A note in the Model cell about a tool that did not run (`opus (in-session; Neon out of quota)`) is not the engine.
 const NOT_RUN_NOTE = /\([^)]*\b(?:out of|down|fallback|unavailable|quota|usage limit|failed|instead of)\b[^)]*\)?/gi;
 export function engineOf(model = '', agent = '') {
-  const s = `${model.replace(NOT_RUN_NOTE, ' ')} ${agent}`;
+  // `costlog` writes a headless run as `<model> (<tool>, routed)`: there the tool decides, and Claude Code's by its model.
+  const s = `${model.replace(NOT_RUN_NOTE, ' ').replace(/\(([\w-]+), routed\)/g, '($1)')} ${agent}`;
   return ENGINES.find(([re]) => re.test(s))?.[1] ?? 'unspecified';
 }
 

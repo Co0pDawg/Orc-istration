@@ -92,7 +92,7 @@ export function dispatchPlan(adapter, role, models, briefText, env = process.env
 export const RESULT_TAIL_BYTES = 256 * 1024;
 
 // Why a finished headless run did no work, from the adapter's reading of its result object, or null. The adapter
-// returns null when there is no result object, else {ok, status, response, denied}.
+// returns null when there is no result object, else {ok, status, response, denied, tokens} (tokens: a number or null).
 export function headlessFailure(toolId, result) {
   if (!result) return null;
   if (!result.ok) {
@@ -155,8 +155,8 @@ export function killTree(child, { platform = process.platform, runSync = spawnSy
 // last RESULT_TAIL_BYTES are kept; a run that ends with a result object saying it did no work exits 1 with one stderr
 // line. A timeout or signal code always wins, and output with no result object keeps the process exit code.
 // `ended`, when given, is filled with how the run ended ({timedOut, signalled, startFailed}, and `result`, the
-// tool's own result object when the adapter reads one), so a caller can tell a
-// tool's own exit code from orc's 124, 127 and 128+signal.
+// adapter's reading of the result object when it has one), so a caller can tell a tool's own exit code from orc's 124,
+// 127 and 128+signal.
 export async function runDispatch(plan, { timeoutSec, err = console.error, env = process.env, out = process.stdout, ended = null } = {}) {
   const reads = typeof plan.headlessResult === 'function';
   const tee = { out, bytes: RESULT_TAIL_BYTES, broken: false };

@@ -44,7 +44,7 @@ rules themselves live in the core rulebook (`core/AGENTS.md`) and the optional p
 - Cheap reviewers: on one PR those three raised only suggestions and nits. This rests on that one run, and one of those suggestions was a real 500 (a 12/31/9999 end date), so drop the override if a Mid-tier run misses something like it. [1 run]
 
 - Small review tier (2026-12-23): 54 past panel runs were matched to their pull requests and replayed on paper, asking which confirmed issues and warnings each set of lanes had raised. On the 12 with a `pr-size` score of 400 or less, the code lane alone missed 30 of 32 issues; code, errors and comments together missed 2, both ticket-coverage findings, and 20 of 98 warnings, mostly test gaps. Hence those three lanes, with the acceptance criteria checked by the orchestrator. Only 3 of the 12 touched no prompt file (6 issues, none missed), so the evidence for ordinary product code is thin: raise or drop the limit once Small runs have their own escaped-defect record. [12 runs]
-- Orchestrator share (2026-12-23): 73 orchestrated sessions priced from their transcripts put the orchestrator at 42% of cost, and over the 20% target in 71 of them, while the cost logs mostly said `not read`. [73 sessions]
+- Orchestrator share (2026-12-23): 74 orchestrated sessions priced from their transcripts put the orchestrator at 38% of cost, and over the 20% target in 71 of them, while the cost logs mostly said `not read`. [74 sessions]
 
 ## Specs, bugs and shared resources
 - Allow-list `.gitignore`: on the review-panel port (2026-11-16) the design did not list `.gitignore`; its `/*` allow-list ignored the new `review/` and `commands/` folders, so they would not have been committed and the `git ls-files` scrub test could not see them. A builder noticed only because its own docs would not stage.
@@ -106,7 +106,7 @@ A reason the rulebook carries again is dropped from this list (its board, inline
 - Hook-only view edits in scope, why: saying "no product code" made a builder skip hooks that the repo rules require in the same PR.
 - SQL command batch, why: the in-memory provider hides statement order and FK enforcement.
 - Ticket decisions, example deferral: "ads deferred: needs a nonce-based CSP and a consent banner".
-- Cost log, why: the Loop signal lets the tier rule be tuned from evidence; the context sizes let a review compare orchestrator spend against subagent spend.
+- Cost log, why: the Loop signal lets the tier rule be tuned from evidence; the orchestrator's share of cost lets a review compare its spend against the agents'.
 - Anomaly log, why (2026-11-22): 32 entries above rest on one incident each, because an incident with no rule had nowhere to go except into a rule; the log holds it until it repeats. No run has tested this yet.
 - Rate-limit guard, why: a rate-limited dispatch costs the launch and the wait and returns nothing.
 - No `git stash` in a worktree, why: every worktree shares one stash stack.

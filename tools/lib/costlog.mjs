@@ -1,10 +1,13 @@
-// Cost-log draft from board data, in the shape of orchestration/README.md "Record format". Read-only: it never
-// writes to the board. What the board does not hold is a TODO marker, never a guess.
+// Cost-log draft from board data and the usage read by usage.mjs, in the shape of orchestration/README.md "Record
+// format", and the check of a finished log. Read-only: it never writes to the board. A figure no source holds is a TODO
+// or `n/a (<why>)`, never a guess.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { cells } from './calibration.mjs';
 import { readText } from './text.mjs';
 import { parseTokens } from './stats.mjs';
+import { minutesBetween } from './usage.mjs';
 
 export const EXPORT_MAX_BYTES = 256 * 1024 * 1024;
 
@@ -22,10 +25,6 @@ export function readBoardExport({ file, board, boardRepo }) {
   return JSON.parse(r.stdout);
 }
 
-const minutes = (a, b) => {
-  const d = (Date.parse(b) - Date.parse(a)) / 60000;
-  return Number.isFinite(d) ? Math.round(d) : null;
-};
 const cell = (s) => String(s ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
 
 // Rows: one per dispatch event; the span ends at the next top-level event naming the same card.
@@ -43,7 +42,7 @@ export function dispatchRows(session) {
     const m = DISPATCH.exec(e.text);
     if (!m) return;
     const end = e.card ? events.slice(i + 1).find((x) => x.card === e.card) : undefined;
-    const span = end ? minutes(e.at, end.at) : null;
+    const span = end ? minutesBetween(e.at, end.at) : null;
     // An end event without usable times still ends the span: its text is the Result, the time is a TODO.
     const time = !end ? 'TODO (no end event)' : span === null ? 'TODO (no time on the start or end event)' : span;
     rows.push({ agent: m[1], task: m[2], card: e.card ?? null, start: e.at, end: end?.at ?? null, minutes: span, time, result: end?.text ?? null });
@@ -94,13 +93,13 @@ export function cardTokens(card) {
 
 // The task's window and cards, for reading its usage. It starts with the board session: planning done earlier cannot be
 // told from other work in the same Claude Code session, so it is left out and the draft says so. With no `completed` it
-// runs to now.
+// runs to now; with no readable time at all it starts never, so nothing is claimed by the clock (taskUsage warns).
 export function sessionWindow(data, sessionId, now = Date.now()) {
   if (!data.sessions?.[sessionId]) throw new Error(`no session ${sessionId} in the board data`);
   const span = (session) => {
     const times = [session.started, ...usableEvents(session).events.map((e) => e.at)].map((t) => Date.parse(t)).filter(Number.isFinite);
     const done = Date.parse(session.completed);
-    return { since: times.length ? Math.min(...times) : -Infinity, until: Number.isFinite(done) ? done : now };
+    return { since: times.length ? Math.min(...times) : Infinity, until: Number.isFinite(done) ? done : now };
   };
   const own = span(data.sessions[sessionId]);
   return {
@@ -115,8 +114,8 @@ export function sessionWindow(data, sessionId, now = Date.now()) {
 const MATCH_MS = 10 * 60000;
 // Joins each usage row to the board dispatch it came from, for its card and result: same role, within ten minutes, the
 // same card when the row knows its card; rows that know theirs choose first, then the closest pair. A board dispatch
-// left over that falls inside a matched agent's run on the same card is that agent resumed: it joins the row, and its
-// result, being later, replaces the row's. Any other left-over dispatch stays as a row with no usage.
+// left over that falls inside a matched agent's run on the same card is that agent resumed, unless that agent had not
+// reported yet (then it is a second agent): it joins the row, and its result, being later, replaces the row's. Any other left-over dispatch stays as a row with no usage.
 function mergeUsage(boardRows, usageRows) {
   const rows = usageRows.map((u) => ({ ...u, result: null, resumed: 0 }));
   const pairs = rows.flatMap((u) => boardRows
@@ -132,37 +131,43 @@ function mergeUsage(boardRows, usageRows) {
     free.delete(b);
     u.card = b.card;
     u.result = b.result;
+    u.reported = b.end;
   }
   for (const b of [...free]) {
     const at = Date.parse(b.start);
     const u = rows.find((r) => !r.routed && r.agent === b.agent && r.card !== null && r.card === b.card
-      && at >= Date.parse(r.start) && at <= Date.parse(r.end));
+      && at >= Date.parse(r.start) && at <= Date.parse(r.end) && !(DISPATCH.test(r.result) && r.reported === b.start));
     if (!u) continue;
     free.delete(b);
     u.resumed++;
     u.result = b.result;
+    u.reported = b.end;
   }
   return [...rows, ...[...free].map((b) => ({ ...b, noUsage: true }))].sort((a, b) => (Date.parse(a.start) || 0) - (Date.parse(b.start) || 0));
 }
 
+// The orchestrator opens the board session itself, so a first turn this long after it means another session did.
+const LATE_MIN = 30;
 const k = (n) => `${Math.round(n / 1000)}k`;
 const usd = (n) => `$${n.toFixed(2)}`;
 
-// The orchestrator's two Totals lines from its usage and the rows'. A row with no price (a routed run, a model missing
-// from the price table) is named, never counted as free.
-function orchestratorLines(usage) {
+// The orchestrator's two Totals lines from its usage and the draft's rows. A row with no price (a routed run, one with
+// no usage, a model missing from the price table) is named, never counted as free.
+function orchestratorLines(usage, rows) {
   const o = usage.orchestrator;
   if (!o) return ['- Orchestrator context: TODO k → TODO k (no Claude Code transcript; write `unmeasured (<tool>)` for a tool that keeps none)'];
   if (!o.turns) return ['- Orchestrator context: TODO k → TODO k (the transcript has no orchestrator turn in this task\'s window; pass --transcript for the session that ran it)'];
   const out = [`- Orchestrator context: ${k(o.start)} → ${k(o.end)} - peak ${k(o.peak)}, ${o.turns} turns, ${o.model}, from the board session's start (planning before it is not counted)`];
   if (usage.shared) out[0] += `; ${usage.shared} agent(s) of other tasks ran in the same window, so these turns are shared with those tasks`;
-  const priced = usage.rows.filter((r) => r.cost !== null);
-  const unpriced = usage.rows.length - priced.length;
+  if (o.late > LATE_MIN) out[0] += `; its first turn is ${o.late} min after that start, so a part run in an earlier Claude Code session is not counted`;
+  const priced = rows.filter((r) => typeof r.cost === 'number');
+  const unpriced = rows.length - priced.length;
   if (o.cost === null) out.push('- Orchestrator share: n/a (no list price for its model)');
+  else if (unpriced && !priced.length) out.push(`- Orchestrator share: n/a (none of the ${unpriced} dispatches has a price; the orchestrator cost ${usd(o.cost)} at API list prices)`);
   else {
     const agents = priced.reduce((s, r) => s + r.cost, 0);
     const share = o.cost + agents > 0 ? Math.round((100 * o.cost) / (o.cost + agents)) : 0;
-    out.push(`- Orchestrator share: ${share}% of cost - ${usd(o.cost)} of ${usd(o.cost + agents)} at API list prices${unpriced ? `; ${unpriced} dispatch(es) have no price and are left out` : ''}`);
+    out.push(`- Orchestrator share: ${share}% of cost - ${usd(o.cost)} of ${usd(o.cost + agents)} at API list prices${unpriced ? `; ${unpriced} dispatch(es) have no price and are left out, so the true share is lower` : ''}`);
   }
   return out;
 }
@@ -172,21 +177,25 @@ export function checkCostLog(text) {
   const problems = [];
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   // `see card` counts only when the Per card table holds that card's number.
-  const split = (l) => l.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).map((x) => x.trim());
   const cardCounts = new Set();
   let per = -1;
   for (const l of lines) {
     if (!/^\s*\|/.test(l)) per = -1;
-    else if (split(l)[0] === 'Card') per = split(l).indexOf('Tokens');
-    else if (per > 0 && parseTokens(split(l)[per]).n > 0) cardCounts.add(split(l)[0]);
+    else if (cells(l)[0] === 'Card') per = cells(l).indexOf('Tokens');
+    else if (per > 0 && parseTokens(cells(l)[per]).n > 0) cardCounts.add(cells(l)[0]);
   }
   let cols = null;
   let rows = 0;
+  const counted = new Set(); // row numbers that hold a count
+  const refs = []; // rows that say their tokens are on another row
   lines.forEach((l, i) => {
     const at = `line ${i + 1}`;
     if (/\bTODO\b/.test(l)) problems.push(`${at}: a TODO is left: ${l.trim().slice(0, 80)}`);
-    if (!/^\s*\|/.test(l)) return;
-    const c = split(l);
+    if (!/^\s*\|/.test(l)) {
+      cols = null;
+      return;
+    }
+    const c = cells(l);
     if (c[0] === '#') {
       const agent = c.indexOf('Agent');
       const tokens = c.indexOf('Tokens');
@@ -194,25 +203,33 @@ export function checkCostLog(text) {
       return;
     }
     if (!cols || /^:?-+:?$/.test(c[0])) return;
-    if (!/^\W*\d/.test(c[0])) {
-      cols = null;
-      return;
-    }
     rows++;
+    const no = /^\W*(\d+\w*)/.exec(c[0])?.[1];
+    if (!no) problems.push(`${at}: the row has no number ("${c[0]}")`);
     if (c.length !== cols.n) {
       problems.push(`${at}: the row has ${c.length} cells, its header ${cols.n}`);
       return;
     }
     const cell = c[cols.tokens];
     const kind = parseTokens(cell);
+    if (kind.kind === 'number' && kind.n > 0) counted.add(no);
+    if (kind.kind === 'in-row') refs.push({ at, no, to: /\(in\s+(?:row\s*)?#?(\d+\w*)/i.exec(cell)?.[1], cell });
     const known = (kind.kind === 'number' && kind.n > 0) || kind.kind === 'in-row' || (kind.kind === 'card' && cardCounts.has(c[cols.card])) || /^n\/a\s*\([^)]*\w[^)]*\)/i.test(cell);
     if (!known && !/\bTODO\b/.test(cell)) problems.push(`${at}: ${c[cols.agent]} has no token count ("${cell}"): write the number, or \`n/a (<why>)\``);
   });
+  for (const r of refs) if (r.to === r.no || !counted.has(r.to)) problems.push(`${r.at}: "${r.cell}" names no other row with a token count`);
   if (!rows) problems.push('no per-dispatch table (a header row starting with # that names Agent and Tokens)');
   const context = lines.find((l) => /^- Orchestrator context:/.test(l));
   if (!context) problems.push('no "- Orchestrator context:" line');
   else if (!/TODO/.test(context) && !/:\s*~?\d[\d.,]*\s*k?\s*(?:→|->)\s*~?\d[\d.,]*\s*k?/i.test(context) && !/:\s*unmeasured \([^)]*\w[^)]*\)/.test(context)) {
     problems.push(`the orchestrator's context is not recorded ("${context.slice(24).trim().slice(0, 80)}"): draft the log with \`costlog\`, which reads it from the transcript, or write \`unmeasured (<tool>)\` for a tool that keeps none`);
+  }
+  // A tool with no transcript has no cost to share, so `unmeasured` needs no share line.
+  const share = lines.find((l) => /^- Orchestrator share:/.test(l));
+  if (!share) {
+    if (context && !/TODO|unmeasured/.test(context)) problems.push('no "- Orchestrator share:" line');
+  } else if (!/TODO/.test(share) && !/:\s*~?\d[\d.]*\s*% of cost\b/.test(share) && !/:\s*n\/a \([^)]*\w[^)]*\)/.test(share)) {
+    problems.push(`the orchestrator's share is not recorded ("${share.slice(22).trim().slice(0, 80)}"): write \`<n>% of cost\`, or \`n/a (<why>)\``);
   }
   return problems;
 }
@@ -248,6 +265,11 @@ export function costlog(data, sessionId, usage = null) {
     const purpose = title || `#${r.task}`;
     out.push(`| ${i + 1} | ${cell(r.agent)} | TODO | ${cell(purpose)} | ${cell(r.card ?? '-')} | ${cell(r.start ?? 'TODO')} | ${usage?.orchestrator ? 'TODO (no transcript or ledger entry)' : 'see card'} | TODO | ${r.time} | ${cell(r.result ?? 'TODO (no end event)')} | TODO |`);
   });
+  // Runs another tool recorded with no card: nothing says whose they are.
+  if (usage?.unplaced?.length) {
+    out.push('');
+    for (const e of usage.unplaced) out.push(`TODO: a ${cell(e.role)} run on ${cell(e.tool)} at ${cell(e.startedUtc)} (${e.tokens ?? 'no count'} tokens, brief ${cell(e.brief ?? '?')}) names no card; add its row if it was this task's, else delete this line`);
+  }
   out.push('', '## Per card', '');
   out.push('| Card | Title | Agent | Dispatches | Tokens | Commit | Stages | Verdicts |');
   out.push('|---|---|---|---|---|---|---|---|');
@@ -279,10 +301,12 @@ export function costlog(data, sessionId, usage = null) {
   if (usage) {
     const counted = rows.filter((r) => typeof r.tokens === 'number');
     const rest = rows.length - counted.length;
-    out.push(`- Tokens: ${counted.reduce((s, r) => s + r.tokens, 0)} (sum of the rows above${rest ? `; ${rest} without a count` : ''})`);
+    out.push(rest && !counted.length
+      ? `- Tokens: n/a (none of the ${rest} rows above has a count)`
+      : `- Tokens: ${counted.reduce((s, r) => s + r.tokens, 0)} (sum of the rows above${rest ? `; ${rest} without a count` : ''})`);
   } else out.push(`- Tokens: ${tokensKnown ? tokenSum : 'TODO'} (sum of card tokens${tokensKnown ? '' : '; a card has no numeric tokens'})`);
   out.push(`- Wall clock: ${mins} min across ${rows.length} dispatch(es)${open ? `; ${open} without an end event (TODO)` : ''}`);
-  if (usage) out.push(...orchestratorLines(usage), '');
+  if (usage) out.push(...orchestratorLines(usage, rows), '');
   else out.push('- Orchestrator context: TODO k → TODO k', '- Model per dispatch, Tools, Value: TODO', '');
   if (skipped) out.push(`TODO: ${skipped} board event(s) skipped (not an object with a text)`, '');
   out.push('## Loop signal', '');

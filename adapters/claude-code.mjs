@@ -33,7 +33,7 @@ const procedureNotes = {
       'On Claude Code, when the lint\'s `next:` line names `orc dispatch`, run that command in the background with Bash or PowerShell ("Routed dispatch" in `orchestration/brief.md`); otherwise dispatch with `subagent_type: "<role>"` and the brief as the prompt. Pass `model:` only to override the tier for this one dispatch, such as `model: "sonnet"` for a Mid-tier refuter. Make the worktree of each parallel builder yourself with `git worktree add` before its brief, not `isolation: "worktree"`, so the `Worktree:` line names a real tree. On the artifact backend a refuter cannot write the board, so its brief says `BOARD: none` (see the `board` skill); on a local board a refuter writes its own card, so its brief carries the `BOARD:` line.',
   },
   'wrap-up': {
-    notes: 'On Claude Code, the Full review tier is `/pre-pr-review`, and the orchestrator\'s context size for the cost log comes from the status line or `/context`.',
+    notes: 'On Claude Code, the Full review tier is `/pre-pr-review`, and `costlog` reads the orchestrator\'s usage for the cost log from this session\'s transcript.',
   },
   sprint: {
     notes: 'On Claude Code, the round of questions in "Grill the brief" is one `AskUserQuestion` call. The in-session refuter dispatch, used when no other tool reviews and as its fallback, is `subagent_type: "refuter"` with `model: "sonnet"`. Before the clock starts, pre-approve the stack\'s read-only and build commands in `permissions.allow` of the user-level `~/.claude/settings.json`; `/fewer-permission-prompts` helps only in an existing project with past sessions, and only for read-only calls. `/fast` speeds up the orchestrator\'s own output.',

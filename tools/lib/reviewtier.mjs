@@ -1,7 +1,7 @@
-// Pre-PR review tier from the changed paths. The rule lives in core/AGENTS.md "Pre-PR review tiers", condition 1
+// Pre-PR review tier from the changed paths and, for Small, the size of the diff. The rule lives in core/AGENTS.md "Pre-PR review tiers", condition 1
 // ("diff is tests/docs only"); keep this table in step with it. Conditions 2 and 3 need a refuter and cannot be computed.
 import { spawnSync } from 'node:child_process';
-import { numstat, riskPaths, score } from './prsize.mjs';
+import { checkSensitive, numstat, riskPaths, score } from './prsize.mjs';
 
 export const LIGHT_PATTERNS = [
   { kind: 'test', re: /(^|\/)(tests|test|__tests__|spec)\// },
@@ -42,9 +42,10 @@ export const isDocPath = (p) => {
 // names money, security, data schema or configuration. The limit and the lanes a Small review runs come from replaying
 // past reviews (docs/rulebook-notes.md, "Small review tier").
 export const SMALL_MAX_SCORE = 400;
-const RISK_WORD = /^(?:auth|authn|authz|oauth|oidc|sso|saml|acl|rbac|admin|guard|stripe|paypal|checkout|authentication|authorization|login|password|secret|token|jwt|credential|session|permission|role|security|crypto|encryption|tenant|tenancy|payment|billing|invoice|refund|price|pricing|migration|schema|config|configuration|settings?)s?$/i;
-// The generated and vendored files that `score` leaves out are here too: they would otherwise count as no change at all.
-const RISK_FILE = /\.(sql|ya?ml|toml|ini|cfg|conf|config|env|props|targets|csproj|lock|tf|tfvars|bicep)$|(^|\/)\.[^/]+|(^|\/)(dockerfile|makefile|package(-lock)?\.json)$|\.min\.|\.designer\.cs$|(^|\/)(vendor|node_modules)\//i;
+const RISK_WORD = /^(?:o?auth[nz]?\d*|authenticat\w*|authori[sz]\w*|oidc|sso|saml|acl|rbac|admin|guard|stripe|paypal|checkout|login|password|passwd|secret|token|jwt|credential|session|permission|role|security|(?:en|de)?crypt\w*|apikey|tenant|tenancy|payment|billing|invoice|refund|price|pricing|migration|schema|config|configuration|(?:app)?settings?)s?$/i;
+// Dependency manifests and lock files, and the generated and vendored files that `score` leaves out: those would
+// otherwise count as no change at all.
+const RISK_FILE = /\.(sql|ya?ml|toml|ini|cfg|conf|config|env|props|targets|csproj|lock|lockb|lockfile|gradle|tf|tfvars|bicep)$|(^|\/)\.[^/]+|(^|\/)(dockerfile|makefile|package(-lock)?\.json|packages\.lock\.json|npm-shrinkwrap\.json|composer\.json|go\.(mod|sum)|gemfile|pom\.xml|requirements[^/]*\.txt)$|api[-_]key|\.min\.|\.designer\.cs$|(^|\/)(vendor(s|ed)?|third[-_]?party|node_modules)\//i;
 // Names are read word by word, so `PaymentService.cs`, `payment-service.js` and `payment/index.js` all count and
 // `Author.cs` does not.
 export const isRiskPath = (p) => RISK_FILE.test(p)
@@ -71,12 +72,13 @@ export function classify(paths) {
   return { tier: 'Full', reason: `not tests or docs: ${deciding.slice(0, 3).join(', ')}${more}` };
 }
 
-// --no-renames lists a rename as a delete plus an add, so a product file renamed into tests/ still counts.
+// --no-renames lists a rename as a delete plus an add, so a product file renamed into tests/ still counts. -z keeps git
+// from quoting a path with non-ASCII letters, which no pattern would then match.
 export function changedPaths(repoDir, base) {
-  const r = spawnSync('git', ['diff', '--name-only', '--no-renames', `${base}...HEAD`], { cwd: repoDir, encoding: 'utf8', shell: false });
+  const r = spawnSync('git', ['diff', '--name-only', '--no-renames', '-z', `${base}...HEAD`], { cwd: repoDir, encoding: 'utf8', shell: false });
   if (r.error) throw new Error(`git: ${r.error.message}`);
   if (r.status !== 0) throw new Error(`git diff ${base}...HEAD failed: ${r.stderr.trim()}`);
-  return r.stdout.split('\n').map((s) => s.trim()).filter(Boolean);
+  return r.stdout.split('\0').filter(Boolean);
 }
 
 // Uncommitted changes are not in base...HEAD, so the tier would ignore them.
@@ -86,11 +88,12 @@ export function uncommitted(repoDir) {
 }
 
 export function reviewTier(repoDir, base, sensitive) {
+  checkSensitive(sensitive, 'review-tier');
   const n = uncommitted(repoDir);
   const warning = n ? `${n} uncommitted change(s) are not in ${base}...HEAD and are not classified; commit them first` : null;
   const paths = changedPaths(repoDir, base);
   const full = classify(paths);
   if (full.tier !== 'Full') return { ...full, warning };
-  const { small, why } = smallReason(paths, numstat(repoDir, base, 'HEAD'), sensitive);
+  const { small, why } = smallReason(paths, numstat(repoDir, base, 'HEAD', { renames: false }), sensitive);
   return small ? { tier: 'Small-eligible', reason: why, warning } : { tier: 'Full', reason: `${full.reason} (${why})`, warning };
 }

@@ -136,10 +136,11 @@ export function lintBrief(text, items, role) {
   return problems;
 }
 
-// The card on the brief's own BOARD line (`cards/x` gives `x`), or null.
+// The card on the brief's own BOARD line (`cards/x` gives `x`), or null. The line may follow the item's own
+// label, a bullet or a backtick, as the rulebook's template shows it; a mention of a card in prose is not one.
 export function briefCard(text) {
   for (const l of ownLines(text.replace(/\r\n?/g, '\n').split('\n'))) {
-    const m = /^BOARD: .*\bcard cards\/([\w.:@+~-]+)/.exec(l.trim());
+    const m = /^\s*(?:(?:[-*]|\d+\.)\s+)?(?:\*{0,2}Board:?\*{0,2}(?:\s*\([^)]*\))?:?\s*)?`?BOARD:\s.*?\bcard cards\/([\w.:@+~-]+)/.exec(l);
     if (m) return m[1];
   }
   return null;
@@ -152,8 +153,8 @@ const BARE_FILE = /^(?:Dockerfile|Makefile|Jenkinsfile|Gemfile|Rakefile|Procfile
 // Prose abbreviations that look like a file name.
 const NOT_PATH = /^(?:e\.g|i\.e|etc)$/i;
 
-// Whether the paths in the brief's Scope allow a lower tier than the role's own: {tier, reason} or null. Only two cases
-// have evidence behind them (docs/rulebook-notes.md): a builder that edits documentation only, and a refuter of a change
+// Whether the paths in the brief's Scope allow a lower tier than the role's own: {tier, reason} or null. Scope alone is
+// read, since it is the brief's list of files. Only two cases count (docs/rulebook-notes.md, "Lighter tier"): a builder that edits documentation only, and a refuter of a change
 // to tests and docs only. Anything else, a path that cannot be classed included, is null: the role keeps its tier.
 export function lighterTier(text, role) {
   if (role.tier !== 'high' || !['builder', 'refuter'].includes(role.name)) return null;
@@ -166,6 +167,8 @@ export function lighterTier(text, role) {
   const words = scope.join('\n').split(/[\s`"'(),;<>[\]]+/).map((w) => w.replace(/^\*\*|[.:*]+$/g, '').replace(/\\/g, '/'));
   const paths = [...new Set(words.filter((w) => (PATH_WORD.test(w) || BARE_FILE.test(w)) && !NOT_PATH.test(w)))];
   if (!paths.length) return null;
+  // A name in backticks that is no path (`tools`) may be a folder.
+  if ([...scope.join('\n').matchAll(/`([^`\s]+)`/g)].some(([, w]) => !paths.includes(w.replace(/[.:*]+$/, '').replace(/\\/g, '/')))) return null;
   // An absolute path or a URL may sit under a folder named docs or tests that says nothing about the file.
   if (paths.some((p) => /^(?:[A-Za-z]:|\/|~|\w+:\/\/)/.test(p))) return null;
   if (role.name === 'builder' && paths.every(isDocPath)) return { tier: 'mid', reason: 'every Scope path is documentation' };

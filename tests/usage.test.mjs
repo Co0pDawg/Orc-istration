@@ -12,6 +12,7 @@ import { main } from '../tools/orc.mjs';
 import { briefCard, lighterTier } from '../tools/lib/brief.mjs';
 import { cardTokens, checkCostLog, costlog, sessionWindow } from '../tools/lib/costlog.mjs';
 import { smallReason, isRiskPath } from '../tools/lib/reviewtier.mjs';
+import { engineOf } from '../tools/lib/stats.mjs';
 import { appendLedger, codexTokens, headlessTokens, ledgerFile, readLedger, taskUsage } from '../tools/lib/usage.mjs';
 
 isolateHome();
@@ -89,7 +90,7 @@ test('costlog fills tokens, model, tools, time and the orchestrator from the tra
   assert.match(r.out, /^\| 3 \| scout \| TODO \| Card one \| c1 \| \S+ \| TODO \(no transcript or ledger entry\) \|/m, 'a board dispatch with no usage stays visible');
   assert.match(r.out, /^- Tokens: 81000 \(sum of the rows above; 1 without a count\)$/m);
   assert.match(r.out, /^- Orchestrator context: 40k → 102k - peak 100k, 2 turns, claude-opus-5-6, from the board session's start \(planning before it is not counted\)$/m);
-  assert.match(r.out, /^- Orchestrator share: 5\d% of cost - \$0\.24 of \$0\.4\d at API list prices$/m);
+  assert.match(r.out, /^- Orchestrator share: 57% of cost - \$0\.24 of \$0\.42 at API list prices; 1 dispatch\(es\) have no price and are left out, so the true share is lower$/m, 'the scout with no usage is named');
   assert.match(r.out, /^\| c1 \| Card one \|  \| 3 \| 150 \|/m, 'an object of token counts is summed');
   assert.doesNotMatch(r.out, /object Object/);
   // A transcript that is not there is an error when it was named, and a WARN when it was only the default.
@@ -105,6 +106,22 @@ test('costlog fills tokens, model, tools, time and the orchestrator from the tra
   }
 });
 
+test('a message that called the advisor counts its context once, and the advisor\'s own request in the cost', () => {
+  const file = path.join(tempDir('advisor'), 'a.jsonl');
+  const req = (type, input, read, output, model = null) => ({ type, model, input_tokens: input, cache_read_input_tokens: read, cache_creation_input_tokens: 0, output_tokens: output });
+  const say = (iterations) => fs.writeFileSync(file, JSON.stringify({ type: 'assistant', timestamp: at(1), message: { id: 'm', model: 'claude-sonnet-5-6', content: [], usage: { input_tokens: 0, cache_read_input_tokens: 201000, cache_creation_input_tokens: 0, output_tokens: 320, iterations } } }));
+  const measure = () => taskUsage(file, { since: T0, until: T0 + 3600000 }).orchestrator;
+  const own = [req('message', 0, 100000, 20), req('message', 0, 101000, 300)];
+  say(own);
+  const plain = measure();
+  assert.deepEqual([plain.start, plain.end, plain.peak], [100000, 101300, 101000]);
+  say([own[0], req('advisor_message', 90000, 0, 4000, 'claude-opus-5-6'), own[1]]);
+  const advised = measure();
+  assert.deepEqual([advised.end, advised.model], [101300, 'claude-sonnet-5-6'], 'the agent keeps its own model');
+  // 90k in and 4k out at Opus prices, as 40k in, 100k cached and 3k out cost $0.24 above.
+  assert.ok(advised.cost > plain.cost + 0.2, `${plain.cost} -> ${advised.cost}`);
+});
+
 test('a transcript with no turn in the window says so instead of reporting zero', () => {
   const usage = taskUsage(transcript(), { since: T0 + 1e9, until: T0 + 2e9 });
   assert.match(costlog(BOARD, 's1', usage), /Orchestrator context: TODO k → TODO k \(the transcript has no orchestrator turn/);
@@ -118,14 +135,16 @@ test('the ledger: entries of this session or of the task\'s cards, inside the wi
   appendLedger(e({ sessionId: 'other', card: 'c1', tokens: null }), env);
   appendLedger(e({ card: 'another-task' }), env);
   appendLedger(e({ startedUtc: at(999) }), env);
+  appendLedger(e({ sessionId: 'other', card: 'c1', startedUtc: at(130), tokens: 7 }), env);
   fs.appendFileSync(ledgerFile(env), 'not json\n');
+  appendLedger(e({ sessionId: 'other', card: 'c1', startedUtc: at(120 + 1441) }), env);
   const got = readLedger({ since: T0, until: T0 + 120 * 60000, sessionId: 'sess-1', cards: ['c1'], env });
-  assert.deepEqual(got.entries.map((x) => [x.sessionId, x.card, x.tokens]), [['sess-1', null, 5], ['other', 'c1', null]]);
+  assert.deepEqual(got.entries.map((x) => [x.sessionId, x.card, x.tokens]), [['sess-1', null, 5], ['other', 'c1', null], ['other', 'c1', 7]], 'a run that names the card counts to a day after the task');
   assert.equal(got.bad, 1);
   const u = taskUsage(transcript(), { since: T0, until: T0 + 120 * 60000, cards: ['c1'], env });
   const md = costlog(BOARD, 's1', u);
   assert.match(md, /\| m \(codex, routed\) \| b\.md \| c1 \| \S+ \| n\/a \(the tool left no count for this run\) \|/);
-  assert.match(md, /2 dispatch\(es\) have no price and are left out/);
+  assert.match(md, /4 dispatch\(es\) have no price and are left out/, 'three routed runs and the scout');
 });
 
 test('headless tokens: Antigravity\'s result, Codex\'s and Claude Code\'s session files, matched by the brief', () => {
@@ -146,6 +165,7 @@ test('headless tokens: Antigravity\'s result, Codex\'s and Claude Code\'s sessio
   rollout('rollout-twin.jsonl', briefText, since, count(1, 0, 1));
   assert.equal(headlessTokens({ ...base, toolId: 'codex' }), null, 'two candidates: no guess');
   assert.equal(codexTokens('{"token_count" cut off'), null);
+  assert.equal(codexTokens(`${count(100, 40, 5)}\n{"token_count" cut off`), 65, 'a cut-off last count keeps the one before');
   const proj = path.join(home, '.claude', 'projects', 'p');
   fs.mkdirSync(proj, { recursive: true });
   const now = new Date(since).toISOString();
@@ -154,6 +174,16 @@ test('headless tokens: Antigravity\'s result, Codex\'s and Claude Code\'s sessio
     JSON.stringify({ type: 'assistant', timestamp: now, message: { id: 'q', model: 'claude-opus-5-6', usage: { input_tokens: 10, cache_read_input_tokens: 20, output_tokens: 3 }, content: [] } }),
   ].join('\n'));
   assert.equal(headlessTokens({ ...base, toolId: 'claude-code' }), 33);
+  // CLAUDE_CONFIG_DIR and CODEX_HOME move the folders.
+  assert.equal(headlessTokens({ ...base, toolId: 'claude-code', home: tempDir('empty'), env: { CLAUDE_CONFIG_DIR: path.join(home, '.claude') } }), 33);
+  fs.rmSync(path.join(day, 'rollout-twin.jsonl'));
+  assert.equal(headlessTokens({ ...base, toolId: 'codex', home: tempDir('empty'), env: { CODEX_HOME: path.join(home, '.codex') } }), 73662);
+  // Stopped before its first answer: no count, never zero.
+  fs.writeFileSync(path.join(proj, 'x.jsonl'), [
+    JSON.stringify({ type: 'user', timestamp: now, message: { content: briefText } }),
+    JSON.stringify({ type: 'assistant', timestamp: now, message: { id: 'q', model: '<synthetic>', usage: { input_tokens: 0, output_tokens: 0 }, content: [{ type: 'text', text: 'usage limit' }] } }),
+  ].join('\n'));
+  assert.equal(headlessTokens({ ...base, toolId: 'claude-code' }), null);
 });
 
 const BRIEF = (scope) => ['1. Goal: g', `2. Scope: ${scope}`, '   Worktree: C:/x/src on b @ abcdef1, fresh', '3. May change: src/other.js'].join('\n');
@@ -176,6 +206,11 @@ test('lighterTier: docs-only builders and tests-and-docs refuters; anything uncl
   ]) assert.equal(lighterTier(BRIEF(scope), r), null, `${r.name}: ${scope}`);
   assert.equal(briefCard('11. Board:\n   BOARD: http://localhost:1 card cards/c-1 stage Build\n'), 'c-1');
   assert.equal(briefCard('> BOARD: x card cards/quoted stage Build\nBOARD: none'), null);
+  for (const l of ['11. **Board** (builders): `BOARD: http://localhost:1 card cards/c-1 stage Build`', '   - BOARD: http://localhost:1 card cards/c-1 stage Build', '`BOARD: http://localhost:1 card cards/c-1 stage Build`']) assert.equal(briefCard(l), 'c-1', l);
+  assert.equal(briefCard('7. Known: the last round used BOARD: http://localhost:1 card cards/other stage Build'), null, 'prose');
+  assert.equal(briefCard('BOARD: <board address> card cards/<card id> stage <label>'), null);
+  assert.equal(lighterTier(BRIEF('`README.md` and everything in the `tools` folder'), role('builder')), null, 'a bare folder name');
+  assert.equal(lighterTier(BRIEF('README.md, e.g. the intro'), role('builder'))?.tier, 'mid');
 });
 
 const FULL_BRIEF = (scope, board = 'BOARD: http://localhost:1 card cards/c9 stage Build') => ['1. Goal: g', `2. Scope: ${scope}`, '   Worktree: here on b @ abcdef1, fresh', '3. May change / must not change: only that', '4. Must verify: `node --test`', '5. Do not: guess', '6. Output format and cap: 40 lines', '7. Known: nothing', '8. Scratch path: s/x.md', '9. Intent: n/a', '10. Data precondition: none needed', `11. Board: below`, `   ${board}`, ''].join('\n');
@@ -212,7 +247,20 @@ test('dispatch: --tier picks that tier\'s model; the run is recorded, and a dry 
   const real = go('--tier', 'mid');
   assert.equal(real.status, 0, real.stderr);
   const e = JSON.parse(fs.readFileSync(ledger, 'utf8').trim());
+  assert.deepEqual(Object.keys(e), ['startedUtc', 'endedUtc', 'sessionId', 'card', 'role', 'tool', 'model', 'effort', 'tokens', 'exit', 'brief'], 'no prompt text');
   assert.deepEqual([e.sessionId, e.card, e.role, e.tool, e.model, e.tokens, e.exit, e.brief], ['sess-9', 'c9', 'builder', 'antigravity', models.mid, 4321, 0, 'my-brief.md']);
+  // A run that is killed at its timeout is recorded with its exit code; one that never started is not.
+  const env = { ...process.env, ORC_DATA_DIR: data };
+  const slow = path.join(dir, 'slow.mjs');
+  fs.writeFileSync(slow, 'setTimeout(() => {}, 60000);');
+  const bad = path.join(dir, 'bad.exe');
+  fs.writeFileSync(bad, 'not a program');
+  const other = (bin, ...extra) => spawnSync(process.execPath, [path.join(REPO, 'tools', 'orc.mjs'), 'dispatch', '--tool', 'antigravity', '--role', 'builder', '--brief', brief, ...extra], { encoding: 'utf8', env: { ...env, ORC_TOOL_BIN_ANTIGRAVITY: bin } });
+  assert.equal(other(slow, '--timeout', '1').status, 124);
+  const entries = () => fs.readFileSync(ledger, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(entries().map((x) => [x.exit, x.tokens]), [[0, 4321], [124, null]]);
+  assert.notEqual(other(bad).status, 0);
+  assert.equal(entries().length, 2);
   // A ledger that cannot be written is one WARN and never changes the exit code.
   fs.rmSync(path.join(data, 'usage'), { recursive: true });
   fs.writeFileSync(path.join(data, 'usage'), 'a file in the way');
@@ -224,18 +272,27 @@ test('dispatch: --tier picks that tier\'s model; the run is recorded, and a dry 
   assert.match((await run(['gate', '--tier', 'mid'])).err, /--tier applies to dispatch only/);
 });
 
-const LOG = (tokens, context) => ['# Cost log: x', '', '| # | Agent | Model | Tokens | Result |', '|---|---|---|---|---|', ...tokens.map((t, i) => `| ${i + 1} | builder | opus | ${t} | DONE |`), '', '## Totals', '', ...(context === null ? [] : [`- Orchestrator context: ${context}`])].join('\n');
+const LOG = (tokens, context, share = '20% of cost - $1.00 of $5.00 at API list prices') => ['# Cost log: x', '', '| # | Agent | Model | Tokens | Result |', '|---|---|---|---|---|', ...tokens.map((t, i) => `| ${i + 1} | builder | opus | ${t} | DONE |`), '', '## Totals', '', ...(context === null ? [] : [`- Orchestrator context: ${context}`]), ...(share === null ? [] : [`- Orchestrator share: ${share}`])].join('\n');
 
 test('costlog check names every figure a log leaves out', async () => {
   assert.deepEqual(checkCostLog(LOG(['120000', '~95k', '(in 1)', 'n/a (usage limit)'], '40k → 210k - peak 400k')), []);
-  assert.deepEqual(checkCostLog(LOG(['1'], 'unmeasured (Antigravity)')), []);
+  assert.deepEqual(checkCostLog(LOG(['1'], 'unmeasured (Antigravity)', null)), []);
+  assert.deepEqual(checkCostLog(LOG(['1'], '1k → 2k', 'n/a (no list price for its model)')), []);
+  assert.match(checkCostLog(LOG(['1'], '1k → 2k', null)).join(), /no "- Orchestrator share:" line/);
+  for (const bad of ['not read', 'n/a', '20%']) assert.match(checkCostLog(LOG(['1'], '1k → 2k', bad)).join(), /share is not recorded/, bad);
+  for (const [bad, ...cells] of [['(in 9)', '5'], ['(in 2)', '5'], ['(in unknown)', '5'], ['(in 1)', 'n/a (usage limit)']]) assert.match(checkCostLog(LOG([...cells, bad], '1k → 2k')).join(), /names no other row with a token count/, bad);
+  assert.deepEqual(checkCostLog(LOG(['5', '120k (in row 1)'], '1k → 2k')), []);
+  assert.deepEqual(checkCostLog(LOG(['5', '6', '(in 1)', '(in 1b)'], '1k → 2k').replace('| 2 |', '| 1b |')), []);
+  const gap = LOG(['5', '6', 'n/a'], '1k → 2k').replace('| 2 |', '|  |');
+  assert.match(checkCostLog(gap).join(), /the row has no number.*builder has no token count/, 'an unnumbered row does not end the table');
+  assert.match(checkCostLog(LOG(['5'], '1k → 2k').replace(' | DONE |', ' |')).join(), /the row has 4 cells, its header 5/);
   for (const bad of ['n/a', 'not reported', 'see card', '0', '', '-', '[object Object]']) {
     const p = checkCostLog(LOG([bad], '40k → 210k'));
     assert.equal(p.length, 1, `${bad}: ${p.join('; ')}`);
     assert.match(p[0], /builder has no token count/);
   }
   for (const bad of ['not read (the status line is not visible)', 'unmeasured', 'not captured']) assert.match(checkCostLog(LOG(['5000'], bad)).join(), /context is not recorded/, bad);
-  const seeCard = (n) => `# Cost log\n\n| # | Agent | Card | Tokens |\n|---|---|---|---|\n| 1 | builder | c1 | see card |\n\n- Orchestrator context: 1k → 2k\n\n| Card | Title | Tokens |\n|---|---|---|\n| c1 | t | ${n} |\n`;
+  const seeCard = (n) => `# Cost log\n\n| # | Agent | Card | Tokens |\n|---|---|---|---|\n| 1 | builder | c1 | see card |\n\n- Orchestrator context: 1k → 2k\n- Orchestrator share: 9% of cost\n\n| Card | Title | Tokens |\n|---|---|---|\n| c1 | t | ${n} |\n`;
   assert.deepEqual(checkCostLog(seeCard(120)), []);
   assert.match(checkCostLog(seeCard('n/a')).join(), /builder has no token count/);
   assert.match(checkCostLog(LOG(['5000'], null)).join(), /no "- Orchestrator context:" line/);
@@ -244,7 +301,7 @@ test('costlog check names every figure a log leaves out', async () => {
   fs.writeFileSync(file, `${LOG(['5000'], '1k → 2k')}\n- Escaped defects: TODO\n`);
   const r = await run(['costlog', 'check', file]);
   assert.equal(r.code, 1);
-  assert.match(r.err, /^line 10: a TODO is left/);
+  assert.match(r.err, /^line 11: a TODO is left/);
   fs.writeFileSync(file, LOG(['5000'], '1k → 2k'));
   assert.equal((await run(['costlog', 'check', file])).code, 0);
 });
@@ -261,8 +318,8 @@ test('Small review tier: little product code, no prompt or sensitive path', () =
   assert.equal(small(['src/app.js'], 400), true);
   assert.equal(small(['src/app.js'], 401), false);
   assert.equal(small(['src/app.js', 'tests/payment.test.js']), true, 'a test path is not a risk');
-  for (const p of ['core/roles/builder.md', 'AGENTS.md', 'db/001.sql', 'src/PaymentService.cs', 'src/passwordReset.js', 'src/auth/index.js', 'src/JWTToken.cs', 'package.json', 'src/appSettings.js', '.github/workflows/x.yml', 'src/user_roles.py', 'package-lock.json', 'vendor/x.js', 'src/a.min.js', 'tools/guard.mjs', 'src/authz.js', 'src/sso/x.js', 'infra/main.tf']) assert.equal(small([p]), false, p);
-  for (const p of ['src/Author.cs', 'src/tokenizer.js', 'src/controller.js']) assert.equal(isRiskPath(p), false, p);
+  for (const p of ['core/roles/builder.md', 'AGENTS.md', 'db/001.sql', 'src/PaymentService.cs', 'src/passwordReset.js', 'src/auth/index.js', 'src/JWTToken.cs', 'package.json', 'src/appSettings.js', '.github/workflows/x.yml', 'src/user_roles.py', 'package-lock.json', 'vendor/x.js', 'src/a.min.js', 'tools/guard.mjs', 'src/authz.js', 'src/sso/x.js', 'infra/main.tf', 'src/appsettings.json', 'src/app/packages.lock.json', 'npm-shrinkwrap.json', 'go.sum', 'gradle.lockfile', 'third_party/x.js', 'src/oauth2.js', 'src/OAuth2Client.cs', 'src/authenticate.js', 'src/AuthorizeFilter.cs', 'src/encrypt.js', 'src/api-keys.js', 'src/apikeys.js']) assert.equal(small([p]), false, p);
+  for (const p of ['src/Author.cs', 'src/tokenizer.js', 'src/controller.js', 'src/authoring.js']) assert.equal(isRiskPath(p), false, p);
   assert.equal(smallReason(['bin/Core.dll'], '-\t-\tbin/Core.dll').small, false, 'a binary has no line count');
   assert.equal(smallReason(['src/a.js', 'docs/x.png'], '1\t0\tsrc/a.js\n-\t-\tdocs/x.png').small, true);
   assert.equal(small(['src/ledger.js'], 5, 'ledger'), false, 'the repo\'s own sensitive paths');
@@ -286,6 +343,30 @@ test('review-tier prints Small-eligible for a small change, and Full with the re
   assert.match(small.err, /^next: if those hold, run the Small review: .*`code errors comments`/m);
   assert.match((await tier('--sensitive', '^app')).out, /^Full: not tests or docs: app\.js \(sensitive path app\.js\)$/m);
   assert.equal((await tier('--sensitive', '(')).code, 1);
+  // What git prints must not hide a path: quoted letters, a binary or a big file renamed out of tests/, a subfolder run.
+  const change = async (from, make, sub = '') => {
+    git('checkout', '-q', '-B', 'try', from);
+    make();
+    git('add', '-A');
+    git('commit', '-qm', 'try');
+    return (await run(['review-tier', '--base', 'base', '--repo-dir', path.join(dir, sub)])).out;
+  };
+  const put = (f, text) => {
+    fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+    fs.writeFileSync(path.join(dir, f), text);
+  };
+  const big = Array.from({ length: 600 }, (_, i) => `line ${i}\n`).join('');
+  assert.match(await change('base', () => put('db/añadir.sql', 'x\n')), /^Full: .*sensitive path db\/añadir\.sql/);
+  assert.match(await change('base', () => put('review/résumé.md', 'x\n')), /^Full: .*prompt file/);
+  git('checkout', '-q', 'base');
+  put('tests/core.dll', Buffer.from([0, 1, 2, 0, 3]));
+  put('tests/helper.js', big);
+  put('sub/x.js', 'a\n');
+  git('add', '-A');
+  git('commit', '-qm', 'more base');
+  assert.match(await change('base', () => { put('lib/x.txt', ''); git('mv', 'tests/core.dll', 'lib/native.dll'); }), /^Full: .*binary file lib\/native\.dll/);
+  assert.match(await change('base', () => git('mv', 'tests/helper.js', 'helper.js')), /^Full: .*size score \d+ is over/);
+  assert.match(await change('base', () => put('big.js', big), 'sub'), /^Full: .*size score 600 is over/);
 });
 
 // A Claude session holding `agents` ({id, type, card, from, to, tokens}), minutes from T0.
@@ -301,6 +382,7 @@ function sessionWith(agents) {
       JSON.stringify({ type: 'user', timestamp: at(a.from), message: { content: prompt } }),
       turn(`${a.id}1`, a.from, 'claude-opus-5-6', 1, 0, 1), turn(`${a.id}2`, a.to, 'claude-opus-5-6', a.tokens, 0, 0),
     ].join('\n'));
+    if (a.dead) fs.writeFileSync(path.join(subs, `agent-${a.id}.jsonl`), JSON.stringify({ type: 'user', timestamp: at(a.from), message: { content: [{ type: 'text', text: prompt }] } }));
     if (a.type) fs.writeFileSync(path.join(subs, `agent-${a.id}.meta.json`), JSON.stringify({ agentType: a.type, description: a.id }));
   }
   return file;
@@ -416,4 +498,96 @@ test('with no transcript the ledger is still read, and the other dispatches poin
   } finally {
     fs.rmSync(ledgerFile());
   }
+});
+
+test('an agent stopped before its first answer keeps its own row and result, with no count', () => {
+  const data = board([[5, 'builder dispatched on #1', 'c1'], [15, 'builder dispatched on #1', 'c1'], [16, 'builder no report (usage limit)', 'c1'], [40, 'builder DONE', 'c1']]);
+  const long = { id: 'long', type: 'builder', card: 'c1', from: 5, to: 40, tokens: 100 };
+  const md = draft(data, sessionWith([long, { id: 'dead', type: 'builder', card: 'c1', from: 15, to: 15, dead: true }]));
+  assert.deepEqual(cellsOf(md).map((c) => [c[0], c[2], c[3]]), [['long', '100', 'builder dispatched on #1'], ['dead', 'n/a (no usage in the transcript)', 'builder no report (usage limit)']]);
+  // The same second agent with nothing on disk is not the first one resumed: that one had not reported.
+  assert.equal(cellsOf(draft(data, sessionWith([long]))).length, 2);
+});
+
+test('totals and share with nothing to add up say so instead of 0 and 100%', () => {
+  const env = { ORC_DATA_DIR: tempDir('none') };
+  appendLedger({ startedUtc: at(5), endedUtc: at(9), sessionId: 'sess-m', card: 'c1', role: 'builder', tool: 'codex', model: 'm', tokens: null, exit: 1, brief: 'b.md' }, env);
+  const data = board([]);
+  const md = costlog(data, 's', taskUsage(sessionWith([]), { ...sessionWindow(data, 's'), env }));
+  assert.match(md, /^- Tokens: n\/a \(none of the 1 rows above has a count\)$/m);
+  assert.match(md, /^- Orchestrator share: n\/a \(none of the 1 dispatches has a price; /m);
+});
+
+test('an orchestrator whose first turn is long after the board session began says part of it is missing', () => {
+  const data = board([]);
+  const file = path.join(tempDir('late'), 'l.jsonl');
+  const line = (min) => {
+    fs.writeFileSync(file, turn('m', min, 'claude-opus-5-6', 1000, 0, 10));
+    return /^- Orchestrator context:.*/m.exec(draft(data, file))[0];
+  };
+  assert.match(line(45), /its first turn is 45 min after that start/);
+  assert.doesNotMatch(line(20), /first turn/);
+  // A model with no list price is said, not counted as free.
+  fs.writeFileSync(file, turn('m', 1, 'some-model', 1000, 0, 10));
+  assert.match(draft(data, file), /^- Orchestrator share: n\/a \(no list price for its model\)$/m);
+});
+
+test('with no transcript every open board session may own a run with no card', () => {
+  const env = { ORC_DATA_DIR: tempDir('rival'), CLAUDE_CODE_SESSION_ID: 'gone' };
+  appendLedger({ startedUtc: at(35), endedUtc: at(39), sessionId: 'gone', card: null, role: 'refuter', tool: 'codex', model: 'm', tokens: 9, exit: 0, brief: 'b' }, env);
+  const data = board([]);
+  data.sessions['other-session'] = { started: at(30), completed: at(60), events: [] };
+  assert.match(costlog(data, 's', taskUsage(null, { ...sessionWindow(data, 's'), env })), /TODO: its brief names no card and other-session was open too/);
+});
+
+test('outside Claude Code a run with no card is a TODO in the draft, never dropped', () => {
+  const env = { ORC_DATA_DIR: tempDir('unplaced') };
+  const e = { startedUtc: at(5), endedUtc: at(9), sessionId: null, card: null, role: 'refuter', tool: 'codex', model: 'm', tokens: 9, exit: 0, brief: 'second.md' };
+  appendLedger(e, env);
+  appendLedger({ ...e, startedUtc: at(500) }, env);
+  appendLedger({ ...e, sessionId: 'a-claude-session' }, env);
+  const data = board([]);
+  const md = costlog(data, 's', taskUsage(null, { ...sessionWindow(data, 's'), env }));
+  assert.equal(md.match(/^TODO: a refuter run on codex .*\(9 tokens, brief second\.md\) names no card/gm)?.length, 1);
+  assert.equal(taskUsage(sessionWith([]), { ...sessionWindow(data, 's'), env }).unplaced.length, 0, 'a Claude session records its own id');
+});
+
+test('a board session with no readable time claims no agent by the clock, and says so', () => {
+  const data = board([]);
+  data.sessions.s = { started: 'soon', events: [] };
+  const u = taskUsage(sessionWith([{ id: 'x', type: 'builder', from: 5, to: 9, tokens: 1 }, { id: 'y', type: 'builder', card: 'c1', from: 5, to: 9, tokens: 1 }]), sessionWindow(data, 's'));
+  assert.deepEqual(u.rows.map((r) => r.purpose), ['y']);
+  assert.match(u.warnings.join(), /no readable start time/);
+  const env = { ORC_DATA_DIR: tempDir('undated') };
+  appendLedger({ startedUtc: at(5), endedUtc: at(9), sessionId: null, card: 'c1', role: 'refuter', tool: 'codex', model: 'm', tokens: 9, exit: 0, brief: 'b' }, env);
+  assert.equal(taskUsage(null, { ...sessionWindow(data, 's'), env }).rows.length, 1, 'a run that names the card still counts');
+});
+
+test('another session is a rival only under its whole id', () => {
+  const data = board([]);
+  data.sessions['2026-x'] = { started: at(0), completed: at(60), events: [] };
+  const file = sessionWith([{ id: 'plain', type: 'builder', from: 5, to: 9, tokens: 1 }]);
+  fs.appendFileSync(file, `\n${JSON.stringify({ type: 'assistant', timestamp: at(3), message: { content: [{ type: 'tool_use', id: 't', name: 'Bash', input: { command: 'event 2026-x-2 "hi"' } }] } })}`);
+  assert.doesNotMatch(draft(data, file), /was open too/);
+});
+
+test('costlog finds the running session\'s transcript by itself, also under CLAUDE_CONFIG_DIR', async () => {
+  const config = tempDir('config');
+  const from = transcript();
+  fs.cpSync(path.dirname(from), path.join(config, 'projects', 'p'), { recursive: true });
+  const file = path.join(tempDir('auto'), 'e.json');
+  fs.writeFileSync(file, JSON.stringify(BOARD));
+  Object.assign(process.env, { CLAUDE_CONFIG_DIR: config, CLAUDE_CODE_SESSION_ID: 'sess-1' });
+  try {
+    const r = await run(['costlog', '--session', 's1', '--board-export', file]);
+    assert.equal(r.err, '');
+    assert.match(r.out, /^- Orchestrator context: 40k → 102k/m);
+  } finally {
+    delete process.env.CLAUDE_CONFIG_DIR;
+    delete process.env.CLAUDE_CODE_SESSION_ID;
+  }
+});
+
+test('stats reads the tool of a routed run from the drafted Model cell', () => {
+  for (const [cell, engine] of [['claude-opus-5-6 (claude-code, routed)', 'Claude Opus'], ['sonnet (claude-code, routed)', 'Claude Sonnet'], ['gpt-6.3-astra (codex, routed)', 'Codex'], ['gemini-helium-high (antigravity, routed)', 'Antigravity (routed)']]) assert.equal(engineOf(cell), engine, cell);
 });

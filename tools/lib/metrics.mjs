@@ -206,6 +206,12 @@ export function agentResult(agentType, texts, findingsModeAt = []) {
   return r;
 }
 
+// One message can be several requests (`usage.iterations`): the model, a server tool such as the advisor, the model again.
+// The message's own counts add up the model's requests, so its cached context is counted once per request, and leave out
+// the advisor's, which carry their own model.
+const requestsOf = (u) => (Array.isArray(u.iterations) ? u.iterations.filter((i) => i && typeof i === 'object') : []);
+const contextTokens = (u) => Number(u.input_tokens ?? 0) + Number(u.cache_creation_input_tokens ?? 0) + Number(u.cache_read_input_tokens ?? 0);
+
 // One agent (the main thread or one subagent), counting only what happened in [since, until].
 export function measureAgent(ev, since, until, roots, agentType) {
   const inWindow = (t) => t >= since && t <= until;
@@ -219,10 +225,16 @@ export function measureAgent(ev, since, until, roots, agentType) {
   for (const t of turns) {
     addUsage(tokens, t.u);
     addUsage((byModel[t.model] ??= newCounter()), t.u);
-    const ctx = Number(t.u.input_tokens ?? 0) + Number(t.u.cache_creation_input_tokens ?? 0) + Number(t.u.cache_read_input_tokens ?? 0);
-    initial ??= ctx;
-    if (ctx > peak) peak = ctx;
-    final = ctx + Number(t.u.output_tokens ?? 0);
+    for (const i of requestsOf(t.u)) {
+      if (!i.model || i.type === 'message') continue;
+      addUsage(tokens, i);
+      addUsage((byModel[i.model] ??= newCounter()), i);
+    }
+    const own = requestsOf(t.u).filter((i) => i.type === 'message');
+    const last = own.at(-1) ?? t.u;
+    initial ??= contextTokens(own[0] ?? t.u);
+    peak = Math.max(peak, contextTokens(last));
+    final = contextTokens(last) + Number(last.output_tokens ?? 0);
     times.push(t.ts);
   }
   const toolCalls = {};
@@ -247,7 +259,7 @@ export function measureAgent(ev, since, until, roots, agentType) {
   for (const x of texts) times.push(x.ts);
   const start = times.length ? Math.min(...times) : null;
   const end = times.length ? Math.max(...times) : null;
-  const models = Object.keys(byModel);
+  const models = [...new Set(turns.map((t) => t.model))];
   return {
     model: models.length ? models.join(',') : null,
     startedUtc: iso(start),
@@ -491,7 +503,10 @@ export function orcTop(cwd) {
 // A default `.orc/<sub>` folder, unless the caller names one (then git is not asked).
 export const orcDir = (cwd, sub, given) => path.resolve(cwd, given ?? path.join(orcTop(cwd), '.orc', sub));
 
-export function findTranscript(id, projectsDir = path.join(os.homedir(), '.claude', 'projects')) {
+// Where Claude Code keeps its transcripts.
+export const claudeProjects = (env = process.env, home = os.homedir()) => path.join(env.CLAUDE_CONFIG_DIR?.trim() || path.join(home, '.claude'), 'projects');
+
+export function findTranscript(id, projectsDir = claudeProjects()) {
   if (!id) throw new Error('metrics: no session id. Run inside Claude Code (CLAUDE_CODE_SESSION_ID) or pass --session / --transcript.');
   if (!/^[\w.-]+$/.test(id)) throw new Error(`metrics: --session ${id} is not a session id`);
   const dirs = fs.existsSync(projectsDir) ? fs.readdirSync(projectsDir, { withFileTypes: true }).filter((d) => d.isDirectory()) : [];
