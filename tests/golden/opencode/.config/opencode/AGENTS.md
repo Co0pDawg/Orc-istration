@@ -109,7 +109,7 @@ Something odd that no rule covers, in any session, goes on one line in `~/.orc/l
 
 ## Standing preferences (the owner's; edit to taste)
 - Concise replies; clock times in 12-hour AM/PM.
-- Draft PRs only, and commits go to a feature branch, not `main` or `develop`.
+- Open PRs as drafts and merge only by the two routes in `orchestration/wrap-up.md` step 8. Commits go to a feature branch, not `main` or `develop`.
 - End every pull request description with the line `Built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) 🧌`. When the tool adds its own generated-with line, join the two into one line (the tool notes give the exact form).
 - Run DB migrations against a local database only.
 - Before filing a bug, check for an open bug with the same root cause and extend it.
