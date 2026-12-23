@@ -8,7 +8,7 @@
     "low": { "model": "flash" },
     "mid": { "model": "flash" },
     "high": { "model": "pro" },
-    "headless": { "low": "gemini-3.8-flash-low", "mid": "gemini-3.8-flash-medium", "high": "gemini-3.8-flash-high" }
+    "headless": { "low": "gemini-helium-low", "mid": "gemini-helium-medium", "high": "gemini-helium-high" }
   },
   "gemini-cli": {
     "low": { "model": "gemini-3-flash-preview" },

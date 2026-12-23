@@ -481,7 +481,7 @@ test('dispatch routes to the first available tool, falls back before starting, a
   const r1 = cli(['dispatch', '--role', 'builder', '--brief', briefFile(), '--dry-run'], first);
   assert.equal(r1.err, '');
   assert.ok(r1.out.startsWith(`${stubCommand(sf)} -p `), r1.out);
-  assert.match(r1.out, / --agent builder --model gemini-3\.8-flash-high/);
+  assert.match(r1.out, / --agent builder --model gemini-helium-high/);
 
   // A tool that starts and exits non-zero is not retried on the next.
   const both = tempDir('stub2');
