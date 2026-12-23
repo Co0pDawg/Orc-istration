@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { main } from '../tools/orc.mjs';
 import { parseRunLog, verdictOf, sourceOf, calibrationReport, aggregate, precision } from '../tools/lib/calibration.mjs';
 import { parseExpected } from '../tools/lib/corpus.mjs';
-import { DEFAULT_PRICES, readTranscript, measureAgent, redactPath, agentResult, loopOutcomes, findingsFromLog, routedAgentsFromLog, runReport, findTranscript, cost, metricsReport, loadRuns, isoWeek } from '../tools/lib/metrics.mjs';
+import { DEFAULT_PRICES, readTranscript, measureAgent, redactPath, agentResult, loopOutcomes, findingsFromLog, routedAgentsFromLog, runReport, findTranscript, cost, metricsReport, loadRuns, isoWeek, uniqueAgents } from '../tools/lib/metrics.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FIX = path.join(REPO, 'tests', 'fixtures');
@@ -801,9 +801,39 @@ test('metricsReport counts builder BLOCKED and QUESTION reports on the Build loo
   Object.assign(rep, { runId: 'run-q', developer: 'abc123', branch: 'feature/q', schemaVersion: 1 });
   rep.outcomes.refuter = { verdicts: 1, accept: 1, rework: 0, acceptedFirstPass: 1, openRework: 0 };
   rep.outcomes.builder = { done: 1, blocked: 2, partial: 0, question: 3 };
-  assert.match(metricsReport([rep]), /2 builder BLOCKED and 3 QUESTION reports\./);
+  assert.match(metricsReport([rep]), /2 builder BLOCKED and 3 QUESTION reports\.\nThese figures sum run reports, so overlapping windows of one session can count a verdict twice\./);
   delete rep.outcomes.builder;
   assert.match(metricsReport([rep]), /0 builder BLOCKED and 0 QUESTION reports\./, 'no builder outcomes count as 0');
+});
+
+test('metricsReport counts an agent once when overlapping run windows of one session both hold it', () => {
+  const makeRun = (id) => {
+    const rep = runReport(MAIN, 'pre-pr-review', { until: at(60), roots: ROOTS }).report;
+    return Object.assign(rep, { runId: id, developer: 'abc123', branch: 'feature/4242-x', schemaVersion: 1 });
+  };
+  const a = makeRun('run-a');
+  const b = makeRun('run-b');
+  const id = a.agents[0].agentId;
+  assert.equal(b.agents[0].agentId, id, 'both windows hold the same agent');
+  b.agents[0].tokens.context += 1000;
+  assert.equal([...metricsReport([a, b]).matchAll(/^\| review-verifier \| 1 \|/gm)].length, 1);
+  const kept = uniqueAgents([a, b]);
+  assert.equal(kept.length, 1);
+  assert.equal(kept[0].runId, 'run-b', 'the fullest window wins');
+  assert.equal(kept[0].tokens.context, b.agents[0].tokens.context);
+  assert.equal(a.agents[0].runId, undefined, 'input agents are not written to');
+  assert.equal(uniqueAgents([b, a])[0].runId, 'run-b', 'order does not change the winner');
+  assert.equal(uniqueAgents([a, makeRun('run-c')])[0].runId, 'run-a', 'a tie keeps the first record seen');
+
+  const other = Object.assign(makeRun('run-d'), { sessionId: 'sess-2' });
+  assert.equal(uniqueAgents([a, other]).length, 2, 'the same agentId in another session is another agent');
+  const noSession = Object.assign(makeRun('run-e'), { sessionId: undefined });
+  assert.equal(uniqueAgents([noSession, noSession]).length, 2, 'records without a sessionId are never merged');
+  const noId = makeRun('run-f');
+  delete noId.agents[0].agentId;
+  assert.equal(uniqueAgents([noId, noId]).length, 2, 'records without an agentId are never merged');
+  const nested = { ...makeRun('run-g'), agents: [{ ...a.agents[0], childRunId: 'run-a', tokens: { ...a.agents[0].tokens, context: 1e9 } }] };
+  assert.deepEqual(uniqueAgents([nested, a]).map((x) => x.runId), ['run-a'], "a tagged agent is taken from the child run's report");
 });
 
 test('metricsReport leaves partial runs out of cost figures and says how many', () => {

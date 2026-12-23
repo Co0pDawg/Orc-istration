@@ -9,9 +9,10 @@ import { readText } from './text.mjs';
 export const orcHome = (env = process.env) => (env.ORC_DATA_DIR?.trim() ? env.ORC_DATA_DIR : path.join(os.homedir(), '.orc'));
 export const configFile = (env = process.env) => path.join(orcHome(env), 'config.json');
 
-const KEYS = ['version', 'activeTools', 'setupCheckout', 'board', 'binaries', 'fallback', 'routing', 'autoMerge'];
+const KEYS = ['version', 'activeTools', 'setupCheckout', 'board', 'binaries', 'fallback', 'routing', 'autoMerge', 'sprint'];
 const BOARD_KEYS = ['url', 'repo'];
 const AUTOMERGE_KEYS = ['tier', 'limit'];
+const REVIEWER_KEYS = ['tool', 'model'];
 const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const isText = (v) => typeof v === 'string' && v.trim() !== '';
 
@@ -139,6 +140,20 @@ export function validateConfig(config, { tools, roles, file }) {
       }
     }
   }
+  // Read by the orchestrator (orchestration/sprint.md), not by a command.
+  if (Object.hasOwn(config, 'sprint')) {
+    const r = config.sprint?.reviewer;
+    if (!isObject(config.sprint) || !isObject(r)) problems.push('sprint: must be an object with reviewer, an object with tool and optional model');
+    else {
+      for (const k of Object.keys(config.sprint)) if (k !== 'reviewer') problems.push(`sprint: unknown key "${k}" (known: reviewer)`);
+      for (const k of Object.keys(r)) if (!REVIEWER_KEYS.includes(k)) problems.push(`sprint.reviewer: unknown key "${k}" (known: ${REVIEWER_KEYS.join(', ')})`);
+      if (Object.hasOwn(r, 'model') && !isText(r.model)) problems.push('sprint.reviewer.model: must be a model slug');
+      if (tool(r.tool, 'sprint.reviewer.tool') === 'unknown') {
+        warn('sprint.reviewer.tool: not a known tool id, so sprint is dropped');
+        delete out.sprint;
+      }
+    }
+  }
   if (problems.length) throw new Error(`${file}: ${problems.join('; ')}`);
   return { config: out, warnings };
 }
@@ -170,7 +185,7 @@ export function loadConfig({ tools, roles, env = process.env, fsImpl = fs }) {
   return { file, ...validateConfig(config, { tools, roles, file }) };
 }
 
-// The board default config.json gives install, status, sync and doctor: null with no board, {error} for a local
+// The board default config.json gives install, status, sync, doctor and stats: null with no board, {error} for a local
 // address with no repo, else {board, boardRepo, file}. `isArtifactBoard` is install's own test for an artifact address.
 export function boardDefault(config, file, isArtifactBoard) {
   const b = config?.board;

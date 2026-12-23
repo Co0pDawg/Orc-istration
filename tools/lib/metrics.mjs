@@ -549,7 +549,7 @@ export function capture({ cwd, workflow, session, transcript, log, mode, version
 
 // ---------- report ----------
 
-const median = (values) => {
+export const median = (values) => {
   const v = values.filter((x) => x !== null && x !== undefined && !Number.isNaN(x)).sort((a, b) => a - b);
   if (!v.length) return null;
   const mid = Math.floor(v.length / 2);
@@ -617,13 +617,46 @@ function agentSuccess(type, as) {
   return '';
 }
 
+// A list that is absent, or holds only objects: anything else would break the reports that read it.
+const objects = (x) => x === undefined || (Array.isArray(x) && x.every((v) => v !== null && typeof v === 'object'));
+
 export function loadRuns(dir) {
   if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error(`metrics: no metrics folder at ${dir}`);
-  const runs = readReports(dir).filter((r) => r.schemaVersion === SCHEMA_VERSION && r.startedUtc);
+  const runs = readReports(dir).filter((r) => r.schemaVersion === SCHEMA_VERSION && r.startedUtc && objects(r.agents) && objects(r.childRuns));
   const parentOf = {};
-  for (const r of runs) for (const c of r.childRuns ?? []) if (c.runId) parentOf[c.runId] = r.runId;
+  // Two captures of one window can list each other: the second link would leave both nested and neither counted.
+  const isUnder = (id, ancestor) => {
+    for (let at = id; at; at = parentOf[at]) if (at === ancestor) return true;
+    return false;
+  };
+  for (const r of runs) for (const c of r.childRuns ?? []) if (c.runId && !isUnder(r.runId, c.runId)) parentOf[c.runId] = r.runId;
   for (const r of runs) r.nestedIn = parentOf[r.runId] ?? null;
   return runs;
+}
+
+// Overlapping capture windows of one session each hold the same agent, so one record per `${sessionId}:${agentId}`
+// is kept: the fullest window's. An agent tagged with a childRunId is taken from the child's own report when that
+// holds it, else from the tagged copy.
+export function uniqueAgents(runs) {
+  const kept = new Map();
+  const tagged = new Map();
+  const loose = [];
+  const loaded = new Set(runs.map((r) => r.runId));
+  for (const r of runs) {
+    for (const a of r.agents ?? []) {
+      const rec = { ...a, runId: r.runId };
+      if (!r.sessionId || !a.agentId) {
+        if (!a.childRunId || !loaded.has(a.childRunId)) loose.push(rec);
+        continue;
+      }
+      const into = a.childRunId ? tagged : kept;
+      const key = `${r.sessionId}:${a.agentId}`;
+      const prev = into.get(key);
+      if (!prev || (a.tokens?.context ?? 0) > (prev.tokens?.context ?? 0)) into.set(key, rec);
+    }
+  }
+  for (const [key, rec] of tagged) if (!kept.has(key)) kept.set(key, rec);
+  return [...kept.values(), ...loose];
 }
 
 export function metricsReport(runs, prices = DEFAULT_PRICES) {
@@ -669,10 +702,10 @@ export function metricsReport(runs, prices = DEFAULT_PRICES) {
   }
 
   L.push('## Agents', '');
-  L.push("One row per agent type. An agent inside a nested run is counted once, from the nested run's report. The orchestrator row is each run's main thread.", '');
+  L.push("One row per agent type. An agent inside a nested run is counted once, from the nested run's report, and an agent in several overlapping runs of one session once, from the fullest. The orchestrator row is each run's main thread.", '');
   L.push('| Agent | Dispatches | Median initial context | Median peak context | Median context tokens | Median runtime (min) | Median reads | Chars per read | Total cost | Success |');
   L.push('|---|---|---|---|---|---|---|---|---|---|');
-  const rows = runs.flatMap((r) => [{ ...r.orchestrator, agentType: `orchestrator (${r.workflow})` }, ...(r.agents ?? []).filter((a) => !a.childRunId)]);
+  const rows = [...runs.map((r) => ({ ...r.orchestrator, agentType: `orchestrator (${r.workflow})` })), ...uniqueAgents(runs)];
   for (const [type, as] of groupBy(rows, (a) => a.agentType)) {
     const reads = sum(as.map((a) => a.filesRead.reads));
     const chars = sum(as.map((a) => a.filesRead.totalChars));
@@ -688,7 +721,7 @@ export function metricsReport(runs, prices = DEFAULT_PRICES) {
     const acc = s((r) => r.outcomes.refuter.accept);
     const rw = s((r) => r.outcomes.refuter.rework);
     L.push('## Build loop', '');
-    L.push(`Across ${loops.length} runs with a refuter: ${acc} tasks accepted, ${fpct(s((r) => r.outcomes.refuter.acceptedFirstPass), acc)} on the first pass; ${rw} REWORK rounds (${num(rw / Math.max(1, acc), 2)} per accepted task); ${s((r) => r.outcomes.refuter.openRework)} REWORK still open at capture; ${s((r) => r.outcomes.builder?.blocked ?? 0)} builder BLOCKED and ${s((r) => r.outcomes.builder?.question ?? 0)} QUESTION reports.`, '');
+    L.push(`Across ${loops.length} runs with a refuter: ${acc} tasks accepted, ${fpct(s((r) => r.outcomes.refuter.acceptedFirstPass), acc)} on the first pass; ${rw} REWORK rounds (${num(rw / Math.max(1, acc), 2)} per accepted task); ${s((r) => r.outcomes.refuter.openRework)} REWORK still open at capture; ${s((r) => r.outcomes.builder?.blocked ?? 0)} builder BLOCKED and ${s((r) => r.outcomes.builder?.question ?? 0)} QUESTION reports.`, 'These figures sum run reports, so overlapping windows of one session can count a verdict twice.', '');
   }
 
   // A re-run of a review on the same branch carries verdicts forward, so only the latest report per branch counts.
