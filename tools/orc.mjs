@@ -1113,7 +1113,7 @@ export async function main(argv, io = { out: console.log, err: console.error, st
   if (opt.date !== undefined && cmd !== 'release') return fail('--date applies to release only');
   if (opt['base-changelog'] !== undefined && (cmd !== 'release' || opt._[1] !== 'check')) return fail('--base-changelog applies to release check only');
   if (opt.shell !== undefined && cmd !== 'gate') return fail('--shell applies to gate only');
-  if (opt.head !== undefined && cmd !== 'pr-size') return fail('--head and --sensitive apply to pr-size only');
+  if (opt.head !== undefined && cmd !== 'pr-size') return fail('--head applies to pr-size only');
   if (opt.sensitive !== undefined && !['pr-size', 'review-tier'].includes(cmd)) return fail('--sensitive applies to pr-size and review-tier only');
   if ((opt['max-words'] !== undefined || opt['max-bytes'] !== undefined || opt.ascii) && cmd !== 'text-check') return fail('--max-words, --max-bytes and --ascii apply to text-check only');
   const benchOnly = ['variant', 'models', 'runs', 'keep', 'keep-output'].filter((k) => opt[k] !== undefined);
@@ -2190,20 +2190,19 @@ export async function main(argv, io = { out: console.log, err: console.error, st
         board: opt.board,
         boardRepo: opt['board-repo'] && path.resolve(opt['board-repo']),
       });
-      // Usage comes from the transcript of the Claude Code session running this, or the one --transcript names. With
-      // neither, the draft says TODO as before.
-      const claudeSession = process.env.CLAUDE_CODE_SESSION_ID;
-      let usage = null;
-      if (opt.transcript || claudeSession) {
+      // Usage comes from the transcript of the Claude Code session running this, or the one --transcript names, and from
+      // the dispatch ledger, which is read on every tool.
+      let transcript = opt.transcript ? path.resolve(opt.transcript) : null;
+      if (!transcript && process.env.CLAUDE_CODE_SESSION_ID) {
         try {
-          const transcript = opt.transcript ? path.resolve(opt.transcript) : findTranscript(claudeSession);
-          usage = taskUsage(transcript, sessionWindow(data, opt.session));
-          usage.warnings.forEach((w) => io.err(`WARN costlog: ${w}`));
+          transcript = findTranscript(process.env.CLAUDE_CODE_SESSION_ID);
         } catch (e) {
-          if (opt.transcript) throw e;
-          io.err(`WARN costlog: no usage figures (${e.message})`);
+          io.err(`WARN costlog: only the dispatch ledger was read (${e.message})`);
         }
       }
+      const found = taskUsage(transcript, sessionWindow(data, opt.session));
+      found.warnings.forEach((w) => io.err(`WARN costlog: ${w}`));
+      const usage = transcript || found.rows.length ? found : null;
       emit(costlog(data, opt.session, usage));
       return 0;
     } catch (e) {

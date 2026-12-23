@@ -4,8 +4,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { briefCard } from './brief.mjs';
 import { orcHome } from './config.mjs';
-import { cost, DEFAULT_PRICES, readTranscript, measureAgent, runReport } from './metrics.mjs';
+import { cost, DEFAULT_PRICES, readTranscript, measureAgent } from './metrics.mjs';
+import { readText } from './text.mjs';
 
 export const ledgerFile = (env = process.env) => path.join(orcHome(env), 'usage', 'dispatches.jsonl');
 
@@ -42,7 +44,7 @@ function recentJsonl(dir, since, depth) {
 // headless runs can share a folder and a second, so time and folder alone could name another run's file. None or
 // several is null: a count that may be someone else's is not recorded.
 function sessionFile(files, briefText, since) {
-  const needle = JSON.stringify(briefText.trim().slice(0, 2000)).slice(1, -1);
+  const needle = JSON.stringify(briefText.trim()).slice(1, -1);
   if (!needle) return null;
   const hits = files.filter((f) => {
     try {
@@ -120,28 +122,80 @@ export function readLedger({ since, until, sessionId = null, cards = [], env = p
 
 // ---------- one task ----------
 
-const SKIP_AGENT = /^(unknown|model-calls)$/;
+// The first message a subagent got: when it arrived, and the card its BOARD line names (null when the brief has none,
+// says `BOARD: none`, or sits in a file the prompt only points at).
+function firstPrompt(file) {
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    let o;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (o?.type !== 'user' || o.message?.content == null) continue;
+    const c = o.message.content;
+    const text = typeof c === 'string' ? c : c.filter((b) => b?.type === 'text').map((b) => b.text).join('\n');
+    return { card: briefCard(text), at: o.timestamp ?? null };
+  }
+  return { card: null, at: null };
+}
 
-// {rows, orchestrator, warnings} for one task's window. A row: {agent, model, purpose, card, start, tokens, tools,
-// minutes, cost, routed}. `tokens` is the agent's context when it finished plus its last answer, the figure Claude Code
-// shows in a completion notice, so it compares with older logs. `cost` is in US dollars at API list prices, or null.
+function agentType(file) {
+  try {
+    const meta = JSON.parse(readText(file.replace(/\.jsonl$/, '.meta.json')));
+    return { type: meta.agentType ? String(meta.agentType) : null, description: String(meta.description ?? '') };
+  } catch {
+    return { type: null, description: '' };
+  }
+}
+
+// {rows, orchestrator, warnings, shared} for one task. `transcript` is null outside Claude Code: then only the ledger is
+// read and `orchestrator` is null. A row: {agent, model, purpose, card, start, end, tokens, tools, minutes, cost, routed}.
+// `tokens` is the agent's context when it finished plus its last answer, the figure Claude Code shows in a completion
+// notice, so it compares with older logs. `cost` is in US dollars at API list prices, or null.
+//
+// One Claude Code session can run several tasks at once, so each agent goes to one of them, whole: to the task whose
+// card its brief names, else to the task in whose window it started. `shared` counts the agents of other tasks active in
+// this window; the orchestrator's own turns cannot be split between them.
 export function taskUsage(transcript, { since, until, cards = [], prices = DEFAULT_PRICES, env = process.env }) {
-  const { report } = runReport(transcript, 'session', { since, until });
-  const rows = report.agents
-    .filter((a) => !SKIP_AGENT.test(a.agentType))
-    .map((a) => ({
-      agent: a.agentType,
-      model: a.model,
-      purpose: a.description,
-      card: null,
-      start: a.startedUtc,
-      tokens: a.finalContextTokens,
-      tools: Object.values(a.toolCalls).reduce((s, n) => s + n, 0),
-      minutes: minutesBetween(a.startedUtc, a.endedUtc),
-      cost: cost(a.tokensByModel, prices),
-      routed: false,
-    }));
-  const ledger = readLedger({ since, until, sessionId: report.sessionId, cards, env });
+  const rows = [];
+  const warnings = [];
+  let shared = 0;
+  let orchestrator = null;
+  const sessionId = transcript ? path.basename(transcript, '.jsonl') : env.CLAUDE_CODE_SESSION_ID ?? null;
+  if (transcript) {
+    const o = measureAgent(readTranscript(transcript), since, until, [], 'orchestrator');
+    orchestrator = { turns: o.turns, model: o.model, start: o.initialContextTokens, end: o.finalContextTokens, peak: o.peakContextTokens, cost: cost(o.tokensByModel, prices) };
+    const dir = path.join(path.dirname(transcript), sessionId, 'subagents');
+    for (const f of fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => /^agent-.*\.jsonl$/.test(n)).sort() : []) {
+      const file = path.join(dir, f);
+      const a = measureAgent(readTranscript(file), -Infinity, Infinity, [], 'agent');
+      if (!a.turns) continue;
+      const prompt = firstPrompt(file);
+      const start = prompt.at ?? a.startedUtc;
+      const mine = prompt.card ? cards.includes(prompt.card) : Date.parse(start) >= since && Date.parse(start) <= until;
+      if (!mine) {
+        if (Date.parse(start) <= until && Date.parse(a.endedUtc) >= since) shared++;
+        continue;
+      }
+      const { type, description } = agentType(file);
+      if (!type) warnings.push(`${f} has no readable .meta.json, so its agent type is unknown`);
+      rows.push({
+        agent: type ?? 'unknown',
+        model: a.model,
+        purpose: description,
+        card: prompt.card,
+        start,
+        end: a.endedUtc,
+        tokens: a.finalContextTokens,
+        tools: Object.values(a.toolCalls).reduce((n, x) => n + x, 0),
+        minutes: minutesBetween(start, a.endedUtc),
+        cost: cost(a.tokensByModel, prices),
+        routed: false,
+      });
+    }
+  }
+  const ledger = readLedger({ since, until, sessionId, cards, env });
   for (const e of ledger.entries) {
     rows.push({
       agent: e.role,
@@ -149,6 +203,7 @@ export function taskUsage(transcript, { since, until, cards = [], prices = DEFAU
       purpose: e.brief ?? '',
       card: e.card ?? null,
       start: e.startedUtc,
+      end: e.endedUtc ?? null,
       tokens: e.tokens ?? null,
       tools: null,
       minutes: minutesBetween(e.startedUtc, e.endedUtc),
@@ -157,18 +212,7 @@ export function taskUsage(transcript, { since, until, cards = [], prices = DEFAU
       exit: e.exit ?? null,
     });
   }
+  if (ledger.bad) warnings.push(`${ledger.bad} line(s) of ${path.basename(ledgerFile(env))} are not dispatch records`);
   rows.sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
-  const o = report.orchestrator;
-  return {
-    rows,
-    orchestrator: {
-      turns: o.turns,
-      model: o.model,
-      start: o.initialContextTokens,
-      end: o.finalContextTokens,
-      peak: o.peakContextTokens,
-      cost: cost(o.tokensByModel, prices),
-    },
-    warnings: ledger.bad ? [`${ledger.bad} line(s) of ${path.basename(ledgerFile(env))} are not dispatch records`] : [],
-  };
+  return { rows, orchestrator, warnings, shared };
 }

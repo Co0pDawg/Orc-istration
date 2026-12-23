@@ -147,6 +147,8 @@ export function briefCard(text) {
 
 // A path in a Scope item: a code span or a bare word that has a slash or a file extension.
 const PATH_WORD = /^[\w.@~*+/:-]*(?:\/[\w.@~*+/:-]*|\.[A-Za-z][A-Za-z0-9]{0,7})$/;
+// File names with neither, which rule a lower tier out.
+const BARE_FILE = /^(?:Dockerfile|Makefile|Jenkinsfile|Gemfile|Rakefile|Procfile|Vagrantfile|Justfile)$/i;
 // Prose abbreviations that look like a file name.
 const NOT_PATH = /^(?:e\.g|i\.e|etc)$/i;
 
@@ -162,7 +164,7 @@ export function lighterTier(text, role) {
   const scope = lines.slice(at, end < 0 ? undefined : end).filter((l) => !WORKTREE_LINE.test(l));
   // The template's own label text ("exact files or URLs; ...") names no path.
   const words = scope.join('\n').split(/[\s`"'(),;<>[\]]+/).map((w) => w.replace(/^\*\*|[.:*]+$/g, '').replace(/\\/g, '/'));
-  const paths = [...new Set(words.filter((w) => PATH_WORD.test(w) && !NOT_PATH.test(w)))];
+  const paths = [...new Set(words.filter((w) => (PATH_WORD.test(w) || BARE_FILE.test(w)) && !NOT_PATH.test(w)))];
   if (!paths.length) return null;
   // An absolute path or a URL may sit under a folder named docs or tests that says nothing about the file.
   if (paths.some((p) => /^(?:[A-Za-z]:|\/|~|\w+:\/\/)/.test(p))) return null;

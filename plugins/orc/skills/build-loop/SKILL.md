@@ -42,6 +42,7 @@ Spec → builder → refuter → orchestrator reads the diff.
   - Any SPEC VS INTENT entry makes the refuter's verdict REWORK addressed to your spec, not the builder (its MUST-FIX may be none): fix the spec, then re-dispatch. An ACCEPT never stands with one open.
 - Read-only agents may run in parallel; each file has one writer at a time. Parallel builders each get their own worktree, split by file ownership; `git apply` the smaller diff onto the main worktree.
 - At most 3 high-tier agents in flight; stage fan-outs 3+3, with the mandatory agent first. After a builder that used >300k tokens, refute inline, use a Mid-tier refuter, or wait.
+- `Orc orchestration: lite` covers this loop too (`orchestration/brief.md`).
 - Fresh evidence only: a green test run older than the last edit doesn't count.
 - Work that runs tests and then commits stays on the high tier, or the brief says to wait for the run, since a Mid-tier builder can hand back mid-run.
 - Batch related fixes into one builder, so large files are read once. Stop agents that drift off their orders.

@@ -42,8 +42,9 @@ export const isDocPath = (p) => {
 // names money, security, data schema or configuration. The limit and the lanes a Small review runs come from replaying
 // past reviews (docs/rulebook-notes.md, "Small review tier").
 export const SMALL_MAX_SCORE = 400;
-const RISK_WORD = /^(?:auth|oauth|authentication|authorization|login|password|secret|token|jwt|credential|session|permission|role|security|crypto|encryption|tenant|tenancy|payment|billing|invoice|refund|price|pricing|migration|schema|config|configuration|settings?)s?$/i;
-const RISK_FILE = /\.(sql|ya?ml|toml|ini|cfg|conf|config|env|props|targets|csproj|lock)$|(^|\/)\.[^/]+|(^|\/)(dockerfile|makefile|package\.json)$/i;
+const RISK_WORD = /^(?:auth|authn|authz|oauth|oidc|sso|saml|acl|rbac|admin|guard|stripe|paypal|checkout|authentication|authorization|login|password|secret|token|jwt|credential|session|permission|role|security|crypto|encryption|tenant|tenancy|payment|billing|invoice|refund|price|pricing|migration|schema|config|configuration|settings?)s?$/i;
+// The generated and vendored files that `score` leaves out are here too: they would otherwise count as no change at all.
+const RISK_FILE = /\.(sql|ya?ml|toml|ini|cfg|conf|config|env|props|targets|csproj|lock|tf|tfvars|bicep)$|(^|\/)\.[^/]+|(^|\/)(dockerfile|makefile|package(-lock)?\.json)$|\.min\.|\.designer\.cs$|(^|\/)(vendor|node_modules)\//i;
 // Names are read word by word, so `PaymentService.cs`, `payment-service.js` and `payment/index.js` all count and
 // `Author.cs` does not.
 export const isRiskPath = (p) => RISK_FILE.test(p)

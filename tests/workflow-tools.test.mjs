@@ -156,7 +156,7 @@ test('pr-size on a real repo: exclusions, binary, risk lines, an empty diff, a m
     process.env[pathKey] = savedPath;
   }
   assert.strictEqual((await run(['pr-size', '--repo-dir', dir, '--base', 'main'])).code, 1, '--head is required');
-  assert.match((await run(['review-tier', '--head', 'x'])).err, /--head and --sensitive apply to pr-size only/);
+  assert.match((await run(['review-tier', '--head', 'x'])).err, /--head applies to pr-size only/);
 });
 
 test('workflows/peer-review-score.sh is gone and peer-review.md runs pr-size', () => {
