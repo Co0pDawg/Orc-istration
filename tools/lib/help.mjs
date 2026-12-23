@@ -202,6 +202,23 @@ export const HELP = {
       '--force': 'overwrite an existing --out file',
     },
   },
+  stats: {
+    summary: 'Run statistics for the projects you choose: builder and refuter rows and the loop signal from cost logs, task verdicts from the board, and the review panel from its run logs and metrics; read-only, markdown on stdout',
+    synopsis: 'stats [--logs <dir>] [--board-export <file> | --board <url>] [--metrics <dir>] [--reviews <dir>] [--since <yyyy-mm-dd>] [--until <yyyy-mm-dd>] [--include <regex>] [--exclude <regex>] [--out <file>] [--force]',
+    options: {
+      '--logs <dir>': 'the cost logs (default <ORC_DATA_DIR or ~/.orc>/log); a file without a "# Cost log" heading, or an older "# <yyyy-mm-dd> ..." one, is skipped',
+      '--board-export <file>': 'read a board export file (default: export the board in ~/.orc/config.json through its board.repo; with neither, the board section is skipped)',
+      '--board <url>': 'export this local board through board.repo in ~/.orc/config.json',
+      '--metrics <dir>': 'the metrics reports (default <repo top>/.orc/metrics; a missing folder is skipped)',
+      '--reviews <dir>': 'the review run logs (default <repo top>/.orc/reviews; a missing folder is skipped)',
+      '--since <yyyy-mm-dd>': 'keep names whose leading date is on or after this day (a name with neither a leading date nor a `<project>--yyyy-mm-dd` one is left out and counted)',
+      '--until <yyyy-mm-dd>': 'keep names whose leading date is on or before this day',
+      '--include <regex>': 'keep only cost logs (name without .md), board sessions and review logs whose name matches (case-insensitive)',
+      '--exclude <regex>': 'leave out cost logs, board sessions and review logs whose name matches (case-insensitive)',
+      '--out <file>': 'write the report to a file instead of printing it',
+      '--force': 'overwrite an existing --out file',
+    },
+  },
   corpus: {
     repo: true,
     summary: 'List the review regression corpus, or score a panel report against one case (review/corpus.md)',

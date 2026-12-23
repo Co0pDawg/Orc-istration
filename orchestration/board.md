@@ -22,10 +22,14 @@ The protocol is the "Writing protocol" section of the board's `README.md`: read 
 1. **Start**, before the first dispatch, as one batch: the session doc `sessions/<YYYY-MM-DD>-<project>-<slug>` and one `cards/<id>` per task, every planned stage `pending`. `stages` is an array in plan order, never an object. Add `github: "owner/repo"` when the repo's tickets are GitHub issues. Then do any other Start steps the README lists for this machine.
 2. **Dispatch**: set the card's `agent`, append `{at, text: "<agent> dispatched on #<task>", card}`, update `now` and `status`. Put `BOARD: <address> card cards/<id> stage <label>` in the brief (artifact backend: add `slug <uuid>` after the address).
 3. **Check-in** and **heartbeat**: append to that dispatch event's `sub` only when something changed. Schedule a check every 20 to 30 minutes for a dispatch expected to run past about 30 minutes.
-4. **Report**: write `tokens` from the completion notice (a routed headless run: from the tool's output, `orchestration/brief.md` Routed dispatch). In that same write, read the card and correct any stage the agent did not move. Append the outcome as a top-level event naming the card (`refuter ACCEPT`, `builder done: 40 tests pass`).
-5. **Commit**: set the card's `commit` and append an event naming the hash. **PR opened**: set the session's `pr: {id, url, status: "draft"}`.
+4. **Report**: write `tokens` from the completion notice (a routed headless run: from the tool's output, `orchestration/brief.md` Routed dispatch). In that same write, read the card and correct any stage the agent did not move. Append the outcome as a top-level event naming the card (`refuter ACCEPT`, `builder DONE: 40 tests pass`).
+5. **Commit**: set the card's `commit` and append an event naming the hash. **PR opened**: set the session's `pr: {id, url, status: "draft"}`; **PR marked ready**: set its `status` to `"ready"`.
 6. **Finish**, also when the task is abandoned or handed off: session `status: "Done"`, `completed`, a closing `now` and a final event.
+
+## Verdict lines
+
+Each refuter round writes one card `progress` line that begins `verdict ACCEPT` or `verdict REWORK` (the uppercase word, then `:` and a short reason: `verdict REWORK: 2 must-fixes`). A changed mind writes `verdict revised to ACCEPT: <why>` (or `verdict revised to REWORK: <why>`), which replaces that card's previous verdict rather than adding a round. Nothing else on a card starts with the word `verdict`. `costlog` counts REWORK rounds and first-pass ACCEPTs from these lines (`README.md`, "Record format").
 
 ## Refuters, scouts and researchers
 
-Where the tool notes say these roles cannot write the board, give a refuter's brief `BOARD: none`, and after it reports, write its stage, `note` and `tokens` yourself. Builders and debuggers write their own card's `progress`, `note` and named stage. A routed headless builder may not reach the board: its brief then says `BOARD: none` and you write for it (Routed dispatch in `orchestration/brief.md`). Agents never write the session doc.
+Where the tool notes say these roles cannot write the board, give a refuter's brief `BOARD: none`, and after it reports, write its stage, `note`, `tokens` and verdict line yourself. Builders and debuggers write their own card's `progress`, `note` and named stage. A routed headless builder may not reach the board: its brief then says `BOARD: none` and you write for it (Routed dispatch in `orchestration/brief.md`). Agents never write the session doc.

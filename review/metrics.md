@@ -26,7 +26,9 @@ node <orc checkout>/tools/orc.mjs metrics capture --workflow pre-pr-review [--se
 
 ## Nested runs
 
-A run captured over a window that contains an earlier report for the same session (for example a `session` capture after a review) lists that report under `childRuns`. The agents it already counted are tagged with its `runId` in `childRunId`. The outer run's `totals` still cover everything; `ownTokens` leave the tagged agents out. The aggregate counts a nested run once: global and per-developer totals use top-level runs only, and the agent table takes tagged agents from the child's report.
+A run captured over a window that contains an earlier report for the same session (for example a `session` capture after a review) lists that report under `childRuns`. The agents it already counted are tagged with its `runId` in `childRunId`. The outer run's `totals` still cover everything; `ownTokens` leave the tagged agents out. The aggregate counts a nested run once: global and per-developer totals use top-level runs only, and the agent table takes tagged agents from the child's report (or from the outer run when the child's report is not in the folder).
+
+Two reports of one session can also overlap without either listing the other (captures whose windows cross). The agent table counts each agent once, keyed on `sessionId` and `agentId` (ids are unique only within a session), from the report with the largest `tokens.context`; an agent with no `sessionId` or `agentId` is never merged. The headline cost, the orchestrator rows, the Build loop line and the Workflows and Developers cost totals still sum each run's own figures, so overlapping windows can count a verdict or a cost twice there.
 
 ## Privacy
 
