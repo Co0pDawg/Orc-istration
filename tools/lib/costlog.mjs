@@ -50,20 +50,37 @@ export function dispatchRows(session) {
   return rows;
 }
 
-// A refuter round's card progress line (orchestration/board.md "Verdict lines"); a `revised to` line replaces the
-// card's previous verdict instead of adding one. Entries that are not objects with a text are skipped.
-const VERDICT = /^verdict (revised to )?(ACCEPT|REWORK)\b/;
+// A refuter round's card progress line (orchestration/board.md "Verdict lines"): `verdict X` opening the line, after a
+// `refuter 2` or `r2` prefix, or opening a clause after `:`, `;` or `.`; else, on older cards, the bare word opening the
+// line or following `refuter:`. Uppercase only.
+const VERDICT = /(?:^(?:(?:refuter|r)\s*\d*\s+)?|[:;.]\s+)[Vv]erdict:?\s+(revised to\s+)?(ACCEPT|REWORK)\b/i;
+const BARE_VERDICT = /^(?:refuter\s*\d*:\s*)?(ACCEPT|REWORK)\b/i;
+// `REWORK fixed inline` tells what became of a verdict already given.
+const OUTCOME = /^(?:refuter\s*\d*:\s*)?(?:ACCEPT|REWORK)\s+(?:fixed|fixes|round|applied|done)\b/;
+const upper = (word) => word !== undefined && word === word.toUpperCase();
 
-export function cardVerdicts(card) {
+// A card's verdicts in order (a `revised to` line replaces the previous one), how many lines hold an uppercase verdict
+// word that was not read as one, and whether such a line came before the first verdict.
+export function readVerdicts(card) {
   const verdicts = [];
+  let unread = 0;
+  let unreadFirst = false;
   for (const p of Array.isArray(card?.progress) ? card.progress : []) {
-    const m = p && typeof p === 'object' && typeof p.text === 'string' ? VERDICT.exec(p.text) : null;
-    if (!m) continue;
-    if (m[1] && verdicts.length) verdicts[verdicts.length - 1] = m[2];
-    else verdicts.push(m[2]);
+    if (typeof p?.text !== 'string') continue;
+    const text = p.text.trim();
+    if (OUTCOME.test(text)) continue;
+    const m = VERDICT.exec(text);
+    const word = [m?.[2], BARE_VERDICT.exec(text)?.[1]].find(upper);
+    if (!word) {
+      if (!/\b(?:ACCEPT|REWORK)\b/.test(text)) continue;
+      unread++;
+      if (!verdicts.length) unreadFirst = true;
+    } else if (m?.[1] && verdicts.length) verdicts[verdicts.length - 1] = word;
+    else verdicts.push(word);
   }
-  return verdicts;
+  return { verdicts, unread, unreadFirst };
 }
+export const cardVerdicts = (card) => readVerdicts(card).verdicts;
 
 export function costlog(data, sessionId) {
   const session = data.sessions?.[sessionId];
@@ -92,10 +109,12 @@ export function costlog(data, sessionId) {
   let tokenSum = 0;
   let tokensKnown = cards.length > 0;
   const verdictsByCard = [];
+  let unreadLines = 0;
   for (const [id, c] of cards) {
     const n = rows.filter((r) => r.card === id).length;
     const stages = Array.isArray(c.stages) ? c.stages.map((s) => `${s.label}: ${s.state}`).join(', ') : '';
-    const verdicts = cardVerdicts(c);
+    const { verdicts, unread } = readVerdicts(c);
+    unreadLines += unread;
     if (verdicts.length) verdictsByCard.push(verdicts);
     if (typeof c.tokens === 'number') tokenSum += c.tokens;
     else tokensKnown = false;
@@ -117,8 +136,9 @@ export function costlog(data, sessionId) {
   out.push('## Loop signal', '');
   out.push('- Spec defects found by builder: TODO (none | list)');
   out.push('- Refuter must-fixes: TODO (<n> confirmed, <n> rejected)');
-  out.push(`- REWORK rounds: ${reworkRounds}`);
-  out.push(`- First-pass ACCEPT: ${firstPass}`);
+  const check = verdictsByCard.length && unreadLines ? ` - TODO check: ${unreadLines} progress line(s) with an unread verdict word` : '';
+  out.push(`- REWORK rounds: ${reworkRounds}${check}`);
+  out.push(`- First-pass ACCEPT: ${firstPass}${check}`);
   out.push('- SPEC VS INTENT entries: TODO (<n>)');
   out.push('- Escaped defects: TODO (<n | none | not yet known>, then one sub-bullet per defect: found by <codex second review | review panel | later refuter | orchestrator | user in game | other>; lane <lane or none>: <what>; missed because <why>)', '');
   out.push('## Spec misses', '', 'TODO', '');

@@ -8,7 +8,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { isolateHome } from './helpers.mjs';
 import { main } from '../tools/orc.mjs';
-import { statsFilter, parseTokens, resultStatus, engineOf, roleOf, parseLoopSignal, parseCostLog, cardVerdicts, boardStats, readBoard, verdictCounts, coldRead, foundByClass, statsReport } from '../tools/lib/stats.mjs';
+import { statsFilter, parseTokens, resultStatus, engineOf, roleOf, parseLoopSignal, parseCostLog, boardStats, readBoard, verdictCounts, coldRead, foundByClass, statsReport } from '../tools/lib/stats.mjs';
+import { cardVerdicts, costlog } from '../tools/lib/costlog.mjs';
+import { uniqueAgents } from '../tools/lib/metrics.mjs';
 
 isolateHome();
 const tempDir = (name) => fs.mkdtempSync(path.join(os.tmpdir(), `orc-stats-${name}-`));
@@ -225,6 +227,9 @@ test('engineOf and roleOf map the Model and Agent cells', () => {
   assert.equal(engineOf('opus (Codex out of usage)', 'refuter'), 'Claude Opus');
   assert.equal(engineOf('gpt-6.2-astra (Codex, headless)', 'refuter'), 'Codex');
   assert.equal(engineOf('(sonnet)', 'refuter'), 'Claude Sonnet');
+  assert.equal(engineOf('claude-opus-5-5-high (Antigravity)', 'builder'), 'Antigravity (routed)', 'a note naming the tool that ran');
+  assert.equal(engineOf('gemini-3-pro-preview', 'builder'), 'Gemini (tool not named)');
+  assert.equal(roleOf('builder + refuter'), 'builder + refuter');
 });
 
 test('parseLoopSignal reads v2 lines and escape sub-bullets; an unparsed value stays null, never 0', () => {
@@ -255,11 +260,12 @@ test('parseLoopSignal reads v2 lines and escape sub-bullets; an unparsed value s
   assert.equal(lines(['- Escaped defects: none']).escapeClass, 'none');
   assert.equal(lines(['- Escaped defects: not yet known (no second review)']).escapeClass, 'not yet known');
   assert.equal(lines(['- Escaped defects: none so far; the in-game check has not run']).escapeClass, 'not yet known');
-  for (const v of ['none known; the boot test has not run', 'none known; nothing run in game.', 'none known; not yet run in game', 'none known; in-game check pending', "none; the second review hasn't run"]) {
+  for (const v of ['none known; the boot test has not run', 'none known; nothing run in game.', 'none known; not yet run in game', 'none known; in-game check pending', 'none - second review skipped, no in-game check yet', 'none - in-game check not performed', "none; the second review hasn't run"]) {
     const l = lines([`- Escaped defects: ${v}`]);
     assert.deepStrictEqual([l.escapeClass, l.escaped], ['not yet known', null], v);
   }
-  for (const v of ['none', 'none known', 'none after the panel; it caught one hitch, now fixed']) assert.deepStrictEqual(lines([`- Escaped defects: ${v}`]).escaped, 0, v);
+  assert.equal(lines(['- Escaped defects: 0 - the in-game check has not run']).escapeClass, 'not yet known');
+  for (const v of ['none', '0', 'none known', 'none after the panel; it caught one hitch, now fixed', 'none - codex found nothing, live run clean', 'none - nothing found in the second review or the in-game run', 'none; the fix for the untested branch landed', 'none - both checks ran, nothing left untested']) assert.deepStrictEqual(lines([`- Escaped defects: ${v}`]).escaped, 0, v);
   const freeText = lines(['- Escaped defects, found by the panel after the loop accepted:', '  - the drawer moved', '- REWORK rounds: 1']);
   assert.equal(freeText.escapeClass, 'unparsed');
   assert.equal(freeText.badEscapes, 1);
@@ -303,6 +309,10 @@ test('parseCostLog: a dispatch table split by a blank or prose line keeps its ro
   assert.deepStrictEqual(split.rows.map((r) => [r.role, r.result]), [['builder', 'DONE'], ['refuter', 'REWORK'], ['refuter', 'ACCEPT']]);
   assert.equal(split.unparsedRows, 1);
   assert.equal(split.project, '(no Project line)', 'a blank Project line does not take the next line');
+  const odd = parseCostLog(`${head}\n| 2b | refuter | REWORK |\n| **3** | refuter | ACCEPT |\n\n|---|---|---|\n| 4 | refuter | REWORK |\n| 5 | refuter |\n`);
+  assert.deepStrictEqual([odd.rows.length, odd.unparsedRows], [4, 1], 'a row short of a cell is counted, not shifted');
+  assert.equal(parseCostLog(fs.readFileSync(path.join(import.meta.dirname, '..', 'orchestration', 'log', 'TEMPLATE.md'), 'utf8')).isCostLog, false, 'the shipped template');
+  assert.equal(parseCostLog('# Cost log: x\n\n- **Project:** Acme (private)\n').project, 'Acme');
   const other = parseCostLog(`${head}\n| Card | Agent | Result |\n|---|---|---|\n| 7 | refuter | REWORK |\n`);
   assert.deepStrictEqual([other.rows.length, other.unparsedRows], [1, 0], 'a table with its own header is another table');
 });
@@ -316,16 +326,19 @@ test('cardVerdicts: uppercase verdict lines only; revised to replaces the previo
   assert.deepStrictEqual(cardVerdicts({ progress: [{ text: 'verdict: REWORK (2 must-fixes)' }, { text: 'Verdict: ACCEPT' }, { text: 'refuter REWORK' }] }), ['REWORK', 'ACCEPT'], 'a colon after verdict; another word first is not a verdict line');
   assert.deepStrictEqual(cardVerdicts({ progress: [{ text: 'refuter: verdict REWORK: 2' }, { text: '12 run, 3 survived; verdict REWORK' }, { text: 'refuter: REWORK, 3 must-fixes' }, { text: 'REWORK fixed inline' }, { text: 'verdict ACCEPT' }] }), ['REWORK', 'REWORK', 'REWORK', 'ACCEPT'], 'a prefixed verdict counts; a note on its outcome does not');
   const unread = boardStats({ sessions: { s: {} }, cards: { a: { session: 's', progress: [{ text: 'second refuter ACCEPT' }] }, b: { session: 's', progress: [{ text: 'built' }] } } }, () => 'in');
-  assert.deepStrictEqual([unread.withVerdict, unread.unreadVerdict], [0, 1]);
+  assert.deepStrictEqual([unread.withVerdict, unread.unreadLines], [0, 1]);
+  const late = boardStats({ sessions: { s: {} }, cards: { a: { session: 's', progress: [{ text: 'refuter REWORK' }, { text: 'verdict ACCEPT' }] } } }, () => 'in');
+  assert.deepStrictEqual([late.unreadLines, late.firstKnown, late.firstPass], [1, 0, 0], 'an unread earlier line leaves the first round unknown');
+  assert.deepStrictEqual(cardVerdicts({ progress: [{ text: 'r2 verdict REWORK: 1' }, { text: 'Refuter verdict ACCEPT' }] }), ['REWORK', 'ACCEPT']);
   assert.deepStrictEqual(cardVerdicts({}), []);
   assert.deepStrictEqual(cardVerdicts({ progress: 'x' }), []);
 });
 
 test('boardStats counts first-pass ACCEPT from the first verdict, and filters cards by their session', () => {
   const all = boardStats(BOARD, statsFilter());
-  assert.deepStrictEqual(all, { sessions: 4, keptSessions: 4, undated: 0, cards: 6, withVerdict: 5, unreadVerdict: 0, firstPass: 2, reworkLines: 3, reachedAccept: 4, tokens: 2506, noTokens: 2 });
+  assert.deepStrictEqual(all, { sessions: 4, keptSessions: 4, undated: 0, cards: 6, withVerdict: 5, unreadLines: 0, firstKnown: 5, firstPass: 2, reworkLines: 3, reachedAccept: 4, tokens: 2506, noTokens: 2 });
   const since = boardStats(BOARD, statsFilter({ since: '2026-12-01' }));
-  assert.deepStrictEqual(since, { sessions: 4, keptSessions: 2, undated: 1, cards: 4, withVerdict: 3, unreadVerdict: 0, firstPass: 1, reworkLines: 2, reachedAccept: 3, tokens: 1500, noTokens: 2 });
+  assert.deepStrictEqual(since, { sessions: 4, keptSessions: 2, undated: 1, cards: 4, withVerdict: 3, unreadLines: 0, firstKnown: 3, firstPass: 1, reworkLines: 2, reachedAccept: 3, tokens: 1500, noTokens: 2 });
   assert.equal(boardStats({}, statsFilter()).cards, 0);
   const twice = { sessions: { 'acme-s': {} }, cards: { c1: { session: 'acme-s', progress: [{ text: 'verdict REWORK: a' }, { text: 'verdict REWORK: b' }, { text: 'verdict ACCEPT: c' }] } } };
   assert.equal(boardStats(twice, statsFilter()).reworkLines, 2, 'REWORK lines, not cards that have one');
@@ -348,6 +361,42 @@ test('statsFilter: include, exclude, since and until (inclusive), undated names 
   assert.equal(statsFilter({ exclude: 'x' })('acme'), 'in');
   assert.throws(() => statsFilter({ include: '(' }), /^Error: stats: --include is not a valid regular expression/);
   assert.throws(() => statsFilter({ exclude: '[' }), /^Error: stats: --exclude is not a valid regular expression/);
+});
+
+test('foundByClass maps every documented value', () => {
+  const documented = ['codex second review', 'review panel', 'later refuter', 'orchestrator', 'user in game', 'other'];
+  for (const f of ['README.md', 'log/TEMPLATE.md']) assert.ok(fs.readFileSync(path.join(import.meta.dirname, '..', 'orchestration', f), 'utf8').includes(`found by <${documented.join(' | ')}>`), f);
+  assert.deepStrictEqual(documented.map(foundByClass), ['second reviewer', 'review panel', 'later refuter', 'orchestrator', 'user in game', 'other']);
+});
+
+test('a costlog draft reads back: the board Result form, and a note when a verdict word was not read', () => {
+  const at = (m) => `2026-12-01T10:${m}:00-05:00`;
+  const session = { started: at('00'), events: [{ at: at('01'), text: 'builder dispatched on #1', card: 'c' }, { at: at('09'), text: 'builder done: 40 tests pass', card: 'c' }] };
+  const draft = costlog({ sessions: { '2026-12-01-acme': session }, cards: { c: { session: '2026-12-01-acme', title: 'Build', progress: [{ text: 'refuter REWORK' }, { text: 'verdict ACCEPT' }] } } }, '2026-12-01-acme');
+  const log = parseCostLog(draft);
+  assert.deepStrictEqual([log.isCostLog, log.unparsedRows, log.rows.map((r) => [r.role, r.result])], [true, 0, [['builder', 'DONE']]]);
+  assert.match(draft, /^- First-pass ACCEPT: 1 of 1 tasks - TODO check: 1 progress line\(s\) with an unread verdict word$/m);
+});
+
+test('uniqueAgents takes a nested agent from its child report, and keeps it when that report is not loaded', () => {
+  const a = { agentId: 'x', childRunId: 'child', tokens: { context: 5 } };
+  const parent = { runId: 'parent', sessionId: 's', agents: [a] };
+  assert.equal(uniqueAgents([parent]).length, 1);
+  assert.deepStrictEqual(uniqueAgents([parent, { runId: 'child', sessionId: 's', agents: [{ agentId: 'x', tokens: { context: 5 } }] }]).map((r) => r.runId), ['child']);
+});
+
+test('statsReport names what it left out: parser warnings, agents with no token count, unread rows and lines', () => {
+  const root = tempDir('left-out');
+  const logs = write(path.join(root, 'log'), { '2026-12-01-a.md': '# Cost log: a\n\n| # | Agent | Result |\n|---|---|---|\n| 1 | builder |\n' });
+  const reviews = write(path.join(root, 'reviews'), { '2026-12-02-b.md': '# Review Log: b\n\nLeads: 4 raised\n' });
+  const metrics = write(path.join(root, 'metrics'), { 'r.json': JSON.stringify({ schemaVersion: 1, runId: 'r', startedUtc: '2026-12-02T10:00:00Z', sessionId: 's', agents: [{ agentId: 'x', agentType: 'refuter' }] }) });
+  const board = path.join(root, 'board.json');
+  fs.writeFileSync(board, JSON.stringify({ sessions: { s: {} }, cards: { c: { session: 's', progress: [{ text: 'refuter REWORK' }] } } }));
+  const md = statsReport({ logs, board: { file: board }, metrics, reviews });
+  assert.match(md, /cell count differs from the header's: 1\./);
+  assert.match(md, /^\| Progress lines with a verdict word not read as a verdict \| 1 \|$/m);
+  assert.match(md, /^1 parser warning\(s\) in 2026-12-02-b\.md/m);
+  assert.match(md, /^1 agent record\(s\) lack a token count/m);
 });
 
 test('verdictCounts, coldRead and foundByClass', () => {
@@ -377,6 +426,10 @@ test('readBoard turns every failure into a skip reason without a path', () => {
   const empty = path.join(dir, 'null.json');
   fs.writeFileSync(empty, 'null');
   assert.equal(readBoard({ file: empty }).skip, 'the board export holds no board data');
+  for (const wrong of ['[]', '{"error":"offline"}', '{"sessions":[],"cards":{}}']) {
+    fs.writeFileSync(empty, wrong);
+    assert.equal(readBoard({ file: empty }).skip, 'the board export holds no board data', wrong);
+  }
   assert.equal(readBoard({ skip: 'why' }).skip, 'why');
   for (const r of [readBoard({ file: bad }), readBoard({ board: 'http://localhost:1', boardRepo: dir })]) assert.ok(!r.skip.includes(dir), r.skip);
 });
@@ -554,7 +607,7 @@ test('stats reads the board from config.json through board.repo, and skips one i
     assert.match((await run(base)).out, /skipped: the board export did not run/, 'no board CLI there');
     fs.writeFileSync(path.join(data, 'config.json'), '{ broken');
     assert.match((await run(base)).out, /skipped: no --board-export, and config\.json could not be read/);
-    assert.match((await run([...base, '--board', 'http://localhost:8399'])).out, /skipped: no board\.repo in config\.json/);
+    assert.match((await run([...base, '--board', 'http://localhost:8399'])).out, /skipped: no --board-export, and config\.json could not be read/);
   } finally {
     process.env.ORC_DATA_DIR = before;
   }
@@ -577,7 +630,7 @@ test('statsReport prints precision from developer verdicts once one is false-pos
   const fx = fixtures();
   const reviews = write(tempDir('fp'), { '2026-12-02-x.md': RUN_LOG.replace('| _pending_ |', '| false-positive — not reachable |') });
   const md = statsReport({ logs: fx.logs, board: { skip: 'none' }, metrics: fx.metrics, reviews });
-  assert.match(md, /Precision from developer verdicts: 50% \(1 confirmed, 1 false-positive\)\./);
+  assert.match(md, /Precision from developer verdicts: n\/a under 5 verdicts \(1 confirmed, 1 false-positive\)\./);
   assert.doesNotMatch(md, /precision is n\/a/);
 });
 

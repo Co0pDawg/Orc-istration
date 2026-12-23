@@ -86,7 +86,7 @@ When anything leaves a public repo's allow-list, scan all of that repo's history
 
 ### Orchestration cost log
 
-Follow the rulebook's Cost log rule and its template. The Loop signal line names the pre-PR review tier used (light or full) and whether a later review or CI caught anything that tier missed. Totals also carries the orchestrator's own context size at task start and at the record's writing. Token figures come from each agent's completion notification; a resumed agent logs its delta, not the cumulative figure.
+Follow the rulebook's Cost log rule and its template. The Outcome line names the pre-PR review tier used (light or full) and whether a later review or CI caught anything that tier missed. Totals also carries the orchestrator's own context size at task start and at the record's writing. Token figures come from each agent's completion notification; a resumed agent logs its delta, not the cumulative figure.
 
 ## Stack-specific (.NET, Playwright, Azure DevOps, AcmeApp)
 

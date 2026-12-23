@@ -2203,11 +2203,11 @@ export async function main(argv, io = { out: console.log, err: console.error, st
         const cfg = loadConfig({ tools: knownTools(repo), roles: loadRoles(repo).map((r) => r.name) });
         rule = boardDefault(cfg.config, cfg.file, isArtifactBoard);
       } catch {
-        if (!opt.board) return { skip: 'no --board-export, and config.json could not be read' };
+        return { skip: 'no --board-export, and config.json could not be read' };
       }
       const board = opt.board ?? rule?.board;
-      if (!board) return { skip: 'no --board-export, and no board in config.json' };
-      if (isArtifactBoard(board)) return { skip: 'an artifact board cannot be exported here; pass --board-export <file>' };
+      if (!board && !rule?.error) return { skip: 'no --board-export, and no board in config.json' };
+      if (board && isArtifactBoard(board)) return { skip: 'an artifact board cannot be exported here; pass --board-export <file>' };
       if (!rule?.boardRepo) return { skip: 'no board.repo in config.json to export the board with; pass --board-export <file>' };
       return { board, boardRepo: rule.boardRepo };
     };

@@ -549,7 +549,7 @@ export function capture({ cwd, workflow, session, transcript, log, mode, version
 
 // ---------- report ----------
 
-const median = (values) => {
+export const median = (values) => {
   const v = values.filter((x) => x !== null && x !== undefined && !Number.isNaN(x)).sort((a, b) => a - b);
   if (!v.length) return null;
   const mid = Math.floor(v.length / 2);
@@ -627,13 +627,15 @@ export function loadRuns(dir) {
 }
 
 // Overlapping capture windows of one session each hold the same agent, so one record per `${sessionId}:${agentId}`
-// is kept: the fullest window's. Agents tagged with a childRunId are taken from the child's own report instead.
+// is kept: the fullest window's. An agent tagged with a childRunId is taken from the child's own report, when that
+// report is among `runs`.
 export function uniqueAgents(runs) {
   const kept = new Map();
   const loose = [];
+  const loaded = new Set(runs.map((r) => r.runId));
   for (const r of runs) {
     for (const a of r.agents ?? []) {
-      if (a.childRunId) continue;
+      if (a.childRunId && loaded.has(a.childRunId)) continue;
       const rec = { ...a, runId: r.runId };
       if (!r.sessionId || !a.agentId) {
         loose.push(rec);

@@ -3,9 +3,9 @@
 // 0 or an estimate, and the report names files without their folders.
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseRunLog, cells, aggregate } from './calibration.mjs';
-import { uniqueAgents, DEFAULT_PRICES, cost, loadRuns } from './metrics.mjs';
-import { readBoardExport } from './costlog.mjs';
+import { parseRunLog, cells, aggregate, MIN_DENOMINATOR } from './calibration.mjs';
+import { uniqueAgents, DEFAULT_PRICES, cost, loadRuns, median } from './metrics.mjs';
+import { readBoardExport, readVerdicts } from './costlog.mjs';
 import { jsonProblem } from './config.mjs';
 import { readText } from './text.mjs';
 
@@ -42,22 +42,30 @@ export function statsFilter({ include, exclude, since, until } = {}) {
 
 // ---------- cost-log cells ----------
 
-// A Tokens cell: { kind: 'number', n } (exact, or ~N, Nk, N.NM) | 'in-row' ((in <row>)) | 'none' (n/a) | 'card' (see card) | 'unparsed'.
+// A Tokens cell: { kind: 'number', n } (exact, or ~N, Nk, N.NM, or a sum `a + b`) | 'in-row' ((in <row>)) | 'none' (n/a) | 'card' (see card) | 'unparsed'.
 export function parseTokens(cell = '') {
   const s = cell.trim();
   if (/^n\/a\b/i.test(s)) return { kind: 'none' };
   if (/^see card\b/i.test(s)) return { kind: 'card' };
-  if (/^\(in\s+[^)]+\)/i.test(s)) return { kind: 'in-row' };
-  const m = /^~?\s*(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*([kKmM])?(?![\w.,])/.exec(s);
-  if (!m) return { kind: 'unparsed' };
-  const unit = (m[2] ?? '').toLowerCase();
-  const n = Number(m[1].replace(/,/g, '')) * (unit === 'm' ? 1e6 : unit === 'k' ? 1e3 : 1);
+  if (/^\(in\s+[^)]+\)/i.test(s) || /^[~\d.,]+\s*[kKmM]?\s*\(in row\b/.test(s)) return { kind: 'in-row' };
+  let n = 0;
+  let rest = s;
+  do {
+    const m = /^~?\s*(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*([kKmM])?(?![\w.,])\s*/.exec(rest);
+    if (!m) return { kind: 'unparsed' };
+    const unit = (m[2] ?? '').toLowerCase();
+    n += Number(m[1].replace(/,/g, '')) * (unit === 'm' ? 1e6 : unit === 'k' ? 1e3 : 1);
+    rest = rest.slice(m[0].length);
+  } while (/^\+\s*~?\s*\d/.test(rest) && (rest = rest.replace(/^\+\s*/, '')));
+  // A resumed agent's running total holds tokens another row already counts.
+  if (/^\(?cumulative\b/i.test(rest)) return { kind: 'unparsed' };
   return { kind: 'number', n: Math.round(n) };
 }
 
-// A Result cell's status: a status word the cell starts with, in any case (older logs wrote `done, 43 tests`), else
+// A Result cell's status: a status word the cell starts with, in any case (older logs wrote `done, 43 tests`; a costlog
+// draft copies the board's `builder done: 43 tests`), else
 // the first uppercase status word or `no report` by position; else null. Lowercase words later in the cell are prose.
-const LEADING_STATUS = /^(done|blocked|partial|question|accept|rework|no report|unknown)\b/i;
+const LEADING_STATUS = /^(?:(?:builder|refuter|debugger)\s+)?(done|blocked|partial|question|accept|rework|no report|unknown)\b/i;
 const STATUS = /\b(DONE|BLOCKED|PARTIAL|QUESTION|ACCEPT|REWORK|[Nn]o report|NO REPORT)\b/;
 const normal = (word) => (/^(no report|unknown)$/i.test(word) ? word.toLowerCase() : word.toUpperCase());
 export function resultStatus(cell = '') {
@@ -67,21 +75,23 @@ export function resultStatus(cell = '') {
 
 const ENGINES = [
   [/codex|gpt/i, 'Codex'],
-  [/antigravity|neon|gemini|routed/i, 'Antigravity (routed)'],
+  [/antigravity|\bagy\b|neon|helium|routed/i, 'Antigravity (routed)'],
+  [/gemini/i, 'Gemini (tool not named)'],
   [/sonnet|mid/i, 'Claude Sonnet'],
   [/opus|high|in-session/i, 'Claude Opus'],
   [/haiku/i, 'Claude Haiku'],
 ];
-// A note in the Model cell (`opus (in-session; Neon out of quota)`) names what did not run, so it is read only when the
-// rest names no engine.
+// A note in the Model cell about a tool that did not run (`opus (in-session; Neon out of quota)`) is not the engine.
+const NOT_RUN_NOTE = /\([^)]*\b(?:out of|down|fallback|unavailable|quota|usage limit|failed|instead of)\b[^)]*\)?/gi;
 export function engineOf(model = '', agent = '') {
-  const find = (s) => ENGINES.find(([re]) => re.test(s))?.[1];
-  return find(`${model.replace(/\([^)]*\)?/g, ' ')} ${agent}`) ?? find(`${model} ${agent}`) ?? 'unspecified';
+  const s = `${model.replace(NOT_RUN_NOTE, ' ')} ${agent}`;
+  return ENGINES.find(([re]) => re.test(s))?.[1] ?? 'unspecified';
 }
 
 export function roleOf(agent = '') {
   const a = agent.toLowerCase();
   if (/review[- ]panel|^review-|panel/.test(a)) return 'review panel';
+  if (/builder\s*(?:\+|&|and|\/)\s*refuter/.test(a)) return 'builder + refuter';
   const named = ['builder', 'refuter', 'debugger', 'researcher', 'scout', 'orchestrator'].find((r) => a.includes(r));
   if (named) return named;
   return /codex|second review/.test(a) ? 'second reviewer' : 'other';
@@ -89,43 +99,45 @@ export function roleOf(agent = '') {
 
 // ---------- cost log ----------
 
-const COLUMNS = { agent: /^agent/, model: /^model/, purpose: /^(purpose|job)/, card: /^card$/, tokens: /^tokens/, result: /^result/ };
+const COLUMNS = { agent: /^agent/, model: /^model/, card: /^card$/, tokens: /^tokens/, result: /^result/ };
+
+const RULE = /^:?-+:?$/;
+const ROW_NUMBER = /^\W*\d/; // `3`, `2b`, `**2**`
 
 // Every per-dispatch table (a header whose first cell is `#` and that names an Agent column), read by header name. A
-// table split by a blank or prose line goes on without repeating its header: a block that opens with a numbered row uses
-// the last dispatch header when the cell counts match, and counts as `unparsed` when they do not.
+// table split by a blank or prose line goes on without repeating its header: a block that opens with a numbered row
+// uses the last dispatch header. A row with another number of cells than its header is counted as `unparsed`, since its
+// columns may have shifted.
 function dispatchRows(lines) {
   const rows = [];
   let unparsed = 0;
   let cols = null;
   let last = null;
   let inTable = false;
-  let split = false;
   for (const line of lines) {
     if (!/^\s*\|/.test(line)) {
       cols = null;
       inTable = false;
-      split = false;
       continue;
     }
     const c = cells(line);
     if (!inTable) {
       inTable = true;
-      split = last !== null && /^\d+$/.test(c[0]);
-    }
-    if (split) {
-      cols = c.length === last.width ? last.cols : null;
-      if (!cols) unparsed++;
+      if (last && (ROW_NUMBER.test(c[0]) || RULE.test(c[0]))) cols = last;
     }
     if (c[0] === '#') {
       const lower = c.map((x) => x.toLowerCase());
-      cols = lower.some((x) => COLUMNS.agent.test(x)) ? Object.fromEntries(Object.entries(COLUMNS).map(([k, re]) => [k, lower.findIndex((x) => re.test(x))])) : null;
-      last = cols && { cols, width: c.length };
+      last = lower.some((x) => COLUMNS.agent.test(x)) ? { width: c.length, at: Object.fromEntries(Object.entries(COLUMNS).map(([k, re]) => [k, lower.findIndex((x) => re.test(x))])) } : null;
+      cols = last;
       continue;
     }
-    if (!cols || /^:?-+:?$/.test(c[0]) || !/^\d/.test(c[0])) continue;
-    const get = (k) => (cols[k] < 0 ? '' : (c[cols[k]] ?? ''));
-    rows.push({ agent: get('agent'), model: get('model'), purpose: get('purpose'), card: get('card'), tokens: parseTokens(get('tokens')), result: resultStatus(get('result')), role: roleOf(get('agent')), engine: engineOf(get('model'), get('agent')) });
+    if (!cols || !ROW_NUMBER.test(c[0])) continue;
+    if (c.length !== cols.width) {
+      unparsed++;
+      continue;
+    }
+    const get = (k) => (cols.at[k] < 0 ? '' : c[cols.at[k]]);
+    rows.push({ agent: get('agent'), model: get('model'), card: get('card'), tokens: parseTokens(get('tokens')), result: resultStatus(get('result')), role: roleOf(get('agent')), engine: engineOf(get('model'), get('agent')) });
   }
   return { rows, unparsed };
 }
@@ -138,8 +150,8 @@ const LOOP_LINES = [
   ['escaped', /^escaped defects\b/i],
 ];
 
-// `none known; the in-game check has not run`: a check that is still to come, so the line is not a zero.
-const PENDING = /\b(?:pending|untested|awaiting|not yet|yet to|still to)\b|\bnothing\b.*\brun\b|(?:\bnot|n't)(?:\s+(?:yet|been))*\s+(?:run|started|happened|done|tested|checked)\b/i;
+// `none known; the in-game check has not run`: a check that is still to come or was skipped, so the line is not a zero.
+const PENDING = /\b(?:pending|awaiting|not yet|yet to|still to)\b|(?:\b(?:not|never)|n't)(?:\s+(?:yet|been))*\s+(?:run|ran|started|happened|done|tested|checked|performed)\b|\b(?:review|check|test)\s+(?:was\s+)?skipped\b|\bnothing\s+(?:(?:has\s+)?been\s+|was\s+)?run\b|\bno\b[^.;,]*\b(?:review|check|test)\s+yet\b/i;
 
 const count = (v) => {
   const m = /^(\d+)\b/.exec(v);
@@ -188,7 +200,8 @@ export function parseLoopSignal(lines) {
     } else if (key === 'escaped') {
       inEscaped = true;
       const n = /^(\d+)\b/.exec(value);
-      if (n) [out.escaped, out.escapeClass] = [Number(n[1]), 'count'];
+      if (Number(n?.[1]) === 0 && PENDING.test(value)) out.escapeClass = 'not yet known';
+      else if (n) [out.escaped, out.escapeClass] = [Number(n[1]), 'count'];
       else if (/^(not yet known|none (known )?yet|none so far)\b/i.test(value) || (/^none\b/i.test(value) && PENDING.test(value))) out.escapeClass = 'not yet known';
       else if (/^none\b/i.test(value)) [out.escaped, out.escapeClass] = [0, 'none'];
       else out.escapeClass = 'unparsed';
@@ -201,43 +214,23 @@ export function parseLoopSignal(lines) {
 // (`# 2026-11-15 · <project> · ...`). Anything else in the folder (anomalies, handoffs, the template) is not one.
 export function parseCostLog(text) {
   const lines = text.split('\n');
-  const isCostLog = lines.some((l) => /^#\s+(Cost log\b|\d{4}-\d{2}-\d{2}\b)/i.test(l));
-  const project = /^[ \t]*-[ \t]*Project:[ \t]*([^(\n]*)/m.exec(text)?.[1].trim() || '(no Project line)';
+  const isCostLog = lines.some((l) => /^#\s+(Cost log\b(?!.*<YYYY-MM-DD>)|\d{4}-\d{2}-\d{2}\b)/i.test(l));
+  const project = /^[ \t]*-[ \t]*Project:[ \t]*([^(\n]*)/m.exec(text.replace(/\*\*/g, ''))?.[1].trim() || '(no Project line)';
   const { rows, unparsed } = dispatchRows(lines);
   return { isCostLog, project, rows, unparsedRows: unparsed, loop: parseLoopSignal(lines) };
 }
 
 // ---------- board ----------
 
-// `verdict X` opening the line or a clause after `:`, `;` or `.` (`refuter: verdict REWORK`), else the bare word opening it
-// (`refuter: REWORK, 3 must-fixes`), unless it tells what became of a verdict (`REWORK fixed inline`).
-const VERDICT = /(?:^|[:;.]\s+)[Vv]erdict:?\s+(revised to\s+)?(ACCEPT|REWORK)\b/;
-const BARE_VERDICT = /^(?:refuter:\s*)?(ACCEPT|REWORK)\b(?!\s+(?:fixed|fixes|round|applied|done)\b)/;
-const progressTexts = (card) => (Array.isArray(card?.progress) ? card.progress : []).flatMap((p) => (typeof p?.text === 'string' ? [p.text.trim()] : []));
-
-// A card's verdicts in order: `verdict ACCEPT|REWORK` (or `Verdict`, `verdict:`, or a bare leading word); `verdict revised to X`
-// replaces the previous verdict. Uppercase only, so `rework 1 started` is progress, not a verdict.
-export function cardVerdicts(card) {
-  const v = [];
-  for (const text of progressTexts(card)) {
-    const m = VERDICT.exec(text);
-    const word = m?.[2] ?? BARE_VERDICT.exec(text)?.[1];
-    if (!word) continue;
-    if (m?.[1] && v.length) v[v.length - 1] = word;
-    else v.push(word);
-  }
-  return v;
-}
-
-// A line with an uppercase verdict word on a card where no line reads as a verdict.
-const unreadVerdict = (card) => !cardVerdicts(card).length && progressTexts(card).some((t) => /\b(ACCEPT|REWORK)\b/.test(t));
-
 export function boardStats(data, keep) {
   const sessions = Object.keys(data?.sessions ?? {});
   const kept = sessions.filter((s) => keep(s) === 'in');
   const cards = Object.values(data?.cards ?? {}).filter((c) => c && typeof c === 'object' && keep(String(c.session ?? '')) === 'in');
-  const verdicts = cards.map(cardVerdicts);
+  const read = cards.map(readVerdicts);
+  const verdicts = read.map((r) => r.verdicts);
   const withVerdict = verdicts.filter((v) => v.length);
+  // An unread verdict word before the first read verdict leaves the first round unknown.
+  const firstKnown = read.filter((r) => r.verdicts.length && !r.unreadFirst);
   const tokens = cards.filter((c) => typeof c.tokens === 'number');
   return {
     sessions: sessions.length,
@@ -245,8 +238,9 @@ export function boardStats(data, keep) {
     undated: sessions.filter((s) => keep(s) === 'undated').length,
     cards: cards.length,
     withVerdict: withVerdict.length,
-    unreadVerdict: cards.filter(unreadVerdict).length,
-    firstPass: withVerdict.filter((v) => v[0] === 'ACCEPT').length,
+    unreadLines: read.reduce((s, r) => s + r.unread, 0),
+    firstKnown: firstKnown.length,
+    firstPass: firstKnown.filter((r) => r.verdicts[0] === 'ACCEPT').length,
     reworkLines: verdicts.flat().filter((x) => x === 'REWORK').length,
     reachedAccept: withVerdict.filter((v) => v.includes('ACCEPT')).length,
     tokens: tokens.reduce((s, c) => s + c.tokens, 0),
@@ -259,7 +253,8 @@ export function readBoard(source) {
   if (source.skip) return { skip: source.skip };
   try {
     const data = readBoardExport(source);
-    return data && typeof data === 'object' ? { data } : { skip: 'the board export holds no board data' };
+    const isMap = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
+    return isMap(data) && isMap(data.sessions) && isMap(data.cards) ? { data } : { skip: 'the board export holds no board data' };
   } catch (e) {
     if (source.file) return { skip: e instanceof SyntaxError ? `the --board-export file is ${jsonProblem(e)}` : 'the --board-export file could not be read' };
     return { skip: 'the board export did not run (is the board up?); pass --board-export <file>' };
@@ -295,7 +290,9 @@ export function coldRead(text) {
 export function foundByClass(who = '') {
   const w = who.toLowerCase();
   if (/codex|second review/.test(w)) return 'second reviewer';
+  if (/review[- ]panel/.test(w)) return 'review panel';
   if (/refuter/.test(w)) return 'later refuter';
+  if (/orchestrator/.test(w)) return 'orchestrator';
   if (/user|owner|in game|player/.test(w)) return 'user in game';
   return 'other';
 }
@@ -351,12 +348,6 @@ const fmt = (n) => (n === null || n === undefined ? 'n/a' : Number(n).toLocaleSt
 const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : 'n/a');
 const cell = (s) => String(s).replace(/\|/g, '\\|');
 const sum = (xs) => xs.reduce((a, b) => a + b, 0);
-const median = (xs) => {
-  const v = xs.filter((x) => typeof x === 'number').sort((a, b) => a - b);
-  if (!v.length) return null;
-  const mid = Math.floor(v.length / 2);
-  return v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2;
-};
 const tally = (xs, key) => {
   const m = new Map();
   for (const x of xs) m.set(key(x), (m.get(key(x)) ?? 0) + 1);
@@ -389,7 +380,7 @@ export function statsReport({ logs: logsDir, board: boardSource, metrics: metric
   if (!costLogs.readable && !board.data && !reviews.readable && !metrics.readable) throw new Error('stats: no source could be read (cost logs, board, review run logs or metrics); pass --logs, --board-export, --reviews or --metrics');
 
   const logs = costLogs.files;
-  const rows = logs.flatMap((l) => l.rows.map((r) => ({ ...r, log: l.file, project: l.project })));
+  const rows = logs.flatMap((l) => l.rows.map((r) => ({ ...r, project: l.project })));
   // A per-dispatch table with no rows (a draft never filled in) adds nothing, so it counts as no table.
   const withTable = logs.filter((l) => l.rows.length);
   const noTable = logs.filter((l) => !l.rows.length);
@@ -412,7 +403,7 @@ export function statsReport({ logs: logsDir, board: boardSource, metrics: metric
 
   // Dispatches by role
   L.push('## Dispatches by role', '');
-  L.push(`${withTable.length} of ${logs.length} cost logs have a per-dispatch table; the other ${noTable.length} are listed in the appendix and add no rows. Numbered rows left out because they match no dispatch header: ${sum(logs.map((l) => l.unparsedRows))}.`, '');
+  L.push(`${withTable.length} of ${logs.length} cost logs have a per-dispatch table; the other ${noTable.length} are listed in the appendix and add no rows. Numbered rows left out because their cell count differs from the header's: ${sum(logs.map((l) => l.unparsedRows))}.`, '');
   const roles = tally(rows, (d) => d.role).map(([r]) => r);
   table(L, ['Role', 'Rows', 'Rows with tokens', 'Tokens (where recorded)', 'Tokens on another row', 'n/a or see card', 'Tokens unparsed'], roles.map((r) => {
     const rs = rows.filter((d) => d.role === r);
@@ -474,8 +465,8 @@ export function statsReport({ logs: logsDir, board: boardSource, metrics: metric
       ['Sessions', String(bstats.keptSessions)],
       ['Cards', String(bstats.cards)],
       ['Cards with a verdict', String(bstats.withVerdict)],
-      ['Cards whose only verdict wording could not be read', String(bstats.unreadVerdict)],
-      ['First-pass ACCEPT (first verdict is ACCEPT)', `${bstats.firstPass} of ${bstats.withVerdict} (${pct(bstats.firstPass, bstats.withVerdict)})`],
+      ['Progress lines with a verdict word not read as a verdict', String(bstats.unreadLines)],
+      ['First-pass ACCEPT (first verdict is ACCEPT)', `${bstats.firstPass} of ${bstats.firstKnown} (${pct(bstats.firstPass, bstats.firstKnown)})${bstats.withVerdict > bstats.firstKnown ? `; ${bstats.withVerdict - bstats.firstKnown} left out, an earlier line was not read` : ''}`],
       ['REWORK verdict lines', String(bstats.reworkLines)],
       ['Cards reaching ACCEPT', String(bstats.reachedAccept)],
       ['Tokens on cards', `${fmt(bstats.tokens)} (${bstats.noTokens} of ${bstats.cards} cards carry none)`],
@@ -502,17 +493,21 @@ export function statsReport({ logs: logsDir, board: boardSource, metrics: metric
       ['Cold-read grades', `${listOf(tally(rl.filter((l) => l.cold), (l) => l.cold).sort((a, b) => String(a[0]).localeCompare(String(b[0]))))}; missing ${unparsed(rl, (l) => !l.cold)}`],
     ]);
     const escapes = rl.flatMap((l) => l.escapes);
-    L.push(`Escaped defects (\`## Escaped defects\` rows): ${escapes.length}. By who caught it: ${listOf(tally(escapes, (e) => foundByClass(e.foundBy)))}. By lane: ${listOf(tally(escapes.flatMap((e) => e.lanes), (x) => x))}.`, '');
+    L.push(`Escaped defects (\`## Escaped defects\` rows): ${escapes.length}. By who caught it: ${listOf(tally(escapes, (e) => foundByClass(e.foundBy)))}. By lane: ${listOf(tally(escapes.flatMap((e) => e.lanes), (x) => x))}.`);
+    const warned = rl.filter((l) => l.warnings.length);
+    if (warned.length) L.push(`${sum(warned.map((l) => l.warnings.length))} parser warning(s) in ${warned.map((l) => l.file).join(', ')}: lines the counts above leave out. \`calibration\` prints them.`);
+    L.push('');
     const { bySeverity } = aggregate(rl);
     const confirmed = sum(Object.values(bySeverity).map((c) => c.confirmed));
     const fp = sum(Object.values(bySeverity).map((c) => c.falsePositive));
-    L.push(fp ? `Precision from developer verdicts: ${pct(confirmed, confirmed + fp)} (${confirmed} confirmed, ${fp} false-positive).` : `precision is n/a, no developer false-positive verdicts; the verifier refuted ${lr} of ${lc + lp + lr} settled leads (${pct(lr, lc + lp + lr)}).`);
+    L.push(fp ? `Precision from developer verdicts: ${confirmed + fp >= MIN_DENOMINATOR ? pct(confirmed, confirmed + fp) : `n/a under ${MIN_DENOMINATOR} verdicts`} (${confirmed} confirmed, ${fp} false-positive).` : `precision is n/a, no developer false-positive verdicts; the verifier refuted ${lr} of ${lc + lp + lr} settled leads (${pct(lr, lc + lp + lr)}).`);
     L.push('Per-lane precision and recall: run `node tools/orc.mjs calibration --logs <the same folder>`.', '');
   }
   if (!metrics.readable) L.push('Agents skipped: no folder (--metrics).', '');
   else {
     const agents = uniqueAgents(metrics.runs);
     const unpriced = new Set();
+    const uncounted = agents.filter((a) => typeof a.tokens?.context !== 'number' || typeof a.tokens?.output !== 'number').length;
     // Each model priced on its own, so only an unpriced model's tokens are left out; the cost cell is n/a, not $0.00,
     // when no model of that agent type has a price.
     const priced = (a) => Object.entries(a.tokensByModel ?? {}).map(([m, t]) => {
@@ -528,6 +523,7 @@ export function statsReport({ logs: logsDir, board: boardSource, metrics: metric
       return [type, String(as.length), mins === null ? 'n/a' : (mins / 60).toFixed(1), fmt(sum(as.map((a) => a.tokens?.context ?? 0))), fmt(sum(as.map((a) => a.tokens?.output ?? 0))), costCell(as.flatMap(priced))];
     }));
     if (unpriced.size) L.push(`Models with no price: ${[...unpriced].sort().join(', ')}; tokens on them are left out of the cost.`);
+    if (uncounted) L.push(`${uncounted} agent record(s) lack a token count; the token columns leave them out.`);
     const partial = metrics.runs.filter((r) => r.partial).length;
     if (partial) L.push(`${partial} report(s) are partial: routed agents ran outside Claude Code transcripts and are not counted.`);
     L.push('');
