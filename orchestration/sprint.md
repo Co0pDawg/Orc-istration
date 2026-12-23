@@ -18,7 +18,7 @@ Sprint mode overrides the lite modes (`Orc orchestration: lite`, `Orc review: li
 4. Then restate the goal in one sentence and the demo you will show at the end. The sprint delivers a package, not only a build: the working app plus whatever polish the clock allows (see "Leftover time" below).
 5. Copy `<setup>/orchestration/sprint/theme/` into the project (for example `src/theme/`). The story page needs it, and so does any UI. Its README also describes a hidden look picker.
 6. Write the plan as at most 3 vertical slices, each runnable on its own and each naming the ACs it delivers. Slice 1 is the thinnest end-to-end path (a walking skeleton). Show it as the visible checklist.
-7. Say who does the work, in one or two lines with the plan: which model builds (the orchestrator inline, or a builder), which model reviews, and why. When `routing` in `~/.orc/config.json` puts another tool first for a role, name that tool and say the sprint is not using it, because sprint roles run in-session (see "Waived for the sprint"), so the user can ask for it. Say it again when a role changes hands mid-sprint.
+7. Say who does the work, in one or two lines with the plan: which model builds (the orchestrator inline, or a builder), which model reviews, and why. When `routing` in `~/.orc/config.json` puts another tool first for a role, name that tool and, unless it is the sprint's reviewer, say the sprint is not using it, because sprint roles run in-session (see "Waived for the sprint"), so the user can ask for it. Say it again when a role changes hands mid-sprint.
 
 ## Discover (on the clock, before the slices)
 
@@ -137,6 +137,10 @@ Rules for the ladder:
 - **One writer at a time.** The orchestrator edits only while no builder is running.
 - **Pipelining.** While the builder works on slice N+1, a refuter reviews slice N statically from its commit (`git show <slice-N sha>`), never from the working tree the builder is editing. Its targeted test runs after the builder stops, or in a checkout the orchestrator makes with `git worktree add <path> <sha>` and passes to the refuter.
 - **Refuter.** Mid tier (a per-dispatch tier override; your tool notes say how), static read plus the slice's targeted test, report capped at 15 lines, must-fixes only (anything that breaks the demo, loses data, or is a security hole). Should-fixes and nits are logged, not actioned during the slices; they are the first rung of the polish ladder.
+- **Refuter on another tool.** When `sprint.reviewer` is set in `~/.orc/config.json`, or the user names a tool or model for the reviews, that is the sprint's refuter; the user's word in the session wins.
+  - Make it a checkout at the slice's commit (`git worktree add --detach <path> <sha>`) and, from there and in the background, run `node "<setup>/tools/orc.mjs" dispatch --tool <tool> --model <model> --role refuter --brief '<file>' --no-lint --timeout <seconds>` (leave out `--model` when none is set). Give it a timeout that ends before the next mark on the timebox, and never past T-10.
+  - It cannot be resumed, so a second look is a new dispatch with the earlier report quoted in the brief.
+  - When it cannot start, times out or returns no report, use the in-session refuter for that slice and tell the user in one line. A slice never goes unreviewed because a tool was missing.
 - **Rework.** At most one REWORK round per slice. A REWORK for slice N is queued and sent to the builder when it finishes N+1. Anything left after that round the orchestrator fixes inline (with no builder running) or cuts.
 - **Parallel builders.** Only with clean file ownership and their own worktrees (make each with `git worktree add`; the tool notes say how). Usually not worth the setup for the slices inside 45 minutes; the polish ladder is the exception above.
 - **Tests.** During the slices, smoke and happy-path tests that prove the demo; edge cases wait for the ladder's rung 2. No full-suite runs until the end, and then only if the suite takes under 2 minutes.
@@ -150,7 +154,7 @@ Each of these is a standing rule that sprint mode turns off for this task only:
 - the standards setup before the first build: use the language's common conventions and say so;
 - scouts and researchers: the orchestrator greps and reads docs inline;
 - the inline threshold: ~10 tool calls instead of ~5;
-- marching-orders items 6 to 11 in a brief (a headless `orc dispatch` then needs `--no-lint`), so `routing` is not consulted: sprint roles run in-session unless you dispatch one yourself;
+- marching-orders items 6 to 11 in a brief (a headless `orc dispatch` then needs `--no-lint`), so `routing` is not consulted: sprint roles run in-session, except a refuter set by `sprint.reviewer` or named by the user;
 - the Light/Full pre-PR review (the review panel, `review/PROCEDURE.md`): replaced by the per-slice refuter and the orchestrator's diff read; run the review panel after the clock if the work will ship;
 - the 2-round REWORK limit: it is 1;
 - the end-of-task full suite when it takes 2 minutes or more;

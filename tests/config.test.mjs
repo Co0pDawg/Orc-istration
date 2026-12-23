@@ -296,6 +296,29 @@ test('config.json: wrong types and shapes are errors, each named', () => {
   assert.throws(() => loadConfig({ tools: TOOLS, roles: ROLES, env: { ORC_DATA_DIR: dir } }), (e) => e.message === `${path.join(dir, 'config.json')}: cannot read (EISDIR)`);
 });
 
+test('config.json: sprint.reviewer takes a tool and an optional model; an unknown tool drops it with a warning', () => {
+  const load = (config) => loadConfig({ tools: TOOLS, roles: ROLES, env: { ORC_DATA_DIR: dataDir(config) } });
+  for (const sprint of [{ reviewer: { tool: 'codex' } }, { reviewer: { tool: 'codex', model: 'some-model' } }]) {
+    const r = load({ version: 1, sprint });
+    assert.deepStrictEqual(r.config.sprint, sprint);
+    assert.deepStrictEqual(r.warnings, []);
+  }
+  const dropped = load({ version: 1, sprint: { reviewer: { tool: 'SECRET-TOOL' } } });
+  assert.ok(!('sprint' in dropped.config));
+  assert.match(dropped.warnings.join(), /sprint\.reviewer\.tool: not a known tool id/);
+  assert.ok(!dropped.warnings.join().includes('SECRET'));
+  const shape = 'sprint: must be an object with reviewer';
+  for (const [sprint, problem] of [
+    [null, shape], ['codex', shape], [{}, shape], [{ reviewer: 'codex' }, shape],
+    [{ reviewer: {} }, 'sprint.reviewer.tool: must be a tool id'],
+    [{ reviewer: { tool: 'codex', model: ' ' } }, 'sprint.reviewer.model: must be a model slug'],
+    [{ reviewer: { tool: 'codex', effort: 'SECRET-VAL' } }, 'sprint.reviewer: unknown key "effort"'],
+    [{ reviewer: { tool: 'codex' }, clock: 45 }, 'sprint: unknown key "clock"'],
+  ]) {
+    assert.throws(() => load({ version: 1, sprint }), (e) => e.message.includes(problem) && !e.message.includes('SECRET'), JSON.stringify(sprint));
+  }
+});
+
 test('config.json: autoMerge accepts tier "light" with optional limit 1..1000 and rejects invalid shapes', () => {
   const load = (config) => loadConfig({ tools: TOOLS, roles: ROLES, env: { ORC_DATA_DIR: dataDir(config) } });
   for (const autoMerge of [{ tier: 'light' }, { tier: 'light', limit: 1 }, { tier: 'light', limit: 10 }, { tier: 'light', limit: 1000 }]) {
