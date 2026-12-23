@@ -11,7 +11,8 @@ import { isolateHome } from './helpers.mjs';
 import { main } from '../tools/orc.mjs';
 import { briefCard, lighterTier } from '../tools/lib/brief.mjs';
 import { cardTokens, checkCostLog, costlog, sessionWindow } from '../tools/lib/costlog.mjs';
-import { smallReason, isRiskPath } from '../tools/lib/reviewtier.mjs';
+import { score } from '../tools/lib/prsize.mjs';
+import { smallReason, isLightPath, isRiskPath } from '../tools/lib/reviewtier.mjs';
 import { engineOf } from '../tools/lib/stats.mjs';
 import { appendLedger, codexTokens, headlessTokens, ledgerFile, readLedger, taskUsage } from '../tools/lib/usage.mjs';
 
@@ -115,6 +116,8 @@ test('a message that called the advisor counts its context once, and the advisor
   say(own);
   const plain = measure();
   assert.deepEqual([plain.start, plain.end, plain.peak], [100000, 101300, 101000]);
+  say([req('message', 0, 20000, 1), req('message', 0, 10000, 1)]);
+  assert.equal(measure().peak, 20000, 'the largest request, not the last');
   say([own[0], req('advisor_message', 90000, 0, 4000, 'claude-opus-5-6'), own[1]]);
   const advised = measure();
   assert.deepEqual([advised.end, advised.model], [101300, 'claude-sonnet-5-6'], 'the agent keeps its own model');
@@ -138,8 +141,9 @@ test('the ledger: entries of this session or of the task\'s cards, inside the wi
   appendLedger(e({ sessionId: 'other', card: 'c1', startedUtc: at(130), tokens: 7 }), env);
   fs.appendFileSync(ledgerFile(env), 'not json\n');
   appendLedger(e({ sessionId: 'other', card: 'c1', startedUtc: at(120 + 1441) }), env);
+  appendLedger(e({ sessionId: 'other', card: 'c1', startedUtc: at(-1441) }), env);
   const got = readLedger({ since: T0, until: T0 + 120 * 60000, sessionId: 'sess-1', cards: ['c1'], env });
-  assert.deepEqual(got.entries.map((x) => [x.sessionId, x.card, x.tokens]), [['sess-1', null, 5], ['other', 'c1', null], ['other', 'c1', 7]], 'a run that names the card counts to a day after the task');
+  assert.deepEqual(got.entries.map((x) => [x.sessionId, x.card, x.tokens]), [['sess-1', null, 5], ['other', 'c1', null], ['other', 'c1', 7]], 'a run that names the card counts within a day of the task');
   assert.equal(got.bad, 1);
   const u = taskUsage(transcript(), { since: T0, until: T0 + 120 * 60000, cards: ['c1'], env });
   const md = costlog(BOARD, 's1', u);
@@ -210,6 +214,8 @@ test('lighterTier: docs-only builders and tests-and-docs refuters; anything uncl
   assert.equal(briefCard('7. Known: the last round used BOARD: http://localhost:1 card cards/other stage Build'), null, 'prose');
   assert.equal(briefCard('BOARD: <board address> card cards/<card id> stage <label>'), null);
   assert.equal(lighterTier(BRIEF('`README.md` and everything in the `tools` folder'), role('builder')), null, 'a bare folder name');
+  for (const scope of ['./core/roles/builder.md', 'README.md, src/café.js', 'README.md, docs/../src/app.js', 'README.md, src/a#b.js']) assert.equal(lighterTier(BRIEF(scope), role('builder')), null, scope);
+  assert.equal(lighterTier(BRIEF('./docs/guide.md'), role('builder'))?.tier, 'mid');
   assert.equal(lighterTier(BRIEF('README.md, e.g. the intro'), role('builder'))?.tier, 'mid');
 });
 
@@ -280,11 +286,15 @@ test('costlog check names every figure a log leaves out', async () => {
   assert.deepEqual(checkCostLog(LOG(['1'], '1k → 2k', 'n/a (no list price for its model)')), []);
   assert.match(checkCostLog(LOG(['1'], '1k → 2k', null)).join(), /no "- Orchestrator share:" line/);
   for (const bad of ['not read', 'n/a', '20%']) assert.match(checkCostLog(LOG(['1'], '1k → 2k', bad)).join(), /share is not recorded/, bad);
-  for (const [bad, ...cells] of [['(in 9)', '5'], ['(in 2)', '5'], ['(in unknown)', '5'], ['(in 1)', 'n/a (usage limit)']]) assert.match(checkCostLog(LOG([...cells, bad], '1k → 2k')).join(), /names no other row with a token count/, bad);
+  for (const [bad, ...cells] of [['(in 9)', '5'], ['(in 2)', '5'], ['(in unknown)', '5'], ['(in 1)', 'n/a (usage limit)']]) assert.match(checkCostLog(LOG([...cells, bad], '1k → 2k')).join(), /names no earlier row with a token count/, bad);
+  assert.match(checkCostLog(LOG(['(in 2)', '5'], '1k → 2k')).join(), /names no earlier row/, 'a later row');
+  assert.match(checkCostLog(LOG(['4', '5', '(in 2.5)'], '1k → 2k')).join(), /names no earlier row/);
   assert.deepEqual(checkCostLog(LOG(['5', '120k (in row 1)'], '1k → 2k')), []);
   assert.deepEqual(checkCostLog(LOG(['5', '6', '(in 1)', '(in 1b)'], '1k → 2k').replace('| 2 |', '| 1b |')), []);
   const gap = LOG(['5', '6', 'n/a'], '1k → 2k').replace('| 2 |', '|  |');
   assert.match(checkCostLog(gap).join(), /the row has no number.*builder has no token count/, 'an unnumbered row does not end the table');
+  assert.match(checkCostLog(LOG(['5', '0'], '1k → 2k').replace('\n| 2 |', '\n\n| 2 |')).join(), /line 7: builder has no token count/, 'a table goes on after a blank line');
+  assert.match(checkCostLog(LOG(['5', '0'], '1k → 2k').replace('| 2 |', '| - |')).join(), /the row has no number.*no token count/);
   assert.match(checkCostLog(LOG(['5'], '1k → 2k').replace(' | DONE |', ' |')).join(), /the row has 4 cells, its header 5/);
   for (const bad of ['n/a', 'not reported', 'see card', '0', '', '-', '[object Object]']) {
     const p = checkCostLog(LOG([bad], '40k → 210k'));
@@ -318,11 +328,15 @@ test('Small review tier: little product code, no prompt or sensitive path', () =
   assert.equal(small(['src/app.js'], 400), true);
   assert.equal(small(['src/app.js'], 401), false);
   assert.equal(small(['src/app.js', 'tests/payment.test.js']), true, 'a test path is not a risk');
-  for (const p of ['core/roles/builder.md', 'AGENTS.md', 'db/001.sql', 'src/PaymentService.cs', 'src/passwordReset.js', 'src/auth/index.js', 'src/JWTToken.cs', 'package.json', 'src/appSettings.js', '.github/workflows/x.yml', 'src/user_roles.py', 'package-lock.json', 'vendor/x.js', 'src/a.min.js', 'tools/guard.mjs', 'src/authz.js', 'src/sso/x.js', 'infra/main.tf', 'src/appsettings.json', 'src/app/packages.lock.json', 'npm-shrinkwrap.json', 'go.sum', 'gradle.lockfile', 'third_party/x.js', 'src/oauth2.js', 'src/OAuth2Client.cs', 'src/authenticate.js', 'src/AuthorizeFilter.cs', 'src/encrypt.js', 'src/api-keys.js', 'src/apikeys.js']) assert.equal(small([p]), false, p);
-  for (const p of ['src/Author.cs', 'src/tokenizer.js', 'src/controller.js', 'src/authoring.js']) assert.equal(isRiskPath(p), false, p);
+  for (const p of ['core/roles/builder.md', 'AGENTS.md', 'db/001.sql', 'src/PaymentService.cs', 'src/passwordReset.js', 'src/auth/index.js', 'src/JWTToken.cs', 'package.json', 'src/appSettings.js', '.github/workflows/x.yml', 'src/user_roles.py', 'package-lock.json', 'vendor/x.js', 'src/a.min.js', 'tools/guard.mjs', 'src/authz.js', 'src/sso/x.js', 'infra/main.tf', 'src/appsettings.json', 'src/app/packages.lock.json', 'npm-shrinkwrap.json', 'go.sum', 'gradle.lockfile', 'third_party/x.js', 'src/oauth2.js', 'src/OAuth2Client.cs', 'src/authenticate.js', 'src/AuthorizeFilter.cs', 'src/encrypt.js', 'src/api-keys.js', 'src/apikeys.js', 'src/ApiKeyController.cs', 'src/APIKey.ts', 'Package.resolved', 'src/App.fsproj', 'src/client/tsconfig.json', 'src/encryption.js']) assert.equal(small([p]), false, p);
+  for (const p of ['src/Author.cs', 'src/tokenizer.js', 'src/controller.js', 'src/authoring.js', 'src/cryptic.js']) assert.equal(isRiskPath(p), false, p);
   assert.equal(smallReason(['bin/Core.dll'], '-\t-\tbin/Core.dll').small, false, 'a binary has no line count');
   assert.equal(smallReason(['src/a.js', 'docs/x.png'], '1\t0\tsrc/a.js\n-\t-\tdocs/x.png').small, true);
   assert.equal(small(['src/ledger.js'], 5, 'ledger'), false, 'the repo\'s own sensitive paths');
+  assert.equal(small(['src/ledger-test.js'], 5, '^src/ledger-test[.]js$'), false, 'product to this check, whatever pr-size calls it');
+  for (const p of ['docs/package-lock.json', 'vendor/lib/tests/app.js', 'tests/go.sum']) assert.equal(isLightPath(p), false, p);
+  assert.equal(score('600\t0\tsrc/README.md generator.js').product, 600, 'a name with spaces is read whole');
+  assert.equal(smallReason(['src/file.md\nhelper.bin'], '-\t-\tsrc/file.md\nhelper.bin\0', null).small, false, 'NUL records keep a name with a line break');
 });
 
 test('review-tier prints Small-eligible for a small change, and Full with the reason for a sensitive one', async () => {
@@ -505,8 +519,12 @@ test('an agent stopped before its first answer keeps its own row and result, wit
   const long = { id: 'long', type: 'builder', card: 'c1', from: 5, to: 40, tokens: 100 };
   const md = draft(data, sessionWith([long, { id: 'dead', type: 'builder', card: 'c1', from: 15, to: 15, dead: true }]));
   assert.deepEqual(cellsOf(md).map((c) => [c[0], c[2], c[3]]), [['long', '100', 'builder dispatched on #1'], ['dead', 'n/a (no usage in the transcript)', 'builder no report (usage limit)']]);
+  assert.match(md, /1 dispatch\(es\) have no price and are left out/, 'no answer is no price, not a free run');
   // The same second agent with nothing on disk is not the first one resumed: that one had not reported.
   assert.equal(cellsOf(draft(data, sessionWith([long]))).length, 2);
+  // Nor when another role's dispatch came between.
+  const three = board([[5, 'scout dispatched on #1', 'c1'], [6, 'researcher dispatched on #1', 'c1'], [7, 'scout dispatched on #1', 'c1'], [9, 'scout failed', 'c1']]);
+  assert.equal(cellsOf(draft(three, sessionWith([{ id: 'a', type: 'scout', from: 5, to: 20, tokens: 1 }, { id: 'b', type: 'researcher', from: 6, to: 20, tokens: 2 }]))).length, 3);
 });
 
 test('totals and share with nothing to add up say so instead of 0 and 100%', () => {
@@ -550,6 +568,17 @@ test('outside Claude Code a run with no card is a TODO in the draft, never dropp
   const md = costlog(data, 's', taskUsage(null, { ...sessionWindow(data, 's'), env }));
   assert.equal(md.match(/^TODO: a refuter run on codex .*\(9 tokens, brief second\.md\) names no card/gm)?.length, 1);
   assert.equal(taskUsage(sessionWith([]), { ...sessionWindow(data, 's'), env }).unplaced.length, 0, 'a Claude session records its own id');
+});
+
+test('the command shows a run with no card even when the ledger holds nothing else', async () => {
+  const file = path.join(tempDir('only'), 'e.json');
+  fs.writeFileSync(file, JSON.stringify(board([])));
+  appendLedger({ startedUtc: at(5), endedUtc: at(9), sessionId: null, card: null, role: 'refuter', tool: 'codex', model: 'm', tokens: 900, exit: 0, brief: 'b' });
+  try {
+    assert.match((await run(['costlog', '--session', 's', '--board-export', file])).out, /^TODO: a refuter run on codex .*900 tokens/m);
+  } finally {
+    fs.rmSync(ledgerFile());
+  }
 });
 
 test('a board session with no readable time claims no agent by the clock, and says so', () => {

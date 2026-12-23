@@ -144,7 +144,7 @@ function firstPrompt(file) {
     } catch {
       continue;
     }
-    if (o?.type !== 'user' || o.message?.content == null) continue;
+    if (o?.type !== 'user' || o.message?.content === undefined || o.message.content === null) continue;
     const c = o.message.content;
     const text = typeof c === 'string' ? c : c.filter((b) => b?.type === 'text').map((b) => b.text).join('\n');
     return { card: briefCard(text), at: o.timestamp ?? null };

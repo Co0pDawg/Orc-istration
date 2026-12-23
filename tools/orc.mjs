@@ -990,11 +990,11 @@ function briefRouting(repo, adapters, role, briefText, briefArg, fromOpt, io, en
   }
   return { from, chain, pick: null, skipped, brief: briefPath };
 }
-const tierNext = (tier) => (tier === 'Full'
-  ? 'run the review panel (review/PROCEDURE.md in the setup checkout), staged 3+3, then the second reviewer (orchestration/wrap-up.md)'
-  : tier === 'Small-eligible'
-  ? 'if those hold, run the Small review: the review panel with the scope words `code errors comments`, plus your own full diff read and a check of every acceptance criterion against the diff; otherwise run Full (review/PROCEDURE.md)'
-  : 'if those hold, run the Light review: a docs/comment review plus your own full diff read; otherwise run Full (review/PROCEDURE.md)');
+const TIER_NEXT = {
+  Full: 'run the review panel (review/PROCEDURE.md in the setup checkout), staged 3+3, then the second reviewer (orchestration/wrap-up.md)',
+  'Small-eligible': 'if those hold, run the Small review: the review panel with the scope words `code errors comments`, plus your own full diff read and a check of every acceptance criterion against the diff; otherwise run Full (review/PROCEDURE.md)',
+  'Light-eligible': 'if those hold, run the Light review: a docs/comment review plus your own full diff read; otherwise run Full (review/PROCEDURE.md)',
+};
 const gateNext = (r) => {
   if (r.line.startsWith('GATE PASS')) return 'dispatch the refuter with this GATE PASS line under its Known';
   if (r.cannotStart) return 'the gate could not start the command, so the tree was not tested: fix the gate command (an executable, or --shell) and gate again';
@@ -1999,7 +1999,7 @@ export async function main(argv, io = { out: console.log, err: console.error, st
           ? briefRouting(repo, adapters ?? await loadAdapters(repo), role, briefText, opt._[2], fromOpt, io)
           : null;
         const lighter = !problems.length && role ? lighterTier(briefText, role) : null;
-        if (lighter) io.err(`tier: ${lighter.tier} is enough for this ${role.name} (${lighter.reason}): add \`--tier ${lighter.tier}\` to orc dispatch, or the ${lighter.tier === 'mid' ? 'Mid' : lighter.tier}-tier model override in-session; keep ${role.tier} when the brief has it run tests and then commit`);
+        if (lighter) io.err(`tier: ${lighter.tier} is enough for this ${role.name} (${lighter.reason}): add \`--tier ${lighter.tier}\` to orc dispatch, or the ${lighter.tier === 'mid' ? 'Mid' : lighter.tier}-tier model override in-session; this spares the ${role.tier}-tier model's limit, not tokens; keep ${role.tier} when the brief has it run tests and then commit`);
         io.err(`next: ${briefNext(problems.length, opt.role, routing)}`);
         return problems.length ? 1 : 0;
       }
@@ -2019,7 +2019,7 @@ export async function main(argv, io = { out: console.log, err: console.error, st
         io.out("Light also needs a refuter ACCEPT after mutation checks, with the repo's test conventions as its checklist (rulebook conditions 2 and 3; not computable here).");
       }
       if (tier === 'Small-eligible') io.out('Small also needs a refuter ACCEPT after mutation checks and no money, security or data-schema change that the paths do not show (not computable here).');
-      io.err(`next: ${tierNext(tier)}`);
+      io.err(`next: ${TIER_NEXT[tier]}`);
       return 0;
     } catch (e) {
       return fail(e.message);
@@ -2202,7 +2202,7 @@ export async function main(argv, io = { out: console.log, err: console.error, st
       }
       const found = taskUsage(transcript, sessionWindow(data, opt.session));
       found.warnings.forEach((w) => io.err(`WARN costlog: ${w}`));
-      const usage = transcript || found.rows.length ? found : null;
+      const usage = transcript || found.rows.length || found.unplaced.length ? found : null;
       emit(costlog(data, opt.session, usage));
       return 0;
     } catch (e) {

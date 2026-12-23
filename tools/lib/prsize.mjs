@@ -1,6 +1,5 @@
 // PR size and review tier for workflows/peer-review.md (`orc pr-size`), once workflows/peer-review-score.sh. Same path
-// classes, exclusions, score and tiers. A numstat path is the line's first whitespace token after the counts, as awk's
-// $3 was: a rename (`a => b`, `dir/{a => b}/f`) is classed by its old side.
+// classes, exclusions, score and tiers. A rename (`a => b`, `dir/{a => b}/f`) is classed by its old side.
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 
@@ -12,16 +11,18 @@ const EXCLUDE = ['*package-lock.json', '*.lock', '*.min.*', '*.Designer.cs', '**
 
 export const tierOf = (score) => (score <= 100 ? 'S' : score <= 400 ? 'M' : score <= 1500 ? 'L' : 'XL');
 
-// `numstat` is `git diff --numstat -M` output. Binary files (`-` counts) are skipped.
+// The records of `git diff --numstat` output, [added, deleted, path]: one per line, or per NUL when git wrote it with -z.
+export const numstatRows = (text) => text.split(text.includes('\0') ? '\0' : '\n').map((r) => /^\s*(\S+)\s+(\S+)\s+([^]+)$/.exec(r)?.slice(1)).filter(Boolean);
+
+// `numstat` is what `numstat` below returns. Binary files (`-` counts) are skipped.
 export function score(numstat) {
   let product = 0;
   let tests = 0;
   let docs = 0;
-  for (const line of numstat.split('\n')) {
-    const f = line.trim().split(/[ \t]+/);
-    if (f[0] === '' || f[0] === '-') continue;
-    const n = (Number(f[0]) || 0) + (Number(f[1]) || 0);
-    const file = f[2] ?? '';
+  for (const [added, deleted, name] of numstatRows(numstat)) {
+    if (added === '-') continue;
+    const n = (Number(added) || 0) + (Number(deleted) || 0);
+    const file = name.split(' => ')[0];
     if (TESTS_RE.test(file)) tests += n;
     else if (DOCS_RE.test(file)) docs += n;
     else product += n;
@@ -32,10 +33,10 @@ export function score(numstat) {
 }
 
 // `git diff --numstat` for `score`, without the generated and vendored files. With `renames: false` a rename is a delete
-// plus an add under its real paths, and no path is quoted.
+// plus an add under its real paths, and the records end in NUL, so no path is quoted or cut.
 export function numstat(repoDir, base, head, { renames = true } = {}) {
   const how = renames ? ['-M'] : ['--no-renames', '-z'];
-  return git(repoDir, ['diff', '--numstat', ...how, `${base}...${head}`, '--', ':(top)', ...EXCLUDE]).replace(/\0/g, '\n');
+  return git(repoDir, ['diff', '--numstat', ...how, `${base}...${head}`, '--', ':(top)', ...EXCLUDE]);
 }
 
 // Throws when a --sensitive value is not a JavaScript regular expression.

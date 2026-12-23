@@ -21,7 +21,7 @@ The template is the numbered "Marching orders" list in the rulebook (`core/AGENT
 
 ## Lighter tier
 
-When `brief lint` prints a `tier:` line before `next:`, the Scope's paths allow a cheaper model than the role's own: a builder that edits documentation only, or a refuter of a change to tests and docs only. Follow it (`orc dispatch --tier mid`, or the tool notes' per-dispatch model override in-session) unless the brief has the agent run tests and then commit, or you know the change is riskier than its paths say. No line means the role keeps its tier. A lower tier costs less per token; it does not use fewer tokens, which only fewer or narrower rounds do.
+When `brief lint` prints a `tier:` line before `next:`, the Scope's paths allow a lower tier than the role's own: a builder that edits documentation only, or a refuter of a change to tests and docs only. It is advice for sparing the High-tier model's usage limit, not a saving in tokens or price: on the replay benchmark Mid did the work as well as High, used 70% more tokens and cost 9% more (`docs/rulebook-notes.md`, "Lighter tier"). To take it, use `orc dispatch --tier mid`, or the tool notes' per-dispatch model override in-session; do not when the brief has the agent run tests and then commit, or you know the change is riskier than its paths say. No line means the role keeps its tier. What uses fewer tokens is fewer or narrower rounds.
 
 **Lite mode in a plain build loop.** The line `Orc orchestration: lite` in the developer's rulebook also applies when no workflow is running: builders run on the Mid tier and one refuter covers the whole diff after the last task. A change in an extra-scrutiny area the repo's rules name (payment, security, tenant data) runs full.
 

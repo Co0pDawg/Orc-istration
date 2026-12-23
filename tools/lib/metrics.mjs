@@ -233,7 +233,7 @@ export function measureAgent(ev, since, until, roots, agentType) {
     const own = requestsOf(t.u).filter((i) => i.type === 'message');
     const last = own.at(-1) ?? t.u;
     initial ??= contextTokens(own[0] ?? t.u);
-    peak = Math.max(peak, contextTokens(last));
+    peak = Math.max(peak, ...(own.length ? own : [t.u]).map(contextTokens));
     final = contextTokens(last) + Number(last.output_tokens ?? 0);
     times.push(t.ts);
   }

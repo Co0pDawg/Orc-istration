@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { cells } from './calibration.mjs';
 import { readText } from './text.mjs';
-import { parseTokens } from './stats.mjs';
+import { dispatchTable, parseTokens } from './stats.mjs';
 import { minutesBetween } from './usage.mjs';
 
 export const EXPORT_MAX_BYTES = 256 * 1024 * 1024;
@@ -115,7 +115,8 @@ const MATCH_MS = 10 * 60000;
 // Joins each usage row to the board dispatch it came from, for its card and result: same role, within ten minutes, the
 // same card when the row knows its card; rows that know theirs choose first, then the closest pair. A board dispatch
 // left over that falls inside a matched agent's run on the same card is that agent resumed, unless that agent had not
-// reported yet (then it is a second agent): it joins the row, and its result, being later, replaces the row's. Any other left-over dispatch stays as a row with no usage.
+// reported yet: when the event that ended its row is another dispatch, nothing shows it was free to be resumed. It joins
+// the row, and its result, being later, replaces the row's. Any other left-over dispatch stays as a row with no usage.
 function mergeUsage(boardRows, usageRows) {
   const rows = usageRows.map((u) => ({ ...u, result: null, resumed: 0 }));
   const pairs = rows.flatMap((u) => boardRows
@@ -131,17 +132,15 @@ function mergeUsage(boardRows, usageRows) {
     free.delete(b);
     u.card = b.card;
     u.result = b.result;
-    u.reported = b.end;
   }
   for (const b of [...free]) {
     const at = Date.parse(b.start);
     const u = rows.find((r) => !r.routed && r.agent === b.agent && r.card !== null && r.card === b.card
-      && at >= Date.parse(r.start) && at <= Date.parse(r.end) && !(DISPATCH.test(r.result) && r.reported === b.start));
+      && at >= Date.parse(r.start) && at <= Date.parse(r.end) && !DISPATCH.test(r.result ?? ''));
     if (!u) continue;
     free.delete(b);
     u.resumed++;
     u.result = b.result;
-    u.reported = b.end;
   }
   return [...rows, ...[...free].map((b) => ({ ...b, noUsage: true }))].sort((a, b) => (Date.parse(a.start) || 0) - (Date.parse(b.start) || 0));
 }
@@ -184,40 +183,34 @@ export function checkCostLog(text) {
     else if (cells(l)[0] === 'Card') per = cells(l).indexOf('Tokens');
     else if (per > 0 && parseTokens(cells(l)[per]).n > 0) cardCounts.add(cells(l)[0]);
   }
-  let cols = null;
-  let rows = 0;
-  const counted = new Set(); // row numbers that hold a count
-  const refs = []; // rows that say their tokens are on another row
   lines.forEach((l, i) => {
-    const at = `line ${i + 1}`;
-    if (/\bTODO\b/.test(l)) problems.push(`${at}: a TODO is left: ${l.trim().slice(0, 80)}`);
-    if (!/^\s*\|/.test(l)) {
-      cols = null;
-      return;
-    }
-    const c = cells(l);
-    if (c[0] === '#') {
-      const agent = c.indexOf('Agent');
-      const tokens = c.indexOf('Tokens');
-      cols = agent >= 0 && tokens >= 0 ? { agent, tokens, card: c.indexOf('Card'), n: c.length } : null;
-      return;
-    }
-    if (!cols || /^:?-+:?$/.test(c[0])) return;
+    if (/\bTODO\b/.test(l)) problems.push(`line ${i + 1}: a TODO is left: ${l.trim().slice(0, 80)}`);
+  });
+  let rows = 0;
+  const counted = new Set(); // the numbers of the rows so far that hold a count
+  for (const { index, c, cols } of dispatchTable(lines)) {
+    if (cols.at.tokens < 0) continue;
+    const at = `line ${index + 1}`;
     rows++;
     const no = /^\W*(\d+\w*)/.exec(c[0])?.[1];
     if (!no) problems.push(`${at}: the row has no number ("${c[0]}")`);
-    if (c.length !== cols.n) {
-      problems.push(`${at}: the row has ${c.length} cells, its header ${cols.n}`);
-      return;
+    if (c.length !== cols.width) {
+      problems.push(`${at}: the row has ${c.length} cells, its header ${cols.width}`);
+      continue;
     }
-    const cell = c[cols.tokens];
+    const cell = c[cols.at.tokens];
     const kind = parseTokens(cell);
-    if (kind.kind === 'number' && kind.n > 0) counted.add(no);
-    if (kind.kind === 'in-row') refs.push({ at, no, to: /\(in\s+(?:row\s*)?#?(\d+\w*)/i.exec(cell)?.[1], cell });
-    const known = (kind.kind === 'number' && kind.n > 0) || kind.kind === 'in-row' || (kind.kind === 'card' && cardCounts.has(c[cols.card])) || /^n\/a\s*\([^)]*\w[^)]*\)/i.test(cell);
-    if (!known && !/\bTODO\b/.test(cell)) problems.push(`${at}: ${c[cols.agent]} has no token count ("${cell}"): write the number, or \`n/a (<why>)\``);
-  });
-  for (const r of refs) if (r.to === r.no || !counted.has(r.to)) problems.push(`${r.at}: "${r.cell}" names no other row with a token count`);
+    if (kind.kind === 'in-row') {
+      if (!counted.has(/\(in\s+(?:row\s*)?#?(\d+\w*)\s*[),;]/i.exec(cell)?.[1])) problems.push(`${at}: "${cell}" names no earlier row with a token count`);
+      continue;
+    }
+    if (kind.kind === 'number' && kind.n > 0) {
+      counted.add(no);
+      continue;
+    }
+    const known = (kind.kind === 'card' && cardCounts.has(c[cols.at.card])) || /^n\/a\s*\([^)]*\w[^)]*\)/i.test(cell);
+    if (!known && !/\bTODO\b/.test(cell)) problems.push(`${at}: ${c[cols.at.agent]} has no token count ("${cell}"): write the number, or \`n/a (<why>)\``);
+  }
   if (!rows) problems.push('no per-dispatch table (a header row starting with # that names Agent and Tokens)');
   const context = lines.find((l) => /^- Orchestrator context:/.test(l));
   if (!context) problems.push('no "- Orchestrator context:" line');
