@@ -10,10 +10,12 @@ Only when the user explicitly asks for a timeboxed build: "sprint mode", "sprint
 
 Sprint mode overrides the lite modes (`Orc orchestration: lite`, `Orc review: lite`) for that task. On a `start` workflow run (`workflows/start.md`), it skips Step 12 (the review panel); the ladder's last rung is the only way a panel runs in a sprint. The rest of that workflow runs as written.
 
+**Bug hunt.** When the job is to find and fix bugs in code that already exists, rather than to build something ("a bug hunt sprint", "60 minutes to fix this legacy app", or a brief that hands over a repo and tickets), follow [`sprint/bug-hunt.md`](sprint/bug-hunt.md) with this file: it says what it replaces here. When a brief asks for both, ask which matters more.
+
 ## Start (the first minutes)
 
 1. Note the start time and the deadline (12-hour clock). Every status line to the user carries the elapsed time, for example `[12/45 min]`.
-2. Create a branch (never `main` or `develop`). Create `sprint-events.json` at the project root (see "The events file" below).
+2. Give the sprint its own project folder, so the user sees its files and nothing else. A new build gets its own git repository in a new folder, never inside the repo the session happens to be in; work on an existing code base uses that repo, in its own checkout when it is the user's. When the user's app shows files per project, add the folder there before the clock starts and run the sprint from a session opened in it (in Orca, with its CLI: `repo add --path <folder>`). When the session cannot move, say so and give the path. Then create a branch (never `main` or `develop`). Create `sprint-events.json` at the project root (see "The events file" below).
 3. Say who does the work, in one or two lines, before any question or build: which model builds (the orchestrator inline, or a builder), which model reviews, and why. When `routing` in the shared `config.json` puts another tool first for a role, name that tool and, unless it is the sprint's reviewer, say the sprint is not using it, because sprint roles run in-session (see "Waived for the sprint"), so the user can ask for it. Say it again when a role changes hands mid-sprint.
 4. Run Discover (below), or take the given brief.
 5. Then restate the goal in one sentence and the demo you will show at the end. The sprint delivers a package, not only a build: the working app plus whatever polish the clock allows (see "Leftover time" below).
