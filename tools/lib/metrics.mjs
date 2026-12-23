@@ -214,6 +214,7 @@ export function measureAgent(ev, since, until, roots, agentType) {
   const turns = [...ev.usage.values()].filter((t) => inWindow(t.ts)).sort((a, b) => a.ts - b.ts);
   let initial = null;
   let peak = 0;
+  let final = 0;
   const times = [];
   for (const t of turns) {
     addUsage(tokens, t.u);
@@ -221,6 +222,7 @@ export function measureAgent(ev, since, until, roots, agentType) {
     const ctx = Number(t.u.input_tokens ?? 0) + Number(t.u.cache_creation_input_tokens ?? 0) + Number(t.u.cache_read_input_tokens ?? 0);
     initial ??= ctx;
     if (ctx > peak) peak = ctx;
+    final = ctx + Number(t.u.output_tokens ?? 0);
     times.push(t.ts);
   }
   const toolCalls = {};
@@ -254,6 +256,7 @@ export function measureAgent(ev, since, until, roots, agentType) {
     turns: turns.length,
     initialContextTokens: initial ?? 0,
     peakContextTokens: peak,
+    finalContextTokens: final,
     tokens,
     tokensByModel: byModel,
     toolCalls,

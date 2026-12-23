@@ -31,6 +31,9 @@ export function score(numstat) {
   return { product, tests, docs, score: s, tier: tierOf(s) };
 }
 
+// `git diff --numstat` for `score`, without the generated and vendored files.
+export const numstat = (repoDir, base, head) => git(repoDir, ['diff', '--numstat', '-M', `${base}...${head}`, '--', '.', ...EXCLUDE]);
+
 export const formatScore = (r) => `product=${r.product} tests=${r.tests} docs=${r.docs} score=${r.score} size_tier=${r.tier}`;
 
 // Non-test, non-doc changed paths matching the sensitive regex (case-insensitive); the caller bumps the tier.
@@ -69,7 +72,7 @@ export function prSize(repoDir, base, head, sensitive) {
     throw new Error(`pr-size: git rev-parse failed in ${repoDir}: ${said || `exit ${probe.status}`}`);
   }
   const range = `${base}...${head}`;
-  const lines = [formatScore(score(git(repoDir, ['diff', '--numstat', '-M', range, '--', '.', ...EXCLUDE])))];
+  const lines = [formatScore(score(numstat(repoDir, base, head)))];
   if (sensitive) lines.push(...riskPaths(git(repoDir, ['diff', '--name-only', range]), sensitive).map((p) => `risk: ${p}`));
   return lines;
 }

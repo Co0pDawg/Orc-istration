@@ -145,7 +145,8 @@ export default {
       if (!obj || typeof obj !== 'object' || Array.isArray(obj) || typeof obj.status !== 'string') continue;
       const response = typeof obj.response === 'string' ? obj.response : '';
       const denied = Array.isArray(obj.denied_actions) ? obj.denied_actions.length : 0;
-      return { ok: obj.status === 'SUCCESS', status: obj.status, response, denied };
+      const tokens = Number.isFinite(obj.usage?.total_tokens) ? obj.usage.total_tokens : null;
+      return { ok: obj.status === 'SUCCESS', status: obj.status, response, denied, tokens };
     }
     return null;
   },

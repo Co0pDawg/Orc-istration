@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { readText } from './text.mjs';
+import { parseTokens } from './stats.mjs';
 
 export const EXPORT_MAX_BYTES = 256 * 1024 * 1024;
 
@@ -82,12 +83,116 @@ export function readVerdicts(card) {
 }
 export const cardVerdicts = (card) => readVerdicts(card).verdicts;
 
-export function costlog(data, sessionId) {
+// A card's tokens as one number: agents have also written `{builder: n, refuter: n}`. Null when it holds no number.
+export function cardTokens(card) {
+  const t = card?.tokens;
+  if (typeof t === 'number') return t;
+  if (!t || typeof t !== 'object') return null;
+  const parts = Object.values(t);
+  return parts.length && parts.every((n) => typeof n === 'number') ? parts.reduce((a, b) => a + b, 0) : null;
+}
+
+// The task's window and cards, for reading its usage. The orchestrator plans before it opens the board session and
+// writes the log after closing it, so an open end runs to now.
+export function sessionWindow(data, sessionId, now = Date.now()) {
+  const session = data.sessions?.[sessionId];
+  if (!session) throw new Error(`no session ${sessionId} in the board data`);
+  const times = [session.started, ...usableEvents(session).events.map((e) => e.at)].map((t) => Date.parse(t)).filter(Number.isFinite);
+  const done = Date.parse(session.completed);
+  return {
+    since: times.length ? Math.min(...times) : -Infinity,
+    until: Number.isFinite(done) ? done : now,
+    cards: Object.entries(data.cards ?? {}).filter(([, c]) => c?.session === sessionId).map(([id]) => id),
+  };
+}
+
+const MATCH_MS = 10 * 60000;
+// Each usage row takes the nearest unused board dispatch of the same role within ten minutes, for its card and result.
+// Returns the merged rows in start order; a board dispatch with no usage row stays, with its usage marked TODO.
+function mergeUsage(boardRows, usageRows) {
+  const free = new Set(boardRows);
+  const merged = usageRows.map((u) => {
+    let best = null;
+    for (const b of free) {
+      if (b.agent !== u.agent || (u.card && b.card !== u.card)) continue;
+      const gap = Math.abs(Date.parse(b.start) - Date.parse(u.start));
+      if (gap <= MATCH_MS && (best === null || gap < best.gap)) best = { b, gap };
+    }
+    if (best) free.delete(best.b);
+    return { ...u, card: u.card ?? best?.b.card ?? null, result: best?.b.result ?? null };
+  });
+  return [...merged, ...[...free].map((b) => ({ ...b, model: null, purpose: null, tokens: undefined, tools: undefined }))]
+    .sort((a, b) => (Date.parse(a.start) || 0) - (Date.parse(b.start) || 0));
+}
+
+const k = (n) => `${Math.round(n / 1000)}k`;
+const usd = (n) => `$${n.toFixed(2)}`;
+
+// The orchestrator's two Totals lines from its usage and the rows'. A row with no price (a routed run, a model missing
+// from the price table) is named, never counted as free.
+function orchestratorLines(usage) {
+  const o = usage.orchestrator;
+  if (!o.turns) return ['- Orchestrator context: TODO k → TODO k (the transcript has no orchestrator turn in this task\'s window; pass --transcript for the session that ran it)'];
+  const out = [`- Orchestrator context: ${k(o.start)} → ${k(o.end)} - peak ${k(o.peak)}, ${o.turns} turns, ${o.model}`];
+  const priced = usage.rows.filter((r) => r.cost !== null);
+  const unpriced = usage.rows.length - priced.length;
+  if (o.cost === null) out.push('- Orchestrator share: n/a (no list price for its model)');
+  else {
+    const agents = priced.reduce((s, r) => s + r.cost, 0);
+    const share = o.cost + agents > 0 ? Math.round((100 * o.cost) / (o.cost + agents)) : 0;
+    out.push(`- Orchestrator share: ${share}% of cost - ${usd(o.cost)} of ${usd(o.cost + agents)} at API list prices${unpriced ? `; ${unpriced} dispatch(es) have no price and are left out` : ''}`);
+  }
+  return out;
+}
+
+// What a finished cost log still leaves unrecorded, one string per problem (`costlog check`).
+export function checkCostLog(text) {
+  const problems = [];
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  let cols = null;
+  let rows = 0;
+  lines.forEach((l, i) => {
+    const at = `line ${i + 1}`;
+    if (/\bTODO\b/.test(l)) problems.push(`${at}: a TODO is left: ${l.trim().slice(0, 80)}`);
+    if (!/^\s*\|/.test(l)) return;
+    const c = l.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).map((x) => x.trim());
+    if (c[0] === '#') {
+      const agent = c.indexOf('Agent');
+      const tokens = c.indexOf('Tokens');
+      cols = agent >= 0 && tokens >= 0 ? { agent, tokens, n: c.length } : null;
+      return;
+    }
+    if (!cols || /^:?-+:?$/.test(c[0])) return;
+    if (!/^\W*\d/.test(c[0])) {
+      cols = null;
+      return;
+    }
+    rows++;
+    if (c.length !== cols.n) {
+      problems.push(`${at}: the row has ${c.length} cells, its header ${cols.n}`);
+      return;
+    }
+    const cell = c[cols.tokens];
+    const kind = parseTokens(cell);
+    const known = (kind.kind === 'number' && kind.n > 0) || kind.kind === 'in-row' || /^n\/a\s*\([^)]*\w[^)]*\)/i.test(cell);
+    if (!known && !/\bTODO\b/.test(cell)) problems.push(`${at}: ${c[cols.agent]} has no token count ("${cell}"): write the number, or \`n/a (<why>)\``);
+  });
+  if (!rows) problems.push('no per-dispatch table (a header row starting with # that names Agent and Tokens)');
+  const context = lines.find((l) => /^- Orchestrator context:/.test(l));
+  if (!context) problems.push('no "- Orchestrator context:" line');
+  else if (!/TODO/.test(context) && !/:\s*~?\d[\d.,]*\s*k?\s*(?:→|->)\s*~?\d[\d.,]*\s*k?/i.test(context) && !/:\s*unmeasured \([^)]*\w[^)]*\)/.test(context)) {
+    problems.push(`the orchestrator's context is not recorded ("${context.slice(24).trim().slice(0, 80)}"): draft the log with \`costlog\`, which reads it from the transcript, or write \`unmeasured (<tool>)\` for a tool that keeps none`);
+  }
+  return problems;
+}
+
+export function costlog(data, sessionId, usage = null) {
   const session = data.sessions?.[sessionId];
   if (!session) throw new Error(`no session ${sessionId} in the board data`);
   const cards = Object.entries(data.cards ?? {}).filter(([, c]) => c?.session === sessionId).sort(([, a], [, b]) => (a.order ?? 0) - (b.order ?? 0));
   const cardOf = Object.fromEntries(cards);
-  const rows = dispatchRows(session);
+  const boardRows = dispatchRows(session);
+  const rows = usage ? mergeUsage(boardRows, usage.rows) : boardRows;
   const date = /^\d{4}-\d{2}-\d{2}/.exec(sessionId)?.[0] ?? session.started?.slice(0, 10) ?? 'TODO';
   const out = [];
   out.push(`# Cost log draft: ${sessionId}`, '');
@@ -96,12 +201,21 @@ export function costlog(data, sessionId) {
   out.push(`- Branch: ${session.branch || 'TODO'}`);
   out.push(`- Task: ${[session.ticket, session.title].filter(Boolean).join(' ') || 'TODO'}`);
   out.push(`- Outcome: TODO (board status: ${session.status ?? 'unset'}${session.completed ? `, completed ${session.completed}` : ''})`, '');
-  out.push('Tokens are recorded per card, not per dispatch, so the Tokens column points at the per-card summary instead of splitting them.', '');
+  out.push(usage
+    ? 'Tokens, Model, Tools and Time come from the session transcript and the dispatch ledger. Tokens is an agent\'s context when it finished (Codex: uncached input plus output); an agent that was resumed is one row.'
+    : 'Tokens are recorded per card, not per dispatch, so the Tokens column points at the per-card summary instead of splitting them.', '');
   out.push('| # | Agent | Model | Purpose | Card | Start | Tokens | Tools | Time | Result | Value |');
   out.push('|---|---|---|---|---|---|---|---|---|---|---|');
   rows.forEach((r, i) => {
-    const purpose = r.card && cardOf[r.card]?.title ? cardOf[r.card].title : `#${r.task}`;
-    out.push(`| ${i + 1} | ${cell(r.agent)} | TODO | ${cell(purpose)} | ${cell(r.card ?? '-')} | ${cell(r.start ?? 'TODO')} | see card | TODO | ${r.time} | ${cell(r.result ?? 'TODO (no end event)')} | TODO |`);
+    const title = r.card ? cardOf[r.card]?.title : null;
+    if (usage && r.tokens !== undefined) {
+      const tokens = r.tokens ?? `n/a (${r.routed ? 'the tool left no count for this run' : 'no usage in the transcript'})`;
+      const result = r.result ?? (r.exit ? `TODO (exit ${r.exit})` : 'TODO');
+      out.push(`| ${i + 1} | ${cell(r.agent)} | ${cell(r.model ?? 'n/a')} | ${cell(r.purpose || title || 'TODO')} | ${cell(r.card ?? '-')} | ${cell(r.start)} | ${tokens} | ${r.tools ?? 'n/a'} | ${r.minutes ?? 'n/a'} | ${cell(result)} | TODO |`);
+      return;
+    }
+    const purpose = title || `#${r.task}`;
+    out.push(`| ${i + 1} | ${cell(r.agent)} | TODO | ${cell(purpose)} | ${cell(r.card ?? '-')} | ${cell(r.start ?? 'TODO')} | ${usage ? 'TODO (no transcript or ledger entry)' : 'see card'} | TODO | ${r.time} | ${cell(r.result ?? 'TODO (no end event)')} | TODO |`);
   });
   out.push('', '## Per card', '');
   out.push('| Card | Title | Agent | Dispatches | Tokens | Commit | Stages | Verdicts |');
@@ -118,22 +232,27 @@ export function costlog(data, sessionId) {
     unreadLines += unread;
     if (verdicts.length) verdictsByCard.push(verdicts);
     if (verdicts.length && !unreadFirst) firstVerdicts.push(verdicts[0]);
-    if (typeof c.tokens === 'number') tokenSum += c.tokens;
+    const cardSum = cardTokens(c);
+    if (cardSum !== null) tokenSum += cardSum;
     else tokensKnown = false;
-    out.push(`| ${cell(id)} | ${cell(c.title)} | ${cell(c.agent ?? '')} | ${n} | ${c.tokens ?? 'TODO'} | ${cell(c.commit ?? '')} | ${cell(stages)} | ${verdicts.join(', ')} |`);
+    out.push(`| ${cell(id)} | ${cell(c.title)} | ${cell(c.agent ?? '')} | ${n} | ${cardSum ?? (usage ? 'n/a' : 'TODO')} | ${cell(c.commit ?? '')} | ${cell(stages)} | ${verdicts.join(', ')} |`);
   }
   const mins = rows.reduce((s, r) => s + (r.minutes ?? 0), 0);
-  const open = rows.filter((r) => r.result === null).length;
+  const open = boardRows.filter((r) => r.result === null).length;
   const { skipped } = usableEvents(session);
   // No verdict line on any card means the board does not hold these counts: TODO, never 0.
   const noVerdicts = 'TODO (no card progress line starts with "verdict")';
   const reworkRounds = verdictsByCard.length ? verdictsByCard.flat().filter((v) => v === 'REWORK').length : noVerdicts;
   const firstPass = firstVerdicts.length ? `${firstVerdicts.filter((v) => v === 'ACCEPT').length} of ${firstVerdicts.length} tasks` : verdictsByCard.length ? 'TODO' : noVerdicts;
   out.push('', '## Totals', '');
-  out.push(`- Tokens: ${tokensKnown ? tokenSum : 'TODO'} (sum of card tokens${tokensKnown ? '' : '; a card has no numeric tokens'})`);
+  if (usage) {
+    const counted = rows.filter((r) => typeof r.tokens === 'number');
+    const rest = rows.length - counted.length;
+    out.push(`- Tokens: ${counted.reduce((s, r) => s + r.tokens, 0)} (sum of the rows above${rest ? `; ${rest} without a count` : ''})`);
+  } else out.push(`- Tokens: ${tokensKnown ? tokenSum : 'TODO'} (sum of card tokens${tokensKnown ? '' : '; a card has no numeric tokens'})`);
   out.push(`- Wall clock: ${mins} min across ${rows.length} dispatch(es)${open ? `; ${open} without an end event (TODO)` : ''}`);
-  out.push('- Orchestrator context: TODO k → TODO k');
-  out.push('- Model per dispatch, Tools, Value: TODO', '');
+  if (usage) out.push(...orchestratorLines(usage), '');
+  else out.push('- Orchestrator context: TODO k → TODO k', '- Model per dispatch, Tools, Value: TODO', '');
   if (skipped) out.push(`TODO: ${skipped} board event(s) skipped (not an object with a text)`, '');
   out.push('## Loop signal', '');
   out.push('- Spec defects found by builder: TODO (none | list)');

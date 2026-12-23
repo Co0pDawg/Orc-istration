@@ -10,7 +10,7 @@ import { parse, normalizeEol, isGenerated } from './lib/frontmatter.mjs';
 import { parseRole } from './lib/roles.mjs';
 import { sha256, diskHash, loadManifest, writeManifest, safeRel, escapes } from './lib/manifest.mjs';
 import { knownTools, validateModels } from './lib/models.mjs';
-import { briefTemplate, lintBrief, parseMarchingOrders, WRITER_ROLES } from './lib/brief.mjs';
+import { briefTemplate, lintBrief, lighterTier, briefCard, parseMarchingOrders, WRITER_ROLES } from './lib/brief.mjs';
 import { reviewTier } from './lib/reviewtier.mjs';
 import { runAutomerge, AUTOMERGE_USAGE, METHODS as AUTOMERGE_METHODS, MAX_SETTLE_MS, sanitizeRefuter, parseSettleMs } from './lib/automerge.mjs';
 import { runStackCheck, formatProblem, stackCheckNext, STACKCHECK_USAGE, PR_LIST_LIMIT } from './lib/stackcheck.mjs';
@@ -18,13 +18,13 @@ import { prSize } from './lib/prsize.mjs';
 import { textCheck } from './lib/textcheck.mjs';
 import { pollUntil } from './lib/poll.mjs';
 import { runGate } from './lib/gate.mjs';
-import { costlog, readBoardExport } from './lib/costlog.mjs';
+import { checkCostLog, costlog, readBoardExport, sessionWindow } from './lib/costlog.mjs';
 import { calibrationReport, DEFAULT_MIN_PRECISION } from './lib/calibration.mjs';
 import { statsReport } from './lib/stats.mjs';
 import { listCases, scoreReport } from './lib/corpus.mjs';
 import { listBenchCases, runBench, loadBenchResults, benchReport, BENCH_USAGE } from './lib/bench.mjs';
 import { runQueue, QUEUE_USAGE } from './lib/queue.mjs';
-import { capture, loadRuns, metricsReport, orcDir, DEFAULT_PRICES } from './lib/metrics.mjs';
+import { capture, loadRuns, metricsReport, orcDir, findTranscript, DEFAULT_PRICES } from './lib/metrics.mjs';
 import { dispatchPlan, runDispatch, formatCommand, argvProblem, binEnv, unavailable } from './lib/dispatch.mjs';
 import { orcaDisplayCommand, resolveOrcaExecutable, orcaPlan, startOrcaWorker } from './lib/orca.mjs';
 import { mergeHooks, formatLike, readSettings, writeSettings, ANTIGRAVITY_GUARD_KEY, antigravityGuardPath, antigravityGuardScript, setAntigravityGuard, removeAntigravityGuard } from './lib/hooks.mjs';
@@ -32,6 +32,7 @@ import { KIT_HOOK_SCRIPTS, KIT_PROCEDURES, KIT_NOTES, KNOWN_STACKS, presetRules,
 import { decodeText, readText } from './lib/text.mjs';
 import { USAGE, globalHelp, commandHelp } from './lib/help.mjs';
 import { validateArchive, runStandards, backupPath } from './lib/standards.mjs';
+import { appendLedger, headlessTokens, taskUsage } from './lib/usage.mjs';
 import { orcHome, configFile, loadConfig, routeChain, jsonProblem, boardDefault } from './lib/config.mjs';
 import { runDoctor } from './lib/doctor.mjs';
 import { parseVersion, isValidDate, releaseProblems, baseChangelogProblems, releaseNotes, cutRelease } from './lib/release.mjs';
@@ -749,7 +750,7 @@ function stamp(d = new Date()) {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
-const VALUE_OPTIONS = ['home', 'tool', 'out', 'board', 'board-repo', 'repo', 'profile', 'role', 'base', 'repo-dir', 'session', 'board-export', 'brief', 'timeout', 'logs', 'min-precision', 'workflow', 'transcript', 'log', 'mode', 'version', 'dir', 'prices', 'stack', 'from', 'case', 'report', 'variant', 'models', 'budget-usd', 'runs', 'label', 'author', 'max', 'until', 'model', 'allow', 'state', 'issue', 'family', 'prefer', 'head', 'sensitive', 'max-words', 'max-bytes', 'every', 'shell', 'via', 'new-worktree', 'date', 'base-changelog', 'pr', 'refuter', 'method', 'metrics', 'reviews', 'since', 'include', 'exclude'];
+const VALUE_OPTIONS = ['home', 'tool', 'out', 'board', 'board-repo', 'repo', 'profile', 'role', 'base', 'repo-dir', 'session', 'board-export', 'brief', 'timeout', 'logs', 'min-precision', 'workflow', 'transcript', 'log', 'mode', 'version', 'dir', 'prices', 'stack', 'from', 'case', 'report', 'variant', 'models', 'budget-usd', 'runs', 'label', 'author', 'max', 'until', 'model', 'allow', 'state', 'issue', 'family', 'prefer', 'head', 'sensitive', 'max-words', 'max-bytes', 'every', 'shell', 'via', 'new-worktree', 'date', 'base-changelog', 'pr', 'refuter', 'method', 'metrics', 'reviews', 'since', 'include', 'exclude', 'tier'];
 
 // Value options that may repeat; each value may also be comma-separated.
 const LIST_OPTIONS = ['profile', 'stack'];
@@ -991,6 +992,8 @@ function briefRouting(repo, adapters, role, briefText, briefArg, fromOpt, io, en
 }
 const tierNext = (tier) => (tier === 'Full'
   ? 'run the review panel (review/PROCEDURE.md in the setup checkout), staged 3+3, then the second reviewer (orchestration/wrap-up.md)'
+  : tier === 'Small-eligible'
+  ? 'if those hold, run the Small review: the review panel with the scope words `code errors comments`, plus your own full diff read and a check of every acceptance criterion against the diff; otherwise run Full (review/PROCEDURE.md)'
   : 'if those hold, run the Light review: a docs/comment review plus your own full diff read; otherwise run Full (review/PROCEDURE.md)');
 const gateNext = (r) => {
   if (r.line.startsWith('GATE PASS')) return 'dispatch the refuter with this GATE PASS line under its Known';
@@ -1088,6 +1091,7 @@ export async function main(argv, io = { out: console.log, err: console.error, st
   if (opt.remove && cmd !== 'hooks') return fail('--remove applies to hooks only');
   if (opt.node && cmd !== 'hooks') return fail('--node applies to hooks only');
   if (opt.model !== undefined && !['dispatch', 'queue'].includes(cmd)) return fail('--model applies to dispatch and queue only');
+  if (opt.tier !== undefined && cmd !== 'dispatch') return fail('--tier applies to dispatch only');
   if (opt.prefer !== undefined && cmd !== 'dispatch') return fail('--prefer applies to dispatch only');
   if (opt.via !== undefined && cmd !== 'dispatch') return fail('--via applies to dispatch only');
   if ((opt['new-worktree'] !== undefined || opt['keep-open']) && cmd !== 'dispatch') return fail('--new-worktree and --keep-open apply to dispatch --via orca only');
@@ -1109,7 +1113,8 @@ export async function main(argv, io = { out: console.log, err: console.error, st
   if (opt.date !== undefined && cmd !== 'release') return fail('--date applies to release only');
   if (opt['base-changelog'] !== undefined && (cmd !== 'release' || opt._[1] !== 'check')) return fail('--base-changelog applies to release check only');
   if (opt.shell !== undefined && cmd !== 'gate') return fail('--shell applies to gate only');
-  if ((opt.head !== undefined || opt.sensitive !== undefined) && cmd !== 'pr-size') return fail('--head and --sensitive apply to pr-size only');
+  if (opt.head !== undefined && cmd !== 'pr-size') return fail('--head and --sensitive apply to pr-size only');
+  if (opt.sensitive !== undefined && !['pr-size', 'review-tier'].includes(cmd)) return fail('--sensitive applies to pr-size and review-tier only');
   if ((opt['max-words'] !== undefined || opt['max-bytes'] !== undefined || opt.ascii) && cmd !== 'text-check') return fail('--max-words, --max-bytes and --ascii apply to text-check only');
   const benchOnly = ['variant', 'models', 'runs', 'keep', 'keep-output'].filter((k) => opt[k] !== undefined);
   if (benchOnly.length && cmd !== 'bench') return fail(`${benchOnly.map((k) => `--${k}`).join(', ')} apply to bench only`);
@@ -1993,6 +1998,8 @@ export async function main(argv, io = { out: console.log, err: console.error, st
         const routing = !problems.length && role
           ? briefRouting(repo, adapters ?? await loadAdapters(repo), role, briefText, opt._[2], fromOpt, io)
           : null;
+        const lighter = !problems.length && role ? lighterTier(briefText, role) : null;
+        if (lighter) io.err(`tier: ${lighter.tier} is enough for this ${role.name} (${lighter.reason}): add \`--tier ${lighter.tier}\` to orc dispatch, or the ${lighter.tier === 'mid' ? 'Mid' : lighter.tier}-tier model override in-session; keep ${role.tier} when the brief has it run tests and then commit`);
         io.err(`next: ${briefNext(problems.length, opt.role, routing)}`);
         return problems.length ? 1 : 0;
       }
@@ -2005,12 +2012,13 @@ export async function main(argv, io = { out: console.log, err: console.error, st
   if (cmd === 'review-tier') {
     const base = opt.base ?? 'origin/main';
     try {
-      const { tier, reason, warning } = reviewTier(path.resolve(opt['repo-dir'] ?? process.cwd()), base);
+      const { tier, reason, warning } = reviewTier(path.resolve(opt['repo-dir'] ?? process.cwd()), base, opt.sensitive);
       if (warning) io.err(`WARN ${warning}`);
       io.out(`${tier}: ${reason}`);
       if (tier === 'Light-eligible') {
         io.out("Light also needs a refuter ACCEPT after mutation checks, with the repo's test conventions as its checklist (rulebook conditions 2 and 3; not computable here).");
       }
+      if (tier === 'Small-eligible') io.out('Small also needs a refuter ACCEPT after mutation checks and no money, security or data-schema change that the paths do not show (not computable here).');
       io.err(`next: ${tierNext(tier)}`);
       return 0;
     } catch (e) {
@@ -2159,6 +2167,18 @@ export async function main(argv, io = { out: console.log, err: console.error, st
     return 0;
   }
 
+  if (cmd === 'costlog' && opt._[1] === 'check') {
+    if (opt._.length !== 3) return fail('usage: costlog check <file>');
+    try {
+      const problems = checkCostLog(read(path.resolve(opt._[2])));
+      problems.forEach((p) => io.err(p));
+      if (!problems.length) io.out(`cost log ok: ${opt._[2]}`);
+      return problems.length ? 1 : 0;
+    } catch (e) {
+      return fail(e.message);
+    }
+  }
+
   if (cmd === 'costlog') {
     if (!opt.session) return fail('costlog needs --session <id>');
     const viaCli = Boolean(opt.board || opt['board-repo']);
@@ -2170,7 +2190,21 @@ export async function main(argv, io = { out: console.log, err: console.error, st
         board: opt.board,
         boardRepo: opt['board-repo'] && path.resolve(opt['board-repo']),
       });
-      emit(costlog(data, opt.session));
+      // Usage comes from the transcript of the Claude Code session running this, or the one --transcript names. With
+      // neither, the draft says TODO as before.
+      const claudeSession = process.env.CLAUDE_CODE_SESSION_ID;
+      let usage = null;
+      if (opt.transcript || claudeSession) {
+        try {
+          const transcript = opt.transcript ? path.resolve(opt.transcript) : findTranscript(claudeSession);
+          usage = taskUsage(transcript, sessionWindow(data, opt.session));
+          usage.warnings.forEach((w) => io.err(`WARN costlog: ${w}`));
+        } catch (e) {
+          if (opt.transcript) throw e;
+          io.err(`WARN costlog: no usage figures (${e.message})`);
+        }
+      }
+      emit(costlog(data, opt.session, usage));
       return 0;
     } catch (e) {
       return fail(e.message);
@@ -2361,7 +2395,7 @@ export async function main(argv, io = { out: console.log, err: console.error, st
       return fail('--new-worktree and --keep-open apply to dispatch --via orca only');
     }
     if (!opt.role || !opt.brief) {
-      return fail('usage: dispatch [--tool <id> | --prefer <id>] --role <name> --brief <file> [--model <slug>] [--via orca [--new-worktree <name>] [--keep-open]] [--dry-run] [--timeout <seconds>] [--no-lint]');
+      return fail('usage: dispatch [--tool <id> | --prefer <id>] --role <name> --brief <file> [--model <slug> | --tier <low|mid|high>] [--via orca [--new-worktree <name>] [--keep-open]] [--dry-run] [--timeout <seconds>] [--no-lint]');
     }
     if (viaOrca && opt.timeout !== undefined) {
       return fail(`--timeout does not apply with --via orca: the worker is not a child process; stop it with ${orcaDisplayCommand(process.env)} orchestration worker-stop --dispatch <id>`);
@@ -2369,8 +2403,12 @@ export async function main(argv, io = { out: console.log, err: console.error, st
     const timeoutSec = parseTimeout(opt.timeout);
     if (Number.isNaN(timeoutSec)) return fail(TIMEOUT_USAGE(opt.timeout));
     let plan;
+    let briefText;
     try {
-      const role = knownRole(opt.role);
+      if (opt.tier !== undefined && !['low', 'mid', 'high'].includes(opt.tier)) return fail(`--tier must be low, mid or high, got ${opt.tier}`);
+      if (opt.tier && opt.model) return fail('pass --tier or --model, not both');
+      const known = knownRole(opt.role);
+      const role = opt.tier ? { ...known, tier: opt.tier } : known;
       if (viaOrca && role.name !== 'builder') return fail('dispatch --via orca runs the builder role only (issue 64)');
       const adapters = await loadAdapters(repo);
       if (opt.tool && opt.prefer) return fail('pass --tool or --prefer, not both (--tool has no fallback)');
@@ -2401,7 +2439,7 @@ export async function main(argv, io = { out: console.log, err: console.error, st
       if (!chain.length) return fail(`dispatch needs --tool, or a routing entry for ${role.name} (or a fallback) in ${cfg.file}`);
       const briefPath = path.resolve(opt.brief);
       if (!fs.existsSync(briefPath)) return fail(`no brief at ${briefPath}`);
-      const briefText = read(briefPath);
+      briefText = read(briefPath);
       if (!opt['no-lint']) {
         const problems = lintBrief(briefText, marchingOrders(), role.name);
         if (problems.length) {
@@ -2465,7 +2503,28 @@ export async function main(argv, io = { out: console.log, err: console.error, st
     if (plan.exe.reason) return fail(`cannot run ${plan.toolId}: ${plan.exe.reason}`);
     if (plan.exe.missing) return fail(`cannot run ${plan.command}: not found${plan.exe.shim ? ' (only a .cmd/.bat shim)' : ''}; set ${binEnv(plan.toolId)} to its full path`);
     const ended = {};
+    const started = Date.now();
     const code = await runDispatch(plan, { timeoutSec, err: io.err, ended });
+    // The record is a by-product: a failure to write it is one WARN and never changes how the run ended.
+    if (!ended.startFailed) {
+      try {
+        appendLedger({
+          startedUtc: new Date(started).toISOString(),
+          endedUtc: new Date().toISOString(),
+          sessionId: process.env.CLAUDE_CODE_SESSION_ID ?? null,
+          card: briefCard(briefText),
+          role: opt.role,
+          tool: plan.toolId,
+          model: plan.model,
+          effort: plan.effort,
+          tokens: headlessTokens({ toolId: plan.toolId, briefText, since: started, result: ended.result }),
+          exit: code,
+          brief: path.basename(opt.brief),
+        });
+      } catch (e) {
+        io.err(`WARN dispatch: the run was not recorded for the cost log (${e instanceof Error ? e.message : String(e)})`);
+      }
+    }
     io.err(`next: ${dispatchNext(code, opt.role, { ...ended, binVar: binEnv(plan.toolId) })}`);
     return code;
   }

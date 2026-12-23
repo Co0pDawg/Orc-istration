@@ -1,6 +1,7 @@
 // Pre-PR review tier from the changed paths. The rule lives in core/AGENTS.md "Pre-PR review tiers", condition 1
 // ("diff is tests/docs only"); keep this table in step with it. Conditions 2 and 3 need a refuter and cannot be computed.
 import { spawnSync } from 'node:child_process';
+import { numstat, riskPaths, score } from './prsize.mjs';
 
 export const LIGHT_PATTERNS = [
   { kind: 'test', re: /(^|\/)(tests|test|__tests__|spec)\// },
@@ -32,6 +33,32 @@ export const isLightPath = (p) => {
   return !PRODUCT_PATTERNS.some((re) => re.test(n)) && LIGHT_PATTERNS.some(({ re }) => re.test(n));
 };
 
+export const isDocPath = (p) => {
+  const n = p.replace(/\\/g, '/');
+  return !PRODUCT_PATTERNS.some((re) => re.test(n)) && LIGHT_PATTERNS.some(({ kind, re }) => kind === 'doc' && re.test(n));
+};
+
+// Small: product code, but little of it (the `pr-size` score, tiers S and M) and none in a prompt file or a path that
+// names money, security, data schema or configuration. The limit and the lanes a Small review runs come from replaying
+// past reviews (docs/rulebook-notes.md, "Small review tier").
+export const SMALL_MAX_SCORE = 400;
+const RISK_WORD = /^(?:auth|oauth|authentication|authorization|login|password|secret|token|jwt|credential|session|permission|role|security|crypto|encryption|tenant|tenancy|payment|billing|invoice|refund|price|pricing|migration|schema|config|configuration|settings?)s?$/i;
+const RISK_FILE = /\.(sql|ya?ml|toml|ini|cfg|conf|config|env|props|targets|csproj|lock)$|(^|\/)\.[^/]+|(^|\/)(dockerfile|makefile|package\.json)$/i;
+// Names are read word by word, so `PaymentService.cs`, `payment-service.js` and `payment/index.js` all count and
+// `Author.cs` does not.
+export const isRiskPath = (p) => RISK_FILE.test(p)
+  || p.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').split(/[^A-Za-z0-9]+/).some((w) => RISK_WORD.test(w));
+
+export function smallReason(paths, numstatText, sensitive) {
+  const prompts = paths.filter((p) => PRODUCT_PATTERNS.some((re) => re.test(p)));
+  if (prompts.length) return { small: false, why: `prompt file ${prompts[0]}` };
+  const risky = [...paths.filter((p) => !isLightPath(p) && isRiskPath(p)), ...(sensitive ? riskPaths(paths.join('\n'), sensitive) : [])];
+  if (risky.length) return { small: false, why: `sensitive path ${risky[0]}` };
+  const s = score(numstatText);
+  if (s.score > SMALL_MAX_SCORE) return { small: false, why: `size score ${s.score} is over ${SMALL_MAX_SCORE}` };
+  return { small: true, why: `size score ${s.score} (at most ${SMALL_MAX_SCORE}), no prompt or sensitive path` };
+}
+
 export function classify(paths) {
   const deciding = paths.filter((p) => !isLightPath(p));
   if (!paths.length) return { tier: 'Light-eligible', reason: 'no changed paths' };
@@ -54,8 +81,12 @@ export function uncommitted(repoDir) {
   return r.status === 0 ? r.stdout.split('\n').filter(Boolean).length : 0;
 }
 
-export function reviewTier(repoDir, base) {
+export function reviewTier(repoDir, base, sensitive) {
   const n = uncommitted(repoDir);
   const warning = n ? `${n} uncommitted change(s) are not in ${base}...HEAD and are not classified; commit them first` : null;
-  return { ...classify(changedPaths(repoDir, base)), warning };
+  const paths = changedPaths(repoDir, base);
+  const full = classify(paths);
+  if (full.tier !== 'Full') return { ...full, warning };
+  const { small, why } = smallReason(paths, numstat(repoDir, base, 'HEAD'), sensitive);
+  return small ? { tier: 'Small-eligible', reason: why, warning } : { tier: 'Full', reason: `${full.reason} (${why})`, warning };
 }

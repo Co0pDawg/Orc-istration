@@ -36,7 +36,7 @@ Run the spec-first build loop on the task in `$ARGUMENTS`:
 
 ## Build loop
 Spec → builder → refuter → orchestrator reads the diff.
-- REWORK: resume the same builder with the must-fixes, then send a fresh refuter. After 2 rounds, read the diff yourself and decide.
+- REWORK: resume the same builder with the must-fixes, then send a fresh refuter. Scope it to the fix (`orchestration/brief.md`). After 2 rounds, read the diff yourself and decide.
   - When the must-fixes are only tests plus one small guard, you may accept inline instead: rerun the tests after the builder's last edit and every mutant the refuter saw survive, and record that the orchestrator accepted.
   - Read the evidence for any must-fix the builder says did not reproduce before dropping it; if it does not convince you, re-send the must-fix with your own repro. A builder BLOCKED on a fix to its own earlier fix, or on machinery the spec does not name, gets a new spec, not another round.
   - Any SPEC VS INTENT entry makes the refuter's verdict REWORK addressed to your spec, not the builder (its MUST-FIX may be none): fix the spec, then re-dispatch. An ACCEPT never stands with one open.

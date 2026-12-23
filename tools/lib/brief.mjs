@@ -1,5 +1,6 @@
 // Marching-orders briefs: the template and the lint both read the numbered list under the rulebook's
 // "Marching orders" heading, so neither can drift from core/AGENTS.md.
+import { isDocPath, isLightPath } from './reviewtier.mjs';
 
 export const WRITER_ROLES = ['builder', 'refuter', 'debugger'];
 
@@ -133,4 +134,39 @@ export function lintBrief(text, items, role) {
     }
   }
   return problems;
+}
+
+// The card on the brief's own BOARD line (`cards/x` gives `x`), or null.
+export function briefCard(text) {
+  for (const l of ownLines(text.replace(/\r\n?/g, '\n').split('\n'))) {
+    const m = /^BOARD: .*\bcard cards\/([\w.:@+~-]+)/.exec(l.trim());
+    if (m) return m[1];
+  }
+  return null;
+}
+
+// A path in a Scope item: a code span or a bare word that has a slash or a file extension.
+const PATH_WORD = /^[\w.@~*+/:-]*(?:\/[\w.@~*+/:-]*|\.[A-Za-z][A-Za-z0-9]{0,7})$/;
+// Prose abbreviations that look like a file name.
+const NOT_PATH = /^(?:e\.g|i\.e|etc)$/i;
+
+// Whether the paths in the brief's Scope allow a lower tier than the role's own: {tier, reason} or null. Only two cases
+// have evidence behind them (docs/rulebook-notes.md): a builder that edits documentation only, and a refuter of a change
+// to tests and docs only. Anything else, a path that cannot be classed included, is null: the role keeps its tier.
+export function lighterTier(text, role) {
+  if (role.tier !== 'high' || !['builder', 'refuter'].includes(role.name)) return null;
+  const lines = ownLines(text.replace(/\r\n?/g, '\n').split('\n'));
+  const at = lines.findIndex((l) => /^\d+\.\s+\**scope\b/i.test(l));
+  if (at < 0) return null;
+  const end = lines.findIndex((l, i) => i > at && /^\d+\.\s/.test(l));
+  const scope = lines.slice(at, end < 0 ? undefined : end).filter((l) => !WORKTREE_LINE.test(l));
+  // The template's own label text ("exact files or URLs; ...") names no path.
+  const words = scope.join('\n').split(/[\s`"'(),;<>[\]]+/).map((w) => w.replace(/^\*\*|[.:*]+$/g, '').replace(/\\/g, '/'));
+  const paths = [...new Set(words.filter((w) => PATH_WORD.test(w) && !NOT_PATH.test(w)))];
+  if (!paths.length) return null;
+  // An absolute path or a URL may sit under a folder named docs or tests that says nothing about the file.
+  if (paths.some((p) => /^(?:[A-Za-z]:|\/|~|\w+:\/\/)/.test(p))) return null;
+  if (role.name === 'builder' && paths.every(isDocPath)) return { tier: 'mid', reason: 'every Scope path is documentation' };
+  if (role.name === 'refuter' && paths.every(isLightPath)) return { tier: 'mid', reason: 'every Scope path is a test or documentation' };
+  return null;
 }
