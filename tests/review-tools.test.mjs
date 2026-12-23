@@ -703,9 +703,10 @@ test('a git failure while finding the .orc/ folder is an error and leaves nothin
   try {
     process.chdir(wt);
     // Git refuses a checkout another user owns: first the main one only, then the worktree as well.
-    Object.assign(process.env, { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.directory', GIT_CONFIG_VALUE_0: wt.replace(/\\/g, '/') });
+    // The empty entry clears any safe.directory the machine sets (CI runners trust every folder).
+    Object.assign(process.env, { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1', GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'safe.directory', GIT_CONFIG_VALUE_0: '', GIT_CONFIG_KEY_1: 'safe.directory', GIT_CONFIG_VALUE_1: wt.replace(/\\/g, '/') });
     await fails(/failed in \S*main: .*dubious ownership/);
-    process.env.GIT_CONFIG_VALUE_0 = '';
+    process.env.GIT_CONFIG_VALUE_1 = '';
     await fails(/failed in \S*linked: .*dubious ownership/);
     for (const k of Object.keys(process.env)) if (!(k in env)) delete process.env[k];
     Object.assign(process.env, env);
