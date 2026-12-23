@@ -217,7 +217,14 @@ test('engineOf and roleOf map the Model and Agent cells', () => {
   assert.equal(roleOf('refuter (Mid)'), 'refuter');
   assert.equal(roleOf('builder'), 'builder');
   assert.equal(roleOf('codex'), 'second reviewer');
+  assert.equal(roleOf('second reviewer (first try)'), 'second reviewer');
+  assert.equal(roleOf('refuter (second review)'), 'refuter', 'a refuter row stays a refuter row');
   assert.equal(roleOf('someone'), 'other');
+  // A note about a tool that did not run is not the engine; a cell that is only a note still is.
+  assert.equal(engineOf('opus (in-session; Neon out of quota)', 'builder'), 'Claude Opus');
+  assert.equal(engineOf('opus (Codex out of usage)', 'refuter'), 'Claude Opus');
+  assert.equal(engineOf('gpt-6.2-astra (Codex, headless)', 'refuter'), 'Codex');
+  assert.equal(engineOf('(sonnet)', 'refuter'), 'Claude Sonnet');
 });
 
 test('parseLoopSignal reads v2 lines and escape sub-bullets; an unparsed value stays null, never 0', () => {
@@ -248,6 +255,11 @@ test('parseLoopSignal reads v2 lines and escape sub-bullets; an unparsed value s
   assert.equal(lines(['- Escaped defects: none']).escapeClass, 'none');
   assert.equal(lines(['- Escaped defects: not yet known (no second review)']).escapeClass, 'not yet known');
   assert.equal(lines(['- Escaped defects: none so far; the in-game check has not run']).escapeClass, 'not yet known');
+  for (const v of ['none known; the boot test has not run', 'none known; nothing run in game.', 'none known; not yet run in game', 'none known; in-game check pending', "none; the second review hasn't run"]) {
+    const l = lines([`- Escaped defects: ${v}`]);
+    assert.deepStrictEqual([l.escapeClass, l.escaped], ['not yet known', null], v);
+  }
+  for (const v of ['none', 'none known', 'none after the panel; it caught one hitch, now fixed']) assert.deepStrictEqual(lines([`- Escaped defects: ${v}`]).escaped, 0, v);
   const freeText = lines(['- Escaped defects, found by the panel after the loop accepted:', '  - the drawer moved', '- REWORK rounds: 1']);
   assert.equal(freeText.escapeClass, 'unparsed');
   assert.equal(freeText.badEscapes, 1);
@@ -285,6 +297,16 @@ test('parseCostLog reads every per-dispatch table by header name, in any column 
   assert.equal(two.rows.length, 8, 'a later table counts; a row whose # is not a number does not');
 });
 
+test('parseCostLog: a dispatch table split by a blank or prose line keeps its rows; ones that do not fit are counted', () => {
+  const head = '# Cost log: x\n\n- Project:\n- Branch: b\n\n| # | Agent | Result |\n|---|---|---|\n| 1 | builder | DONE |\n';
+  const split = parseCostLog(`${head}\nRound 2:\n| 2 | refuter | REWORK |\n| 3 | refuter | ACCEPT |\n\n| 4 | refuter |\n`);
+  assert.deepStrictEqual(split.rows.map((r) => [r.role, r.result]), [['builder', 'DONE'], ['refuter', 'REWORK'], ['refuter', 'ACCEPT']]);
+  assert.equal(split.unparsedRows, 1);
+  assert.equal(split.project, '(no Project line)', 'a blank Project line does not take the next line');
+  const other = parseCostLog(`${head}\n| Card | Agent | Result |\n|---|---|---|\n| 7 | refuter | REWORK |\n`);
+  assert.deepStrictEqual([other.rows.length, other.unparsedRows], [1, 0], 'a table with its own header is another table');
+});
+
 test('cardVerdicts: uppercase verdict lines only; revised to replaces the previous one', () => {
   assert.deepStrictEqual(cardVerdicts(BOARD.cards['acme-1']), ['REWORK', 'ACCEPT']);
   assert.deepStrictEqual(cardVerdicts(BOARD.cards['acme-2']), ['REWORK', 'ACCEPT'], 'the revision replaces the first ACCEPT');
@@ -292,13 +314,16 @@ test('cardVerdicts: uppercase verdict lines only; revised to replaces the previo
   assert.deepStrictEqual(cardVerdicts(BOARD.cards['widget-1']), [], 'lowercase rework and accept are progress');
   assert.deepStrictEqual(cardVerdicts({ progress: [{ text: 'verdict revised to ACCEPT: late' }] }), ['ACCEPT'], 'a revision with nothing to replace adds one');
   assert.deepStrictEqual(cardVerdicts({ progress: [{ text: 'verdict: REWORK (2 must-fixes)' }, { text: 'Verdict: ACCEPT' }, { text: 'refuter REWORK' }] }), ['REWORK', 'ACCEPT'], 'a colon after verdict; another word first is not a verdict line');
+  assert.deepStrictEqual(cardVerdicts({ progress: [{ text: 'refuter: verdict REWORK: 2' }, { text: '12 run, 3 survived; verdict REWORK' }, { text: 'refuter: REWORK, 3 must-fixes' }, { text: 'REWORK fixed inline' }, { text: 'verdict ACCEPT' }] }), ['REWORK', 'REWORK', 'REWORK', 'ACCEPT'], 'a prefixed verdict counts; a note on its outcome does not');
+  const unread = boardStats({ sessions: { s: {} }, cards: { a: { session: 's', progress: [{ text: 'second refuter ACCEPT' }] }, b: { session: 's', progress: [{ text: 'built' }] } } }, () => 'in');
+  assert.deepStrictEqual([unread.withVerdict, unread.unreadVerdict], [0, 1]);
   assert.deepStrictEqual(cardVerdicts({}), []);
   assert.deepStrictEqual(cardVerdicts({ progress: 'x' }), []);
 });
 
 test('boardStats counts first-pass ACCEPT from the first verdict, and filters cards by their session', () => {
   const all = boardStats(BOARD, statsFilter());
-  assert.deepStrictEqual(all, { sessions: 4, keptSessions: 4, undated: 0, cards: 6, withVerdict: 5, firstPass: 2, reworkLines: 3, reachedAccept: 4, tokens: 2506, noTokens: 2 });
+  assert.deepStrictEqual(all, { sessions: 4, keptSessions: 4, undated: 0, cards: 6, withVerdict: 5, unreadVerdict: 0, firstPass: 2, reworkLines: 3, reachedAccept: 4, tokens: 2506, noTokens: 2 });
   const since = boardStats(BOARD, statsFilter({ since: '2026-12-01' }));
   assert.deepStrictEqual(since, { sessions: 4, keptSessions: 2, undated: 1, cards: 4, withVerdict: 3, firstPass: 1, reworkLines: 2, reachedAccept: 3, tokens: 1500, noTokens: 2 });
   assert.equal(boardStats({}, statsFilter()).cards, 0);
@@ -349,6 +374,9 @@ test('readBoard turns every failure into a skip reason without a path', () => {
   assert.match(readBoard({ file: bad }).skip, /^the --board-export file is not valid JSON/);
   assert.equal(readBoard({ file: path.join(dir, 'missing.json') }).skip, 'the --board-export file could not be read');
   assert.match(readBoard({ board: 'http://localhost:1', boardRepo: dir }).skip, /^the board export did not run/);
+  const empty = path.join(dir, 'null.json');
+  fs.writeFileSync(empty, 'null');
+  assert.equal(readBoard({ file: empty }).skip, 'the board export holds no board data');
   assert.equal(readBoard({ skip: 'why' }).skip, 'why');
   for (const r of [readBoard({ file: bad }), readBoard({ board: 'http://localhost:1', boardRepo: dir })]) assert.ok(!r.skip.includes(dir), r.skip);
 });

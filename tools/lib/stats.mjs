@@ -72,40 +72,62 @@ const ENGINES = [
   [/opus|high|in-session/i, 'Claude Opus'],
   [/haiku/i, 'Claude Haiku'],
 ];
-export const engineOf = (model = '', agent = '') => ENGINES.find(([re]) => re.test(`${model} ${agent}`))?.[1] ?? 'unspecified';
+// A note in the Model cell (`opus (in-session; Neon out of quota)`) names what did not run, so it is read only when the
+// rest names no engine.
+export function engineOf(model = '', agent = '') {
+  const find = (s) => ENGINES.find(([re]) => re.test(s))?.[1];
+  return find(`${model.replace(/\([^)]*\)?/g, ' ')} ${agent}`) ?? find(`${model} ${agent}`) ?? 'unspecified';
+}
 
 export function roleOf(agent = '') {
   const a = agent.toLowerCase();
   if (/review[- ]panel|^review-|panel/.test(a)) return 'review panel';
   const named = ['builder', 'refuter', 'debugger', 'researcher', 'scout', 'orchestrator'].find((r) => a.includes(r));
   if (named) return named;
-  return /codex/.test(a) ? 'second reviewer' : 'other';
+  return /codex|second review/.test(a) ? 'second reviewer' : 'other';
 }
 
 // ---------- cost log ----------
 
 const COLUMNS = { agent: /^agent/, model: /^model/, purpose: /^(purpose|job)/, card: /^card$/, tokens: /^tokens/, result: /^result/ };
 
-// Every per-dispatch table (a header whose first cell is `#` and that names an Agent column), read by header name.
+// Every per-dispatch table (a header whose first cell is `#` and that names an Agent column), read by header name. A
+// table split by a blank or prose line goes on without repeating its header: a block that opens with a numbered row uses
+// the last dispatch header when the cell counts match, and counts as `unparsed` when they do not.
 function dispatchRows(lines) {
   const rows = [];
+  let unparsed = 0;
   let cols = null;
+  let last = null;
+  let inTable = false;
+  let split = false;
   for (const line of lines) {
     if (!/^\s*\|/.test(line)) {
       cols = null;
+      inTable = false;
+      split = false;
       continue;
     }
     const c = cells(line);
+    if (!inTable) {
+      inTable = true;
+      split = last !== null && /^\d+$/.test(c[0]);
+    }
+    if (split) {
+      cols = c.length === last.width ? last.cols : null;
+      if (!cols) unparsed++;
+    }
     if (c[0] === '#') {
       const lower = c.map((x) => x.toLowerCase());
       cols = lower.some((x) => COLUMNS.agent.test(x)) ? Object.fromEntries(Object.entries(COLUMNS).map(([k, re]) => [k, lower.findIndex((x) => re.test(x))])) : null;
+      last = cols && { cols, width: c.length };
       continue;
     }
     if (!cols || /^:?-+:?$/.test(c[0]) || !/^\d/.test(c[0])) continue;
     const get = (k) => (cols[k] < 0 ? '' : (c[cols[k]] ?? ''));
     rows.push({ agent: get('agent'), model: get('model'), purpose: get('purpose'), card: get('card'), tokens: parseTokens(get('tokens')), result: resultStatus(get('result')), role: roleOf(get('agent')), engine: engineOf(get('model'), get('agent')) });
   }
-  return rows;
+  return { rows, unparsed };
 }
 
 const LOOP_LINES = [
@@ -115,6 +137,9 @@ const LOOP_LINES = [
   ['specVsIntent', /^spec vs intent entries\b/i],
   ['escaped', /^escaped defects\b/i],
 ];
+
+// `none known; the in-game check has not run`: a check that is still to come, so the line is not a zero.
+const PENDING = /\b(?:pending|untested|awaiting|not yet|yet to|still to)\b|\bnothing\b.*\brun\b|(?:\bnot|n't)(?:\s+(?:yet|been))*\s+(?:run|started|happened|done|tested|checked)\b/i;
 
 const count = (v) => {
   const m = /^(\d+)\b/.exec(v);
@@ -164,7 +189,7 @@ export function parseLoopSignal(lines) {
       inEscaped = true;
       const n = /^(\d+)\b/.exec(value);
       if (n) [out.escaped, out.escapeClass] = [Number(n[1]), 'count'];
-      else if (/^(not yet known|none (known )?yet|none so far)\b/i.test(value)) out.escapeClass = 'not yet known';
+      else if (/^(not yet known|none (known )?yet|none so far)\b/i.test(value) || (/^none\b/i.test(value) && PENDING.test(value))) out.escapeClass = 'not yet known';
       else if (/^none\b/i.test(value)) [out.escaped, out.escapeClass] = [0, 'none'];
       else out.escapeClass = 'unparsed';
     } else out[key] = count(value);
@@ -177,26 +202,35 @@ export function parseLoopSignal(lines) {
 export function parseCostLog(text) {
   const lines = text.split('\n');
   const isCostLog = lines.some((l) => /^#\s+(Cost log\b|\d{4}-\d{2}-\d{2}\b)/i.test(l));
-  const project = /^\s*-\s*Project:\s*([^(\n]*)/m.exec(text)?.[1].trim() || '(no Project line)';
-  return { isCostLog, project, rows: dispatchRows(lines), loop: parseLoopSignal(lines) };
+  const project = /^[ \t]*-[ \t]*Project:[ \t]*([^(\n]*)/m.exec(text)?.[1].trim() || '(no Project line)';
+  const { rows, unparsed } = dispatchRows(lines);
+  return { isCostLog, project, rows, unparsedRows: unparsed, loop: parseLoopSignal(lines) };
 }
 
 // ---------- board ----------
 
-const VERDICT = /^(?:[Vv]erdict:?\s+(revised to\s+)?)?(ACCEPT|REWORK)\b/;
+// `verdict X` opening the line or a clause after `:`, `;` or `.` (`refuter: verdict REWORK`), else the bare word opening it
+// (`refuter: REWORK, 3 must-fixes`), unless it tells what became of a verdict (`REWORK fixed inline`).
+const VERDICT = /(?:^|[:;.]\s+)[Vv]erdict:?\s+(revised to\s+)?(ACCEPT|REWORK)\b/;
+const BARE_VERDICT = /^(?:refuter:\s*)?(ACCEPT|REWORK)\b(?!\s+(?:fixed|fixes|round|applied|done)\b)/;
+const progressTexts = (card) => (Array.isArray(card?.progress) ? card.progress : []).flatMap((p) => (typeof p?.text === 'string' ? [p.text.trim()] : []));
 
 // A card's verdicts in order: `verdict ACCEPT|REWORK` (or `Verdict`, `verdict:`, or a bare leading word); `verdict revised to X`
 // replaces the previous verdict. Uppercase only, so `rework 1 started` is progress, not a verdict.
 export function cardVerdicts(card) {
   const v = [];
-  for (const p of Array.isArray(card?.progress) ? card.progress : []) {
-    const m = typeof p?.text === 'string' ? VERDICT.exec(p.text.trim()) : null;
-    if (!m) continue;
-    if (m[1] && v.length) v[v.length - 1] = m[2];
-    else v.push(m[2]);
+  for (const text of progressTexts(card)) {
+    const m = VERDICT.exec(text);
+    const word = m?.[2] ?? BARE_VERDICT.exec(text)?.[1];
+    if (!word) continue;
+    if (m?.[1] && v.length) v[v.length - 1] = word;
+    else v.push(word);
   }
   return v;
 }
+
+// A line with an uppercase verdict word on a card where no line reads as a verdict.
+const unreadVerdict = (card) => !cardVerdicts(card).length && progressTexts(card).some((t) => /\b(ACCEPT|REWORK)\b/.test(t));
 
 export function boardStats(data, keep) {
   const sessions = Object.keys(data?.sessions ?? {});
@@ -211,6 +245,7 @@ export function boardStats(data, keep) {
     undated: sessions.filter((s) => keep(s) === 'undated').length,
     cards: cards.length,
     withVerdict: withVerdict.length,
+    unreadVerdict: cards.filter(unreadVerdict).length,
     firstPass: withVerdict.filter((v) => v[0] === 'ACCEPT').length,
     reworkLines: verdicts.flat().filter((x) => x === 'REWORK').length,
     reachedAccept: withVerdict.filter((v) => v.includes('ACCEPT')).length,
@@ -223,7 +258,8 @@ export function boardStats(data, keep) {
 export function readBoard(source) {
   if (source.skip) return { skip: source.skip };
   try {
-    return { data: readBoardExport(source) };
+    const data = readBoardExport(source);
+    return data && typeof data === 'object' ? { data } : { skip: 'the board export holds no board data' };
   } catch (e) {
     if (source.file) return { skip: e instanceof SyntaxError ? `the --board-export file is ${jsonProblem(e)}` : 'the --board-export file could not be read' };
     return { skip: 'the board export did not run (is the board up?); pass --board-export <file>' };
@@ -376,7 +412,7 @@ export function statsReport({ logs: logsDir, board: boardSource, metrics: metric
 
   // Dispatches by role
   L.push('## Dispatches by role', '');
-  L.push(`${withTable.length} of ${logs.length} cost logs have a per-dispatch table; the other ${noTable.length} are listed in the appendix and add no rows.`, '');
+  L.push(`${withTable.length} of ${logs.length} cost logs have a per-dispatch table; the other ${noTable.length} are listed in the appendix and add no rows. Numbered rows left out because they match no dispatch header: ${sum(logs.map((l) => l.unparsedRows))}.`, '');
   const roles = tally(rows, (d) => d.role).map(([r]) => r);
   table(L, ['Role', 'Rows', 'Rows with tokens', 'Tokens (where recorded)', 'Tokens on another row', 'n/a or see card', 'Tokens unparsed'], roles.map((r) => {
     const rs = rows.filter((d) => d.role === r);
@@ -438,6 +474,7 @@ export function statsReport({ logs: logsDir, board: boardSource, metrics: metric
       ['Sessions', String(bstats.keptSessions)],
       ['Cards', String(bstats.cards)],
       ['Cards with a verdict', String(bstats.withVerdict)],
+      ['Cards whose only verdict wording could not be read', String(bstats.unreadVerdict)],
       ['First-pass ACCEPT (first verdict is ACCEPT)', `${bstats.firstPass} of ${bstats.withVerdict} (${pct(bstats.firstPass, bstats.withVerdict)})`],
       ['REWORK verdict lines', String(bstats.reworkLines)],
       ['Cards reaching ACCEPT', String(bstats.reachedAccept)],
