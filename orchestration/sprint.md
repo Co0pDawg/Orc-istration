@@ -25,7 +25,7 @@ Settle where the sprint lives before noting the start time, so the user sees its
 ## Start (the first minutes)
 
 1. Note the start time and the deadline (12-hour clock). Every status line to the user carries the elapsed time, for example `[12/45 min]`.
-2. Create a branch (never `main` or `develop`). Create `sprint-events.json` at the project root (see "The events file" below).
+2. Create a branch (never `main` or `develop`). Start the sprint record with `node "<setup>/orchestration/sprint/sprint-log.mjs" start --title "<title>" --minutes <n> --branch <branch>` (writes `sprint-events.json` and `story-meta.json` in the project root by default; `--dir` puts them elsewhere). When a local board is set in `config.json`, tell the user the sprint is live on their board and give its address.
 3. Say who does the work, in one or two lines, before any question or build: which model builds (the orchestrator inline, or a builder), which model reviews, and why. When `routing` in the shared `config.json` puts another tool first for a role, name that tool and, unless it is the sprint's reviewer, say the sprint is not using it, because sprint roles run in-session (see "Waived for the sprint"), so the user can ask for it. Say it again when a role changes hands mid-sprint.
 4. Run Discover (below), or take the given brief.
 5. Then restate the goal in one sentence and the demo you will show at the end. The sprint delivers a package, not only a build: the working app plus whatever polish the clock allows (see "Leftover time" below).
@@ -39,8 +39,8 @@ The sprint starts by finding out what the client needs. The person driving the s
 - **Live.** The interviewer or stakeholder is the client, and the user asks the questions. The AI may suggest questions and turn the user's notes into the document, but it never invents a requirement the client did not state. An assumption the user makes is written as an assumption, then confirmed or left open.
 - **Practice.** The AI plays the client from a brief it keeps hidden. It answers in character and only what is asked, never volunteers the hidden criteria, and reveals the full hidden list at core complete, so the user can score how many they found.
   - **Source.** The hidden brief is an exercise the user has not read (pasted unread, or named as a file kept outside the project repo), or one the AI writes for the user's chosen stack.
-  - **Storage.** Until the reveal it stays in the orchestrator's own context. If it must be a file, that file sits outside the project repo and outside the session scratchpad that agents share, is never named in a brief, and is never opened by an agent. It also stays out of `REQUIREMENTS.md` and the events file.
-  - **Reveal.** At core complete, right after the last slice's commit and before the polish ladder, the AI shows the full hidden list and the score: hidden criteria found out of the total. Missed criteria are not built during the polish ladder. The sprint report and the story page include the score, and the hidden brief may be added to the repo as `docs/hidden-brief.md`, with that score.
+  - **Storage.** Until the reveal it stays in the orchestrator's own context. If it must be a file, that file sits outside the project repo and outside the session scratchpad that agents share, is never named in a brief, and is never opened by an agent. It also stays out of `REQUIREMENTS.md`, the events file and every logger command before core complete (the user watches the board live).
+  - **Reveal.** At core complete, right after the last slice's commit and `sprint-log.mjs core` (before the polish ladder), the AI shows the full hidden list and the score: hidden criteria found out of the total, recorded with `sprint-log.mjs hidden <found> <total>`. Missed criteria are not built during the polish ladder. The sprint report and the story page include the score, and the hidden brief may be added to the repo as `docs/hidden-brief.md`, with that score.
 
 The output is `REQUIREMENTS.md`:
 
@@ -70,20 +70,26 @@ A finished brief still has gaps, and finding them before building is part of the
 
 ## The events file
 
-`sprint-events.json` at the project root is a JSON array, recorded as things happen so the story is not rebuilt from memory afterwards. Each entry:
+`node "<setup>/orchestration/sprint/sprint-log.mjs"` owns `sprint-events.json` and `story-meta.json` (in the project root by default, or `--dir <folder>`) and mirrors the sprint to the user's local board when `config.json` configures one. Never edit those JSON files by hand.
 
-```json
-{ "at": "2026-01-05T10:28:00-05:00", "kind": "correction", "title": "List lost items on reload", "detail": "Items were kept only in memory.", "caughtBy": "the refuter; the tests missed it", "fix": "Persist the list after each change.", "guard": "Regression test AC-1: keeps items after reload (<commit sha>)", "refs": ["<commit sha>", "AC-1", "src/list.js"] }
+```
+node "<setup>/orchestration/sprint/sprint-log.mjs" start --title "<t>" --minutes 45 --branch <branch>
+node "<setup>/orchestration/sprint/sprint-log.mjs" acs --from REQUIREMENTS.md
+node "<setup>/orchestration/sprint/sprint-log.mjs" item slice-1 --title "<t>" --stage Build --state active
+node "<setup>/orchestration/sprint/sprint-log.mjs" met AC-1 AC-2
+node "<setup>/orchestration/sprint/sprint-log.mjs" tests 12 12
+node "<setup>/orchestration/sprint/sprint-log.mjs" event correction "<title>" --detail "<what>" --caught-by "<who>" --fix "<fix>" --guard "<test>" --ref AC-1
+node "<setup>/orchestration/sprint/sprint-log.mjs" core
+node "<setup>/orchestration/sprint/sprint-log.mjs" finish --now "<closing line>"
 ```
 
-- Required: `at`, `kind` and `title`. `kind` is one of `requirement`, `decision`, `build`, `review`, `correction`, `milestone`.
-- Optional: `detail`, `refs` (commit shas, AC ids, file paths) and `late` (`true` for an event noticed late).
-- For a `correction`, also `caughtBy`, `fix` and `guard`. Write all three; `make-story.mjs` warns about a missing one, and the story page shows "not recorded" for a missing `caughtBy`.
-- Append an entry when the event happens, with `at` read from the clock at that moment (ISO time with offset).
-- An event noticed late is written with the time it was noticed plus `"late": true`. Never back-date one, and never reconstruct events afterwards from memory or `git log`.
-- Commit the file with the next commit.
-- A `correction` records what was wrong (`detail`), what caught it (`caughtBy`: a test, a refuter, a builder's read, the orchestrator's diff read, the client), how it was fixed (`fix`), and the guard added (`guard`, for example a regression test and its commit). Typical corrections: a refuter must-fix, a surviving mutant turned into a test, a defect a builder or reviewer found in earlier work, a failing run fixed, a requirement misunderstanding the client corrected.
-- Name what actually caught it. If the tests missed it, say so; never credit the tests with a catch a review or a person made.
+An event's kind is `requirement`, `decision`, `build`, `review`, `correction` or `milestone`. Move each slice's stages (`Build`, `Review`, `Commit`) as they happen. A record kept outside the current folder needs `--dir <folder>` on every command. Run `--help` on the script for the rest (`unmet`, `hidden`, `sync`, `--cut --note`, `--late`).
+
+- **Orchestrator only.** Agents never call the logger. Run one logger command per moment; several facts of one moment can share one shell call.
+- **Board errors never hold up the sprint.** If the board is down or slow, the logger saves the local files, prints one line and exits 0. Never debug the board on the clock; the next command rebuilds the board from the local files.
+- **Honest times.** The logger stamps every entry from the clock when it runs (ISO with offset). An event noticed late takes `--late`; never back-date an event or reconstruct the log afterwards from memory or `git log`.
+- **Corrections.** Record what was wrong (`--detail`), what caught it (`--caught-by`: a test, a refuter, a builder's read, the orchestrator's diff read, the client), how it was fixed (`--fix`), and the guard added (`--guard`, such as a regression test and its commit). Name what actually caught it: if the tests missed it, say so; never credit the tests with a catch a review or a person made.
+- Commit `sprint-events.json` and `story-meta.json` with the next commit.
 
 ## Timebox
 
@@ -134,7 +140,7 @@ Finishing the slices early is not the end of the sprint: the clock is the budget
 5. **API and usage docs.** The stack's usual form: OpenAPI or Swagger for a web API, `--help` text for a command-line tool, a `.http` file or a curl demo script.
 6. **A small UI or mockup**, when it shows the work better: one page served by the app that drives the main flow, styled with the copied theme. Say in the report that it goes beyond the brief.
 7. **README.** What it does, how to run and test it, the design decisions and trade-offs, and what would come next.
-8. **Sprint report** (`SPRINT.md` or the README's last section): whether the requirements were discovered or given, each AC mapped to its code and test, the ACs met out of the total, in practice mode the hidden list revealed at core complete and the score (hidden criteria found out of the total), a timeline from `git log` (slice and rung commits with times), when the core was complete, the tests, the mutation result, the refuters' verdicts with the tool and model that gave each one, the self-corrections from the events file, what was cut, and a plain statement of how AI was used and who drove. The rung also produces the story page, "How this was built". Write `story-meta.json` at the project root: `title`, `clock` (minutes), `start`, `deadline`, `coreComplete` (ISO times with offset), `acs` (each `{"id", "text", "status": "met" | "not met"}`), `tests` (`{"passed", "total"}`) and, in practice mode, `hidden` (`{"found", "total"}`, the score). Then run `node <setup>/orchestration/sprint/make-story.mjs --events sprint-events.json --meta story-meta.json --out docs/story.html`. It fills the template's `sprint-events` block with `sprint-events.json` as recorded and escapes it so no event text can break out of the block. It checks every event: `at` is an ISO time with an explicit offset (`Z`, `+HH:MM` or `-HH:MM`), `kind` is one of the six kinds, `title` is a non-empty string, and `late`, if present, is `true` or `false`. It checks the meta: `start`, `deadline` and `coreComplete`, if present, are ISO times with an offset; `acs`, if present, is an array of objects with a non-empty `id`, a string `text` and a `status` of exactly `"met"` or `"not met"`; `tests` and `hidden`, if present, hold non-negative integers, with `found` no more than `total`. On the first violation it exits 1 and names the field, such as `events[3].at`. A `correction` missing `caughtBy`, `fix` or `guard` gets a warning on stderr, and the page is still written. Open `docs/story.html` once to check it renders. The page loads nothing else, so it works opened from disk; adjust its theme link if the theme is not at `src/theme/`.
+8. **Sprint report** (`SPRINT.md` or the README's last section): whether the requirements were discovered or given, each AC mapped to its code and test, the ACs met out of the total, in practice mode the hidden list revealed at core complete and the score (hidden criteria found out of the total), a timeline from `git log` (slice and rung commits with times), when the core was complete, the tests, the mutation result, the refuters' verdicts with the tool and model that gave each one, the self-corrections from the events file, what was cut, and a plain statement of how AI was used and who drove. The story page (`docs/story.html`, "How this was built") is an optional export of the same record: generate it when someone who cannot see your board will read the work (an interviewer, a repo reader), when there is no board, or when the user asks — one command: `node "<setup>/orchestration/sprint/make-story.mjs" --events sprint-events.json --meta story-meta.json --out docs/story.html`. Open it once to check it renders; it loads nothing else, so it works from disk (adjust its theme link if the theme is not at `src/theme/`).
 9. **The review panel** (`review/PROCEDURE.md` in the setup checkout), only with 30 minutes or more left on the clock and the user's yes, because it is the most expensive rung. It is the one rung taken out of order: start it on the latest commit once rung 4 is done, and climb the rungs that change no code (7 and 8, and 5 when it touches no source file) while it runs. In a repo with no remote, skip the panel's fetch and use the sprint's first commit as the base. Run every panel agent in-session, whatever `routing` says, since a routed one may take 30 minutes. At T-10 stop waiting: fix nothing new, and log what is unfixed or unfinished in the sprint report. A fix made before T-10 gets a refuter like any other code change.
 
 Rules for the ladder:
@@ -169,7 +175,7 @@ Rules for the ladder:
 
 Each of these is a standing rule that sprint mode turns off for this task only:
 
-- the live board (Start/During/Finish writes): skip it, or write one card at the end if the user wants a record; ignore board-reminder hook markers during the sprint;
+- the full live-board protocol (Start/During/Finish writes, card progress by agents): `sprint-log.mjs` replaces it for the sprint; ignore board-reminder hook markers during the sprint;
 - the standards setup before the first build: use the language's common conventions and say so;
 - scouts and researchers: the orchestrator greps and reads docs inline;
 - the inline threshold: ~10 tool calls instead of ~5;
@@ -193,7 +199,7 @@ Each of these is a standing rule that sprint mode turns off for this task only:
 
 ## Finish (T-5)
 
-Normally, the sprint ends at T-5, not when the slices land; a sprint that is recorded somewhere (such as a practice log) is recorded as finished then.
+Normally, the sprint ends at T-5, not when the slices land; record it with `sprint-log.mjs finish --now "<summary>"`.
 
 When every rung of the polish ladder is done before T-5, the sprint may end then rather than idle, and the report says so. The T-5 gates still come first: the final diff read, the one real run of the app and the commit.
 

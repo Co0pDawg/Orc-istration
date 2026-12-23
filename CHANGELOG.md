@@ -34,6 +34,7 @@ Versions follow [Semantic Versioning](https://semver.org/): while the version is
 
 ### Added
 
+- Sprint logger (`orchestration/sprint/sprint-log.mjs`): one command per sprint moment (`start`, `acs`, `met`/`unmet`, `event`, `item`, `tests`, `core`, `hidden`, `finish`, `sync`) that owns `sprint-events.json` and `story-meta.json` and mirrors build sprints and bug hunts live to the user's local board, turning the story page (`make-story.mjs`) into an optional one-command export.
 - Sprint mode has a bug hunt for existing code (`orchestration/sprint/bug-hunt.md`): baseline, map, bugs ranked by harm, then one at a time from a reproduced failure to a root-cause fix with its test, end-to-end tests for what a user sees, and one `NOTES.md`. Before, it only covered building something new. The `debugger` role can now return a static lead (a likely cause from reading only) when its orders ask for one.
 - Sprint mode gives each sprint its own project folder, and a new build its own repository, so your editor shows the sprint's files instead of those of the repo you started from.
 - The git guard judges a git command that a read-only role runs through a shell wrapper (`bash -c`, `pwsh -Command`, `cmd /c`, `env -S` and similar), and denies those roles PowerShell encoded commands and git aliases or includes defined on the command line. Every read-only role prompt also names its sandbox. The Claude Code example settings pin the model each tier alias resolves to.
