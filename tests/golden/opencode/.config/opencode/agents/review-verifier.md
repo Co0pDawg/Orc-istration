@@ -1,7 +1,7 @@
 ---
 description: Review panel only (review/PROCEDURE.md). Settles a batch of review leads, or in findings mode the explorers' issue and warning findings, against the code (CONFIRMED, PLAUSIBLE or REFUTED, each with evidence), in cold-read mode compares the cold reader's account of the diff with the author's and grades it, and in severity-review mode raises under-rated suggestions, nits and questions that meet an escalation rule. Read-only.
 mode: subagent
-model: anthropic/claude-sonnet-5-5#high
+model: anthropic/claude-sonnet-5-6#high
 permissions:
   - action: edit
     resource: "*"

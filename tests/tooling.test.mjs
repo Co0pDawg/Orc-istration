@@ -767,7 +767,7 @@ test('dispatch --dry-run prints the argv for antigravity and claude-code', () =>
   assert.match(agy.out, /stdin: none/);
   const cc = isolated(['dispatch', '--tool', 'claude-code', '--role', 'builder', '--brief', brief, '--dry-run']);
   assert.equal(cc.code, 0, cc.err);
-  assert.match(cc.out, new RegExp(` -p --agent builder --model ${models['claude-code'].high.model}\\n`));
+  assert.match(cc.out, new RegExp(` -p --agent builder --model ${models['claude-code'].high.model} --effort ${models['claude-code'].high.effort}\\n`));
   assert.match(cc.out, /stdin: \d+ bytes \(the brief\)\n/);
 });
 
@@ -1936,6 +1936,7 @@ test('models validation rejects bad ids, tiers, efforts and values in both files
   const cases = [
     [{ nosuchtool: { low: { model: 'x' } } }, /unknown tool id "nosuchtool"/],
     [{ codex: { huge: { model: 'x' } } }, /codex: unknown tier key "huge"/],
+    [{ 'claude-code': { high: { effort: 'ultra' } } }, /claude-code\.high\.effort: must be one of low, medium, high, xhigh, max$/],
     [{ codex: { mid: { effort: 'extreme' } } }, /codex\.mid\.effort: must be one of low, medium, high, xhigh, max, ultra/],
     [{ codex: { low: { model: 5 } } }, /codex\.low\.model: must be a string/],
     [{ antigravity: { headless: { low: 7 } } }, /antigravity\.headless\.low: model must be a string/],

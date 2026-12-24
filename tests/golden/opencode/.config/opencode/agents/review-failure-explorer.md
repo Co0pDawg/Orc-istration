@@ -1,7 +1,7 @@
 ---
 description: Review panel only (review/PROCEDURE.md). Runs the silent-failure-hunter lane over a branch diff as its own agent - swallowed, hidden or misreported failures - with a written failure-injection pass per call site and the failure/retry and fallback-persistence angles. Read-only; reports findings, leads and questions per review/contract.md.
 mode: subagent
-model: anthropic/claude-sonnet-5-5#high
+model: anthropic/claude-sonnet-5-6#high
 permissions:
   - action: edit
     resource: "*"

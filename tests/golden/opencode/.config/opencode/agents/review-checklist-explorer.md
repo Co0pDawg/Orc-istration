@@ -1,7 +1,7 @@
 ---
 description: Review panel only (review/PROCEDURE.md). Runs the selected checklist lanes over a branch diff in one pass - pr-test-analyzer, ui-test-reviewer, secondary-artifacts and ticket-coverage. Read-only; reports findings, leads and questions per review/contract.md, keeping each lane's required output (ticket coverage table, Searched line).
 mode: subagent
-model: anthropic/claude-sonnet-5-5#high
+model: anthropic/claude-sonnet-5-6#high
 permissions:
   - action: edit
     resource: "*"

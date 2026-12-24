@@ -7,6 +7,9 @@ const OWN_REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 
 export const TIERS = ['low', 'mid', 'high'];
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+// The levels Claude Code takes. `claude --effort` with another one runs at its default effort instead of failing, so a
+// models file that names one is refused.
+export const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const TIER_KEYS = ['model', 'effort'];
 
 // The repo's adapters; a models-only copy (no adapters/ folder) falls back to this checkout's adapters.
@@ -21,6 +24,7 @@ export function validateModels(models, tools, file) {
   const problems = [];
   if (!models || typeof models !== 'object' || Array.isArray(models)) throw new Error(`${file}: must be a JSON object`);
   for (const [tool, tiers] of Object.entries(models)) {
+    const efforts = tool === 'claude-code' ? CLAUDE_EFFORTS : EFFORTS;
     if (!tools.includes(tool)) {
       problems.push(`unknown tool id "${tool}" (known: ${tools.join(', ')})`);
       continue;
@@ -49,7 +53,7 @@ export function validateModels(models, tools, file) {
       for (const [k, v] of Object.entries(value)) {
         if (!TIER_KEYS.includes(k)) problems.push(`${tool}.${tier}: unknown key "${k}"`);
         else if (typeof v !== 'string') problems.push(`${tool}.${tier}.${k}: must be a string`);
-        else if (k === 'effort' && !EFFORTS.includes(v)) problems.push(`${tool}.${tier}.effort: must be one of ${EFFORTS.join(', ')}`);
+        else if (k === 'effort' && !efforts.includes(v)) problems.push(`${tool}.${tier}.effort: must be one of ${efforts.join(', ')}`);
       }
     }
   }

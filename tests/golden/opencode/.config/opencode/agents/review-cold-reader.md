@@ -1,7 +1,7 @@
 ---
 description: Review panel only (review/PROCEDURE.md). Reads a branch diff blind - with no ticket, commit message, PR description or plan - and describes what the change does, for the cold-read comparison. Read-only; reports one cold read per review/lanes/cold-read.md.
 mode: subagent
-model: anthropic/claude-sonnet-5-5#high
+model: anthropic/claude-sonnet-5-6#high
 permissions:
   - action: edit
     resource: "*"

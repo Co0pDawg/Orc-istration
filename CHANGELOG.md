@@ -13,6 +13,9 @@ Versions follow [Semantic Versioning](https://semver.org/): while the version is
 
 ### Fixed
 
+- `models.json` named `gemini-3-pro-preview`, which Google shut down; Gemini CLI's High tier is now `gemini-3.1-pro-preview`. OpenCode's tiers move to Sonnet 5.6.
+- `dispatch` did not pass the tier's effort to a headless Claude Code run; it now adds `--effort`. A models file that sets a Claude Code tier to `ultra`, which `claude` does not take, is refused.
+- On Claude Code, `scout` and `researcher` start as subagents without the user and project CLAUDE.md files (`omitClaudeMd`, Claude Code 2.1.271 or later), so a lookup no longer loads the whole orchestrator rulebook. Put a project rule the lookup needs in the brief. `scout` now carries the untrusted-content rule itself.
 - Headless Antigravity runs in a linked worktree ended at their first `git` command, because reading the worktree's `.git` was denied and one denial ends the run. `dispatch` now passes settings for that run only: your own settings, read access to the git files outside the worktree, to the outside paths the brief's Scope and Known name and to the path its Intent starts with, and write access to the brief's scratch path. Sign-in files (told by name, also in folders that `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GH_CONFIG_DIR` or `ORC_DATA_DIR` moved), tool settings and shell startup files are refused. `--dry-run` lists the grants and warns about paths that are refused or missing. This needs an agy with `--settings` (1.6.3 is the oldest version checked). The brief is followed by a short note that nobody can answer a prompt in a headless run.
 - A denied run's error names the denied actions.
 - `gate` no longer passes a tree that holds a file git cannot hash, such as an untracked nested repo.

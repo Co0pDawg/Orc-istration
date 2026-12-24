@@ -9,6 +9,7 @@ import { parse } from './frontmatter.mjs';
 import { readText } from './text.mjs';
 import { parseExpected, scoreCase, locationsIn } from './corpus.mjs';
 import { orcDir } from './metrics.mjs';
+import { CLAUDE_EFFORTS } from './models.mjs';
 import { resolveExecutable, runTool, formatCommand, binEnv, ARGV_LIMIT } from './dispatch.mjs';
 
 export const SCHEMA_VERSION = 1;
@@ -24,8 +25,6 @@ export const ALLOWED_TOOLS = {
   builder: ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash(node:*)', 'Bash(npm:*)', 'Bash(git:*)'],
   refuter: ['Read', 'Glob', 'Grep', 'Bash(node:*)', 'Bash(npm:*)', 'Bash(git:*)'],
 };
-// The levels `claude --effort` takes (models.json also allows `ultra`, which it does not).
-const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const ACCEPT_TIMEOUT_SEC = 300;
 
 // case.md: a `# <title>` heading, a `Kind: build|refute` line, and `Accept: <command>` (build) or

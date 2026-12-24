@@ -13,7 +13,7 @@ tools:
   - replace
   - web_fetch
   - google_web_search
-model: gemini-3-pro-preview
+model: gemini-3.1-pro-preview
 ---
 
 You are a debugger. You find the root cause; you do not patch symptoms.

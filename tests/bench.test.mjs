@@ -206,7 +206,7 @@ test('--models overrides the tier model and effort on the command line and in th
   fs.writeFileSync(file, JSON.stringify({ 'claude-code': { high: { effort: 'ultra' } } }));
   const ultra = bench(['run', '--case', 'csv-quoted-fields', '--models', file, '--dry-run']);
   assert.strictEqual(ultra.code, 1);
-  assert.match(ultra.err, /effort "ultra" \(the high tier\) is not one claude --effort takes/);
+  assert.match(ultra.err, /claude-code\.high\.effort: must be one of low, medium, high, xhigh, max$/m);
   fs.writeFileSync(file, JSON.stringify({ 'claude-code': { huge: { model: 'x' } } }));
   const bad = bench(['run', '--models', file, '--dry-run']);
   assert.strictEqual(bad.code, 1);
