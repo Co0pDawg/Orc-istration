@@ -89,6 +89,7 @@ test('pr-size score: the three path classes, binary rows skipped, a quarter of t
   // A rename is classed by the first token of its path, the old side, as awk's $3 did.
   assert.strictEqual(score('1\t0\ttests/{a.mjs => b.mjs}\n').tests, 1);
   assert.strictEqual(score('1\t0\t{tools => tests}/x.mjs\n').product, 1);
+  assert.strictEqual(score('1\t0\tsrc/a.js => tests/a.js\n').product, 1);
   assert.deepStrictEqual(score(''), { product: 0, tests: 0, docs: 0, score: 0, tier: 'S' });
   assert.strictEqual(score('0\t10000\ttests/big.test.js\n').score, 1000, 'the quarter is capped at 1000');
 });
@@ -103,6 +104,19 @@ test('pr-size tiers: S up to 100, M up to 400, L up to 1500, else XL', () => {
 test('pr-size risk paths: product paths only, matched case-insensitively', () => {
   const names = 'src/Payment.cs\ntests/payment.test.js\ndocs/payment.md\nsrc/Admin/Users.cs\nsrc/other.cs\n';
   assert.deepStrictEqual(riskPaths(names, 'payment|/admin/'), ['src/Payment.cs', 'src/Admin/Users.cs']);
+});
+
+test('pr-size reads a path with non-ASCII letters as it is named', async () => {
+  const dir = scoredRepo();
+  git(dir, 'checkout', '-qb', 'accents', 'main');
+  for (const [rel, n] of [['docs/é.md', 8], ['src/pay/é.js', 3]]) {
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), 'x\n'.repeat(n));
+  }
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-qm', 'accents');
+  const r = await run(['pr-size', '--repo-dir', dir, '--base', 'main', '--head', 'accents', '--sensitive', '^src/pay/']);
+  assert.strictEqual(r.out, 'product=3 tests=0 docs=8 score=5 size_tier=S\nrisk: src/pay/é.js', r.err);
 });
 
 test('pr-size on a real repo: exclusions, binary, risk lines, an empty diff, a missing ref and a bad regex', async () => {

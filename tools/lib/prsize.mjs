@@ -58,8 +58,9 @@ export function riskPaths(names, sensitive) {
   return names.split('\n').filter((p) => p !== '' && !TESTS_RE.test(p) && !DOCS_RE.test(p) && re.test(p));
 }
 
+// core.quotePath=false: git would otherwise print a path with non-ASCII letters quoted, which no pattern matches.
 function git(repoDir, args) {
-  const r = spawnSync('git', args, { cwd: repoDir, encoding: 'utf8', shell: false, maxBuffer: 256 * 1024 * 1024 });
+  const r = spawnSync('git', ['-c', 'core.quotePath=false', ...args], { cwd: repoDir, encoding: 'utf8', shell: false, maxBuffer: 256 * 1024 * 1024 });
   if (r.error) throw new Error(`pr-size: git: ${r.error.message}`);
   if (r.status !== 0) throw new Error(`pr-size: git ${args.slice(0, 3).join(' ')} failed: ${(r.stderr || '').trim() || `exit ${r.status}`}`);
   return r.stdout;

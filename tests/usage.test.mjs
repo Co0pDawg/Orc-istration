@@ -261,6 +261,9 @@ test('costlog check names every figure a log leaves out', async () => {
   assert.match(checkCostLog(LOG(['(in 2)', '5'], '1k → 2k')).join(), /names no earlier row/, 'a later row');
   assert.match(checkCostLog(LOG(['4', '5', '(in 2.5)'], '1k → 2k')).join(), /names no earlier row/);
   assert.deepEqual(checkCostLog(LOG(['5', '120k (in row 1)'], '1k → 2k')), []);
+  for (const form of ["9,000 (in row 1's total)", '(in row 1 total)', '(in 1 above)']) assert.deepEqual(checkCostLog(LOG(['5', form], '1k → 2k')), [], form);
+  const noTokens = '\n| # | Agent | Note |\n|---|---|---|\n| 1 | builder | x |\n';
+  assert.deepEqual(checkCostLog(LOG(['5'], '1k → 2k') + noTokens), [], 'a table with no Tokens column is not the dispatch table');
   assert.deepEqual(checkCostLog(LOG(['5', '6', '(in 1)', '(in 1b)'], '1k → 2k').replace('| 2 |', '| 1b |')), []);
   const gap = LOG(['5', '6', 'n/a'], '1k → 2k').replace('| 2 |', '|  |');
   assert.match(checkCostLog(gap).join(), /the row has no number.*builder has no token count/, 'an unnumbered row does not end the table');
@@ -308,6 +311,22 @@ test('Small review tier: little product code, no prompt or sensitive path', () =
   for (const p of ['docs/package-lock.json', 'vendor/lib/tests/app.js', 'tests/go.sum']) assert.equal(isLightPath(p), false, p);
   assert.equal(score('600\t0\tsrc/README.md generator.js').product, 600, 'a name with spaces is read whole');
   assert.equal(smallReason(['src/file.md\nhelper.bin'], '-\t-\tsrc/file.md\nhelper.bin\0', null).small, false, 'NUL records keep a name with a line break');
+});
+
+test('review tiers: lock, vendored, manifest and key files are read by family, wherever they sit', () => {
+  for (const name of ['pnpm-lock.yaml', '.terraform.lock.hcl', 'go.work.sum', 'conda-lock.yml', 'cabal.project.freeze', 'bun.lockb', 'packages.lock.json', '.yarn/releases/yarn.cjs', '_vendor/x.js', 'Pods/x.m', 'bower_components/x.js', 'node_modules/x/index.js']) {
+    for (const folder of ['tests/', 'docs/']) assert.equal(isLightPath(folder + name), false, folder + name);
+    assert.equal(isRiskPath(name), true, name);
+  }
+  for (const p of ['build.gradle.kts', 'build.sbt', 'x.gemspec', 'App.nuspec', 'App.sln', 'App.slnx', 'Pipfile', 'Podfile', 'go.work', 'Package.swift', 'setup.py', 'mix.exs', 'conanfile.py', 'constraints.txt', 'CMakeLists.txt', 'Jenkinsfile', 'Dockerfile.prod', 'Containerfile', 'api.dockerfile', 'bower.json', 'deno.jsonc', 'vcpkg.json', 'certs/server.key', 'certs/server.pem', 'id_rsa', 'id_ed25519', 'src/bcrypt.js']) assert.equal(isRiskPath(p), true, p);
+  for (const p of ['src/keyboard.js', 'src/block.js', 'src/lockScreen.js', 'src/clock.json', 'src/setup.js', 'src/monkey.js']) assert.equal(isRiskPath(p), false, p);
+  for (const p of ['docs/locking.md', 'tests/lock.test.mjs', 'docs/vendors.md']) assert.equal(isLightPath(p), true, p);
+});
+
+test('--sensitive for the Small tier ignores case and leaves tests and docs out', () => {
+  const small = (paths) => smallReason(paths, paths.map((p) => `5\t0\t${p}`).join('\n'), 'ledger').small;
+  assert.equal(small(['src/Ledger.js']), false);
+  assert.equal(small(['src/a.js', 'tests/ledger.test.js', 'docs/ledger.md']), true);
 });
 
 test('review-tier prints Small-eligible for a small change, and Full with the reason for a sensitive one', async () => {

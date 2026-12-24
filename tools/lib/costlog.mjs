@@ -201,7 +201,7 @@ export function checkCostLog(text) {
     const cell = c[cols.at.tokens];
     const kind = parseTokens(cell);
     if (kind.kind === 'in-row') {
-      if (!counted.has(/\(in\s+(?:row\s*)?#?(\d+\w*)\s*[),;]/i.exec(cell)?.[1])) problems.push(`${at}: "${cell}" names no earlier row with a token count`);
+      if (!counted.has(/\(in\s+(?:row\s*)?#?(\d+\w*)(?:\s*[),;]|'s\b|\s+(?:total|above)\b)/i.exec(cell)?.[1])) problems.push(`${at}: "${cell}" names no earlier row with a token count`);
       continue;
     }
     if (kind.kind === 'number' && kind.n > 0) {

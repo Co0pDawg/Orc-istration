@@ -30,7 +30,7 @@ export const PRODUCT_PATTERNS = [
 
 // Lock and vendored files decide what runs wherever they sit, so a tests/ or docs/ folder around them does not make them
 // Light.
-const DEPENDENCY_FILE = /\.(lock|lockb|lockfile|resolved)$|(^|\/)(package-lock|packages\.lock|npm-shrinkwrap)\.json$|(^|\/)go\.sum$|(^|\/)(vendor(s|ed)?|third[-_]?party|node_modules)\//i;
+const DEPENDENCY_FILE = /\.(lock|lockb|lockfile|resolved|freeze)$|[._-]lock\.(ya?ml|json|hcl|toml)$|(^|\/)npm-shrinkwrap\.json$|(^|\/)go(\.work)?\.sum$|(^|\/)(_?vendor(s|ed)?|third[-_]?party|node_modules|bower_components|pods|\.yarn)\//i;
 
 export const isLightPath = (p) => {
   const n = p.replace(/\\/g, '/');
@@ -41,10 +41,10 @@ export const isLightPath = (p) => {
 // names money, security, data schema or configuration. The limit and the lanes a Small review runs come from replaying
 // past reviews (docs/rulebook-notes.md, "Small review tier").
 export const SMALL_MAX_SCORE = 400;
-const RISK_WORD = /^(?:o?auth[nz]?\d*|authenticat\w*|authori[sz]\w*|oidc|sso|saml|acl|rbac|admin|guard|stripe|paypal|checkout|login|password|passwd|secret|token|jwt|credential|session|permission|role|security|(?:en|de)?crypt(?!ic)\w*|apikey|tenant|tenancy|payment|billing|invoice|refund|price|pricing|migration|schema|[a-z]*config|configuration|(?:app)?settings?)s?$/i;
-// Dependency manifests, project files and the generated files that `score` leaves out: those would otherwise count as no
+const RISK_WORD = /^(?:o?auth[nz]?\d*|authenticat\w*|authori[sz]\w*|oidc|sso|saml|acl|rbac|admin|guard|stripe|paypal|checkout|login|password|passwd|secret|token|jwt|credential|session|permission|role|security|(?:en|de|b|s)?crypt(?!ic)\w*|apikey|tenant|tenancy|payment|billing|invoice|refund|price|pricing|migration|schema|[a-z]*config|configuration|(?:app)?settings?)s?$/i;
+// Dependency manifests, project, build and container files, key files, and the generated files that `score` leaves out: those would otherwise count as no
 // change at all.
-const RISK_FILE = /\.(sql|ya?ml|toml|ini|cfg|conf|config|env|props|targets|\w*proj|sln|slnx|gradle|tf|tfvars|bicep)$|(^|\/)\.[^/]+|(^|\/)(dockerfile|makefile|package\.json|composer\.json|go\.mod|gemfile|pom\.xml|requirements[^/]*\.txt)$|api[-_]?key|\.min\.|\.designer\.cs$/i;
+const RISK_FILE = /\.(sql|ya?ml|toml|ini|cfg|conf|config|env|props|targets|\w*proj|sln|slnx|gradle(\.kts)?|sbt|cabal|gemspec|nuspec|tf|tfvars|bicep|pem|key|pfx|p12|crt|cer|jks|keystore|ppk)$|(^|\/)\.[^/]+|(^|\/)((docker|container)file[^/]*|[^/]+\.dockerfile|makefile|jenkinsfile|(package|composer|bower|vcpkg)\.json|deno\.jsonc?|go\.(mod|work)|gemfile|pipfile|podfile|package\.swift|setup\.py|mix\.exs|conanfile\.(txt|py)|cmakelists\.txt|pom\.xml|(requirements|constraints)[^/]*\.txt|id_(rsa|dsa|ecdsa|ed25519))$|api[-_]?key|\.min\.|\.designer\.cs$/i;
 // Names are read word by word, so `PaymentService.cs`, `payment-service.js` and `payment/index.js` all count and
 // `Author.cs` does not.
 export const isRiskPath = (p) => DEPENDENCY_FILE.test(p) || RISK_FILE.test(p)
