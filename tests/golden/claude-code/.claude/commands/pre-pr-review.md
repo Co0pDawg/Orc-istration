@@ -1,6 +1,6 @@
 ---
 description: "Run the review panel on the current branch changes: explorers over checklist lanes, a blind cold read on large diffs (or with cold) checked against its description, a verifier for leads and issue and warning findings, one report, a run log (review/PROCEDURE.md)."
-argument-hint: "[branch] [base] [code|errors|comments|types|tests|simplify|ui|arch|secondary|tickets|cold] [lite|full] [ticket brief path]"
+argument-hint: "[branch] [base] [code|errors|comments|types|tests|simplify|ui|arch|secondary|tickets|cold] [+simplify|+types|+cold] [lite|full] [ticket brief path]"
 allowed-tools:
   - Bash
   - Glob

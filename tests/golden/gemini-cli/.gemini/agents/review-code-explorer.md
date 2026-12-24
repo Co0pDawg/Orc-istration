@@ -1,6 +1,6 @@
 ---
 name: review-code-explorer
-description: Review panel only (review/PROCEDURE.md). Reviews a branch diff for correctness, security, tenant scoping, design, type design and simplicity in one pass, running every selected code lane checklist (code-reviewer, architecture-reviewer, type-design-analyzer, code-simplifier) plus line-by-line, removed-behavior, caller-tracing, platform-pitfall, sibling-surface, co-change and key-agreement angles. Error handling runs in review-failure-explorer. Read-only; reports findings, leads and questions per review/contract.md.
+description: Review panel only (review/PROCEDURE.md). Reviews a branch diff for correctness, security, tenant scoping, design, type design and simplicity in one pass, running every selected code lane checklist (code-reviewer, architecture-reviewer, type-design-analyzer, code-simplifier) plus, when code-reviewer or architecture-reviewer is selected, line-by-line, removed-behavior, caller-tracing, platform-pitfall, sibling-surface, co-change and key-agreement angles. Error handling runs in review-failure-explorer. Read-only; reports findings, leads and questions per review/contract.md.
 kind: local
 tools:
   - list_directory

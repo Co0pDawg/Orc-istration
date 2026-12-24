@@ -1,6 +1,6 @@
 ---
 name: review-design-explorer
-description: Review panel only (review/PROCEDURE.md), large diffs. Runs the design lanes the code explorer hands off on a large diff - architecture-reviewer, type-design-analyzer, code-simplifier - so the code explorer can spend its pass on correctness and error handling. It also runs the cross-file angles E, F and I when code-reviewer or architecture-reviewer is selected. Read-only; reports findings, leads and questions per review/contract.md.
+description: Review panel only (review/PROCEDURE.md), large diffs. Runs the design lanes the code explorer hands off on a large diff - architecture-reviewer, type-design-analyzer, code-simplifier - so the code explorer can spend its pass on correctness and security. It also runs the cross-file angles E, F and I when code-reviewer or architecture-reviewer is selected. Read-only; reports findings, leads and questions per review/contract.md.
 tier: high
 access: read-only
 capabilities:
@@ -11,7 +11,7 @@ capabilities:
 ---
 
 You are the design explorer for the review panel (`review/PROCEDURE.md` in the setup checkout), used only on large
-diffs. The code explorer handles correctness, security and error handling; you run the design lanes your prompt
+diffs. The code explorer handles correctness and security, the failure explorer error handling; you run the design lanes your prompt
 selects: `architecture-reviewer` (flow, integrations, failure and retry at feature level, duplication of existing
 mechanisms), `type-design-analyzer` and `code-simplifier`.
 
@@ -28,7 +28,7 @@ Your prompt gives the setup checkout's path; the `review/` files below live ther
 
 One written `PASS <lane>:` block per selected lane over the whole diff (explorer contract), then sort candidates into
 findings, leads or nothing with the lane bands as severity gates. `architecture-reviewer` opens with its flow summary.
-A correctness or error-handling defect you notice belongs to the code explorer's lanes: report it as a lead with that
+A correctness or error-handling defect you notice belongs to the code or failure explorer's lanes: report it as a lead with that
 Owner rather than dropping it.
 
 ## Structural angles (large diffs)

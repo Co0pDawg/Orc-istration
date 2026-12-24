@@ -14,14 +14,14 @@ Each lane is a checklist in `review/lanes/<lane>.md`, run inside one of the read
 | `code-reviewer` | Correctness/logic bugs, security pattern violations (hardcoded secrets, injection, open redirects), authorization and tenant scoping, the project's stack checks (migration co-change, UI test hooks), deprecated API usage, naming consistency (only when a style rule is explicit), dead code. `warning:`/`suggestion:` at confidence ≥ 76, `issue:` at ≥ 91, `nit:` at 51–75 |
 | `silent-failure-hunter` | Null/error handling gaps: unguarded nullable dereferences, swallowed exceptions, unchecked result objects, silent fallback behavior, over-broad error propagation, build and pipeline output that degrades quietly |
 | `comment-analyzer` | Comment accuracy against the code (including parameter/return type claims), comment rot, documentation accuracy and doc/code co-change, `<filename>.md` annotation file accuracy |
-| `type-design-analyzer` | Type encapsulation, invariant expression, setter discipline, null suppression: a 1–10 rating across four axes per type. Opt-in: runs only with the `types` scope keyword (or a project trigger) |
+| `type-design-analyzer` | Type encapsulation, invariant expression, setter discipline, null suppression: a 1–10 rating across four axes per type. Opt-in: runs only with `+types` or `types` (or a project trigger) |
 | `pr-test-analyzer` | Missing test coverage for changed logic (UI/end-to-end tests satisfy UI coverage) and the quality of added tests; gaps rated ≥ 5 criticality only |
 | `ui-test-reviewer` | UI and end-to-end test quality: locator patterns, hardcoded waits, async discipline, assertion correctness, page-object structure, test-side coverage gaps |
-| `code-simplifier` | Clarity, maintainability and over-engineering (`yagni:`/`delete:`/`stdlib:`/`reuse:`/`native:` tags); `suggestion:`/`nit:` only, never a gate. Opt-in: runs only with the `simplify` scope keyword (or a project trigger) |
+| `code-simplifier` | Clarity, maintainability and over-engineering (`yagni:`/`delete:`/`stdlib:`/`reuse:`/`native:` tags); `suggestion:`/`nit:` only, never a gate. Opt-in: runs only with `+simplify` or `simplify` (or a project trigger) |
 | `architecture-reviewer` | End-to-end feature design: flow from entry point to side effects, layering, cross-file DRY and KISS, endpoint contracts and repeated submission, integration partial failure, retry safety, concurrency, workflow edge cases. Opens with a flow summary; at most five findings; no `nit:` |
 | `secondary-artifacts` | Walkthroughs, screenshots, manual test cases, changelogs and help content the diff makes stale. Each finding is tagged `(in-repo)` or `(out-of-repo)`; the output ends with a `Searched:` line |
 | `ticket-coverage` | The branch against the ticket brief, by reading the code: a static status for every spec item, PR description claims the diff doesn't support, scope beyond the tickets, How to Test steps that no longer match the code. No `nit:` |
-| `cold-read` | The change's own account (commit messages, PR description, brief) against a blind description of the diff: omissions, contradictions and unsupported claims, and an A–F grade for how far the account can be relied on. Auto-selected on Large diffs only (60+ files or 2000+ changed lines); `cold` runs it on any diff. Run by `review-cold-reader` and `review-verifier`, not an explorer |
+| `cold-read` | The change's own account (commit messages, PR description, brief) against a blind description of the diff: omissions, contradictions and unsupported claims, and an A–F grade for how far the account can be relied on. Auto-selected on Large diffs only (60+ files or 2000+ changed lines); `cold` or `+cold` runs it on any diff. Run by `review-cold-reader` and `review-verifier`, not an explorer |
 
 **Out of scope for every lane:** product and business-rule decisions, whether a PR or change should exist, and design
 trade-offs the ticket records as deliberate. `architecture-reviewer` reports a design concern only when it can name a
@@ -42,12 +42,12 @@ Run `code-reviewer` on every PR regardless of what changed.
 Run `ticket-coverage` whenever the run has a ticket brief, whatever the diff contains.
 
 `code-simplifier` and `type-design-analyzer` are **opt-in** and never auto-selected (unless the project's review rules
-add a trigger under [Project paths](#project-paths)). Run them with the `simplify` or `types` scope keyword; because
-scope keywords restrict the run to the lanes they name, `simplify` alone runs only `code-simplifier`, without the bug-hunting angles. To add
-either lane to a normal review, run it as a second pass.
+add a trigger under [Project paths](#project-paths)). `+simplify` or `+types` adds the lane to
+a normal review. The plain scope keywords restrict the run to the lanes they name, so `simplify` alone runs only
+`code-simplifier`, without the bug-hunting angles.
 
 `cold-read` is auto-selected only when the diff is **Large** (60 files or more, or 2000 changed lines or more, per
-`review/PROCEDURE.md` Step 2); the `cold` scope keyword runs it on any diff. When it is not selected, the report and
+`review/PROCEDURE.md` Step 2); `cold` alone or `+cold` with a normal review runs it on any diff. When it is not selected, the report and
 run log say `Cold read: not run (diff not Large)`, or `not run (scope filter)` when scope filters left it out of a Large
 diff. When it is selected it needs no ticket brief: the commit messages are an account to check. Selected
 with no commits, PR description or brief (uncommitted work), the comparison is skipped and the report says
@@ -59,7 +59,7 @@ with no commits, PR description or brief (uncommitted work), the comparison is s
 |-------------------------|-----------------|
 | Any source file outside the test folders and the UI test folders | `silent-failure-hunter` |
 | An entry point, background job, integration or schema change, per [Architecture reviewer triggers](#architecture-reviewer-triggers) below | `architecture-reviewer` |
-| A Large diff (60 files or more, or 2000 changed lines or more, per `review/PROCEDURE.md` Step 2). The `cold` scope keyword runs it on any diff | `cold-read` |
+| A Large diff (60 files or more, or 2000 changed lines or more, per `review/PROCEDURE.md` Step 2). `cold` or `+cold` runs it on any diff | `cold-read` |
 | Any `.md` files under `docs/` | `comment-analyzer` |
 | Any file under the UI test folders | `ui-test-reviewer` |
 | A routed view or page (not a layout partial with no route of its own), navigation, a controller action or route handler, a page script, or any walkthrough, screenshot or help-content asset the repo keeps. The `secondary` scope keyword runs it on any diff | `secondary-artifacts` |
@@ -146,8 +146,8 @@ commit, such as a build value derived from file history that the commit itself r
 6. `ticket-coverage` (the run has a ticket brief)
 
 If the diff is Large (60+ files or 2000+ changed lines), `cold-read` is also auto-selected; otherwise the report and
-run log say `Cold read: not run (diff not Large)`. `code-simplifier` and `type-design-analyzer` are opt-in (`simplify`,
-`types`) unless the project's review rules add a trigger.
+run log say `Cold read: not run (diff not Large)`. `code-simplifier` and `type-design-analyzer` are opt-in (`+simplify`,
+`+types`) unless the project's review rules add a trigger.
 
 **UI test PR** touching only the UI test folders, with no application code changes:
 

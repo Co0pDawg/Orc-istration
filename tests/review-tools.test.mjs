@@ -60,7 +60,7 @@ test('calibration aggregates per lane, flags low precision and false-positive ta
   // The precision gate: 4 confirmed + false-positive verdicts show n/a, 5 show a percentage.
   assert.match(r.out, /^\| type-design-analyzer \| 4 \| 3 \| 1 \| 0 \| 0 \| 0 \| n\/a \| {2}\| 0 \| 0 \| n\/a \| 0 \|$/m);
   assert.match(r.out, /^\| pr-test-analyzer \| 5 \| 4 \| 1 \| 0 \| 0 \| 0 \| 80% \| {2}\| 0 \| 0 \| n\/a \| 3 \|$/m);
-  // code-reviewer: 5 + 1 rows; confirmed 3 (1, 4, 5 of export + login 1), fp 4, wont-fix 1, pending 1. Sole 0 (login 1 merged, export 4 & 5 are nits).
+  // code-reviewer: 5 + 1 rows; confirmed 3 (4, 5 of export + login 1), fp 4, wont-fix 1, pending 1. Sole 0 (login 1 merged, export 4 & 5 are nits).
   assert.match(r.out, /^\| code-reviewer \| 9 \| 3 \| 4 \| 1 \| 0 \| 1 \| 43% \| below threshold; 4 false positives \| 0 \| 0 \| n\/a \| 0 \|$/m);
   assert.match(r.out, /^\| silent-failure-hunter \| 1 \| 1 \| 0 \| 0 \| 0 \| 0 \| n\/a \| {2}\| 0 \| 0 \| n\/a \| 0 \|$/m, 'under 5 verdicts: no precision; merged issue is not sole');
   assert.match(r.out, /^\| comment-analyzer \| 2 \| 0 \| 0 \| 0 \| 1 \| 1 \| n\/a \| {2}\| 0 \| 0 \| n\/a \| 0 \|$/m);

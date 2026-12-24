@@ -19,13 +19,15 @@ reviewed repo's working directory.
   repo's default branch (`git symbolic-ref --short refs/remotes/origin/HEAD`, without `origin/`), else `main`.
 - Remaining tokens: scope filters — one or more of `code`, `errors`, `comments`, `types`, `tests`, `simplify`, `ui`,
   `arch`, `secondary`, `tickets`, `cold`. Omit to run all applicable lanes.
+- `+simplify`, `+types`, `+cold`: add that lane to this run. A `+` keyword is not a scope filter: it restricts nothing.
 - `lite` or `full`: the run mode for this run only (see [Lite mode](#lite-mode)). Neither one restricts the lanes.
 - A path to a ticket brief or ticket text file, or a ticket id the developer then pastes: the intent context for
   Step 1.
 
 A token is treated as a branch name if it contains `/` or `-`, OR if it matches one of the common single-word branch
 names (`main`, `master`, `develop`, `staging`, `hotfix`, `release`), AND it does not match a known scope keyword or
-mode keyword, AND it is not an existing file path. All other tokens are scope filters.
+mode keyword, AND it is not an existing file path. A token starting with `+` is never a branch
+name. All other tokens are scope filters.
 
 ---
 
@@ -35,6 +37,7 @@ Parse the arguments to determine:
 - `TARGET` — first branch-like token, or `HEAD` if none
 - `BASE` — second branch-like token, or the default above
 - Scope filters — any remaining tokens matching known keywords
+- Added lanes — `+simplify`, `+types`, `+cold`; stop on any other `+` token and name the three
 
 Fetch first so the comparison is against the current remote base, not a stale local ref — a stale `origin/<BASE>`
 silently reviews the wrong diff:
@@ -103,27 +106,29 @@ explorers:
 | `review-docs-explorer` | High | comment-analyzer |
 | `review-checklist-explorer` | Mid | pr-test-analyzer, ui-test-reviewer, secondary-artifacts, ticket-coverage |
 | `review-design-explorer` | High | architecture-reviewer, type-design-analyzer, code-simplifier (large diffs only) |
-| `review-cold-reader` | Mid | cold-read (large diffs only, or with `cold`; describes the diff blind; `review-verifier` compares and grades) |
+| `review-cold-reader` | Mid | cold-read (large diffs only, or with `cold` or `+cold`; describes the diff blind; `review-verifier` compares and grades) |
 | `review-verifier` | High | settles leads, verifies findings, runs the cold-read comparison and reviews severity (Step 3) |
 
 An explorer runs only when at least one of its lanes is selected. `cold-read` is auto-selected only when the diff is
-Large (60 files or more, or 2000 changed lines or more, below); `cold` selects it on any diff, and other scope filters
-leave it out unless they name `cold`. When `cold-read` is not selected, the report and run log say
+Large (60 files or more, or 2000 changed lines or more, below); `cold` or `+cold` selects it on any diff, and other scope
+filters leave it out. When `cold-read` is not selected, the report and run log say
 `Cold read: not run (diff not Large)`, or `not run (scope filter)` when scope filters left it out of a Large diff. `code-simplifier` and `type-design-analyzer` are opt-in and never auto-selected
 unless a project's review rules add a trigger (`review/selection.md`). Without scope filters `code-reviewer` is always
 selected, so `review-code-explorer` always runs; scope filters can leave it out (`errors comments` runs only the
-failure and docs explorers).
+failure and docs explorers on a diff that is not Small).
 
 **Size the grouping to the diff.** From `git diff --shortstat origin/<BASE>...<TARGET> -- . ':!.orc/'` (run logs and
 metrics under `.orc/` never count; files changed; insertions +
-deletions = changed lines):
+deletions = changed lines). For uncommitted work (`review/selection.md`, "Reviewing uncommitted work") that is empty, so
+size the working-tree diff the review uses:
 
 - **Small** (15 files or fewer and 300 changed lines or fewer): the `comment-analyzer` lane runs inside
   `review-code-explorer`; no `review-docs-explorer`. A separate agent's starting context costs more than the lane on a
   diff this size.
 - **Large** (60 files or more, or 2000 changed lines or more): `cold-read` is auto-selected, and
   `architecture-reviewer`, `type-design-analyzer` and `code-simplifier` move to `review-design-explorer`. When
-  `review-design-explorer` actually runs (at least one of those three lanes is selected), `review-code-explorer` spends
+  `review-design-explorer` runs (at least one of those three lanes is selected) and `code-reviewer` or
+  `architecture-reviewer` is selected, `review-code-explorer` spends
   its pass on correctness and security (`code-reviewer` and angles A–D) and the cross-file angles E (sibling surfaces),
   F (co-change) and I (write/read agreement) move to `review-design-explorer`: tell `review-design-explorer` to run
   them and `review-code-explorer` to skip them. When none of those three lanes is selected, `review-design-explorer`
@@ -132,7 +137,8 @@ deletions = changed lines):
 - Otherwise the table above applies as is, without `review-design-explorer`.
 
 Angles A–F and I belong to `code-reviewer` and `architecture-reviewer`. When neither lane is selected (`simplify`,
-`types` or `comments` alone), nobody runs them, on a diff of any size: tell the explorer to skip its angles.
+`types` or `comments` alone), nobody runs them, on a diff of any size: tell the explorer to skip its angles. With `arch` but not `code` on a Large
+diff, only E, F and I run, since `review-code-explorer` has no lane.
 
 Say the size and grouping in one line.
 
@@ -141,8 +147,9 @@ With a `BRIEF`, also select `ticket-coverage`; without one, drop it and say so i
 If scope filter keywords were provided, restrict the selected lanes to the ones they name (branch-name tokens alone do
 not restrict anything) — for example, `simplify` alone runs only `code-simplifier`, without the angles. `simplify`, `types`,
 `cold`, `arch`, `secondary` and `tickets` select their lane even when the trigger tables or diff size did not
-(`tickets` still needs a `BRIEF`). To add an opt-in lane (`simplify` or `types`, or `cold` on a non-Large diff) on top
-of a normal review, run it as a second pass. The keywords:
+(`tickets` still needs a `BRIEF`). To add an opt-in lane to a normal review, pass
+`+simplify`, `+types` or `+cold`: the lane joins whatever the run selects, with one report and one run log. Do not run
+it as a separate review afterwards, whose log would stand in for the full one. The scope filter keywords:
 
 | Keyword | Lane |
 |---------|-------|
