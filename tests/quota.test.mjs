@@ -709,6 +709,14 @@ test('runDispatch: a settings folder that exists already is not used, and not re
   assert.deepEqual([ended.settingsFailed, ended.proc, fs.readdirSync(dir)], ['written', null, ['theirs.txt']]);
 });
 
+test('runDispatch: a settings folder it made is removed when the file in it cannot be written', async () => {
+  const dir = path.join(tempDir('half'), 'run');
+  const plan = { toolId: 'antigravity', stdin: null, exe: { command: process.execPath }, argv: ['-e', ''], settings: { file: path.join(dir, 'settings.json'), forRun: () => ({ settings: { n: 1n }, warnings: [] }) } };
+  const ended = {};
+  assert.equal(await runDispatch(plan, { err: () => {}, ended }), 127);
+  assert.deepEqual([ended.settingsFailed, fs.existsSync(dir)], ['written', false]);
+});
+
 test('the user\'s own settings are read again for the run: a rule added since the plan is kept, a broken file stops it', () => {
   const home = tempDir('home');
   const file = path.join(home, '.gemini', 'antigravity-cli', 'settings.json');
@@ -719,6 +727,12 @@ test('the user\'s own settings are read again for the run: a rule added since th
   write(['command(a)', 'command(b)']);
   const run = plan.forRun(tempDir('plain'));
   assert.deepEqual([run.settings.permissions.deny, run.kept.deny], [['command(a)', 'command(b)'], 2]);
+  // The read is the last step: a rule added while forRun itself is at work counts too.
+  const during = antigravity.headlessSettings(scratchBrief('none'), home, { env: { get CODEX_HOME() { write(['command(c)']); return ''; } } });
+  write([]);
+  assert.deepEqual(during.forRun(tempDir('plain')).settings.permissions.deny, ['command(c)']);
+  fs.rmSync(file);
+  assert.match(plan.forRun(tempDir('plain')).error, /is gone now, so its permission rules would be lost$/);
   fs.writeFileSync(file, '{');
   assert.match(plan.forRun(tempDir('plain')).error, /settings\.json is .*, so its permission rules would be lost$/);
 });
@@ -773,6 +787,19 @@ test('antigravity grants: a sign-in file that a git setting names is refused, by
     assert.equal(run.warnings.filter((w) => w === `antigravity: no read_file grant for ${path.resolve(named)}: a git setting names it, but it is a place for credentials, so the run may end at its first git command`).length, 1, run.warnings.join('\n'));
   };
   refused(key);
+  // A folder, whose grant would cover the sign-in file in it: named itself, or through a link.
+  const codexDir = path.join(home, '.codex');
+  fs.mkdirSync(codexDir);
+  fs.writeFileSync(path.join(codexDir, 'auth.json'), '{}');
+  const folderRefused = (setting, named) => {
+    git(main, 'config', setting, slash(named));
+    const run = grantsFor(wt, 'none', home);
+    assert.ok(!run.grants.some((g) => g.includes(slash(named))), run.grants.join('\n'));
+    assert.ok(run.warnings.includes(`antigravity: no read_file grant for ${path.resolve(named)}: a git setting names it as a file, but it is a folder`), run.warnings.join('\n'));
+    git(main, 'config', '--unset', setting);
+  };
+  folderRefused('core.excludesFile', codexDir);
+  folderRefused('core.attributesFile', codexDir);
   const link = path.join(home, 'keys');
   try {
     fs.symlinkSync(path.dirname(key), link, 'junction');
@@ -781,6 +808,8 @@ test('antigravity grants: a sign-in file that a git setting names is refused, by
   }
   fs.writeFileSync(path.join(home, '.ssh', 'ignore'), 'x');
   refused(path.join(link, 'ignore'));
+  fs.symlinkSync(codexDir, path.join(home, 'linked'), 'junction');
+  folderRefused('core.excludesFile', path.join(home, 'linked'));
   // The other way round: a name in a sign-in folder that leads to an ordinary one.
   const plainDir = path.join(home, 'plain');
   fs.mkdirSync(plainDir);
