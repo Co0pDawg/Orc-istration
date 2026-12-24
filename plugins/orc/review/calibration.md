@@ -16,11 +16,12 @@ In a linked worktree, run `git -C "<the first path git worktree list prints>" re
 # Review Log: <TARGET> → <BASE>
 
 Date: <YYYY-MM-DD>
+Procedure: <version>
 Agents: <explorers run, each with its lanes — naming `on <tool>` for any routed agent, e.g. review-code-explorer (code-reviewer), review-failure-explorer on codex (silent-failure-hunter), review-verifier; append `<role> ran in-session: <tool> failed (<reason>)` for any routed fallback>
 Leads: <N raised, N confirmed, N plausible, N refuted>
 Verification: <N checked, N confirmed, N plausible, N refuted>   <!-- only when finding verification ran -->
 Verdict: <verdict> — N issue / N warning / N suggestion / N nit / N question
-Cold read: <grade> — N omission / N contradiction / N unsupported, N dropped; blind | not blind (<what was seen>)   <!-- or `not run (<reason>)` -->
+Cold read: <grade> — N omission / N contradiction / N unsupported, N dropped; blind | not blind (<what was seen>)   <!-- or `not run (<reason>)`: `diff not Large`, `scope filter` or `no account` -->
 Carried forward: N of M findings (from <previous log file>)   <!-- only when a previous run exists -->
 Searched: <secondary-artifacts' Searched: line, verbatim>   <!-- only when secondary-artifacts ran; its Not searched: lines go here too -->
 
@@ -36,6 +37,7 @@ Searched: <secondary-artifacts' Searched: line, verbatim>   <!-- only when secon
 | 1 | <what is checked, with the finding's number> | <what to do; what a defect would show> | _not run_ |
 ```
 
+- **`Procedure:`** records the `Version:` line of `review/PROCEDURE.md` (e.g. `1.7.0`). Existing logs without it still parse with no warning.
 - One row per finding in the report, numbered from 1, then one row per finding the verifier refuted in finding verification (the report's **Refuted by verification**), with its verdict already set as above.
 - **Severity** is one of `issue`, `warning`, `suggestion`, `nit`, `question`.
 - **Agent** holds exact lane names, never an explorer name: `code-reviewer`, `architecture-reviewer`, `type-design-analyzer`, `code-simplifier`, `silent-failure-hunter`, `comment-analyzer`, `pr-test-analyzer`, `ticket-coverage`, `secondary-artifacts`, `ui-test-reviewer`, `cold-read`. A merged finding lists its lanes comma-separated (`code-reviewer, silent-failure-hunter`), with no other format, so per-lane keys stay stable. Use the lane tag on each finding.
@@ -125,7 +127,7 @@ node <orc checkout>/tools/orc.mjs calibration [--logs <dir>] [--min-precision <0
 `--logs` defaults to that same `.orc/reviews/` folder ("Location" above). The command counts; never hand-count table rows. It prints:
 
 - a summary line: logs parsed and skipped, findings, the triaged-verdict count the trigger uses (developer verdicts only), agent verdicts and escaped defects;
-- a **Lanes** table: findings, confirmed, false positive, wont fix, not actioned, unverdicted (pending plus non-canonical), precision, flag, agent verdicts, escaped and recall. Confirmed, false positive and wont fix hold developer verdicts only, so the verdict columns add up to findings. Precision is `confirmed / (confirmed + false-positive)` and shows only from 5 such verdicts. Recall is `confirmed / (confirmed + escaped)` and shows only when the lane has at least one escaped defect and 5 or more such rows; with no escape recorded it is `n/a`, since nobody has yet looked for what the lane missed. A lane is flagged when its precision is below `--min-precision` (default 0.6), when it has 3 or more false positives, or when it has 2 or more escaped defects;
+- a **Lanes** table: findings, confirmed, false positive, wont fix, not actioned, unverdicted (pending plus non-canonical), precision, flag, agent verdicts, escaped, recall and sole. Confirmed, false positive and wont fix hold developer verdicts only, so the verdict columns add up to findings. Precision is `confirmed / (confirmed + false-positive)` and shows only from 5 such verdicts. Recall is `confirmed / (confirmed + escaped)` and shows only when the lane has at least one escaped defect and 5 or more such rows; with no escape recorded it is `n/a`, since nobody has yet looked for what the lane missed. Sole is the count of findings of severity `issue` or `warning` with verdict `confirmed` (developer or agent) whose Agent cell names exactly one distinct lane. A lane is flagged when its precision is below `--min-precision` (default 0.6), when it has 3 or more false positives, or when it has 2 or more escaped defects;
 - a **Severities** table with the same verdict counts and agent verdicts (escaped defects have no severity);
 - the non-canonical verdicts, and the files it skipped with the reason.
 

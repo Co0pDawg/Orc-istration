@@ -111,7 +111,7 @@ Follow the rulebook's Cost log rule and its template. The Outcome line names the
   3. The refuter's brief included the repo's test-convention reviewer definition as its checklist (AcmeApp: `docs/agents/playwright-reviewer.md`).
 
   Run the repo's review skill scoped to the docs/comment agent only (AcmeApp: `/pre-pr-review <branch> develop comments`). The orchestrator reads the full diff itself. Write the calibration log as usual.
-- **Cheap reviewers.** In a full-tier run, give a Mid-tier model override when dispatching `secondary-artifacts`, `type-design-analyzer` and `code-simplifier`; the skill itself stays unpinned. Drop the override if a Mid-tier run misses a real defect.
+- **Cheap reviewers.** Give a Mid-tier override when dispatching `secondary-artifacts`, or opt-in `type-design-analyzer` and `code-simplifier`; keep the skill unpinned. Drop if a Mid-tier run misses a real defect.
 
 ### Specs, bugs and shared resources
 

@@ -1,11 +1,11 @@
 # Pre-PR Review Procedure
 
-Version: 1.6.1 (bump on change: major = workflow reshape, minor = new behavior, patch = fix or wording; the metrics
+Version: 1.7.0 (bump on change: major = workflow reshape, minor = new behavior, patch = fix or wording; the metrics
 capture records it)
 
 The orchestrator's procedure for the review panel: a pre-submission review of every change a branch introduces
-relative to a base branch, run by read-only explorer agents over checklist lanes and checked against a blind cold read of the diff, with leads
-settled by a verifier,
+relative to a base branch, run by read-only explorer agents over checklist lanes and, on Large diffs (or with `cold`),
+checked against a blind cold read of the diff, with leads settled by a verifier,
 one consolidated report, a run log for calibration and per-run metrics. It is tool-neutral; each tool's notes say how
 to dispatch an agent by roster name, override its tier for one dispatch, resume it and ask the user a question, and
 name the command or skill that runs this file.
@@ -103,11 +103,14 @@ explorers:
 | `review-docs-explorer` | High | comment-analyzer |
 | `review-checklist-explorer` | Mid | pr-test-analyzer, ui-test-reviewer, secondary-artifacts, ticket-coverage |
 | `review-design-explorer` | High | architecture-reviewer, type-design-analyzer, code-simplifier (large diffs only) |
-| `review-cold-reader` | Mid | cold-read (describes the diff blind; `review-verifier` compares and grades) |
+| `review-cold-reader` | Mid | cold-read (large diffs only, or with `cold`; describes the diff blind; `review-verifier` compares and grades) |
 | `review-verifier` | High | settles leads, verifies findings, runs the cold-read comparison and reviews severity (Step 3) |
 
-An explorer runs only when at least one of its lanes is selected. `cold-read` is selected on every run (scope filters
-leave it out unless they name `cold`). Without scope filters `code-reviewer` is always
+An explorer runs only when at least one of its lanes is selected. `cold-read` is auto-selected only when the diff is
+Large (60 files or more, or 2000 changed lines or more, below); `cold` selects it on any diff, and other scope filters
+leave it out unless they name `cold`. When `cold-read` is not selected, the report and run log say
+`Cold read: not run (diff not Large)`, or `not run (scope filter)` when scope filters left it out of a Large diff. `code-simplifier` and `type-design-analyzer` are opt-in and never auto-selected
+unless a project's review rules add a trigger (`review/selection.md`). Without scope filters `code-reviewer` is always
 selected, so `review-code-explorer` always runs; scope filters can leave it out (`errors comments` runs only the
 failure and docs explorers).
 
@@ -118,11 +121,14 @@ deletions = changed lines):
 - **Small** (15 files or fewer and 300 changed lines or fewer): the `comment-analyzer` lane runs inside
   `review-code-explorer`; no `review-docs-explorer`. A separate agent's starting context costs more than the lane on a
   diff this size.
-- **Large** (60 files or more, or 2000 changed lines or more): `architecture-reviewer`, `type-design-analyzer` and
-  `code-simplifier` move to `review-design-explorer`, so `review-code-explorer` spends its pass on correctness and
-  security (`code-reviewer` and angles A–D); error handling is always in `review-failure-explorer`. The cross-file
-  angles E (sibling surfaces), F (co-change) and I (write/read agreement) move with them: tell
-  `review-design-explorer` to run them and `review-code-explorer` to skip them.
+- **Large** (60 files or more, or 2000 changed lines or more): `cold-read` is auto-selected, and
+  `architecture-reviewer`, `type-design-analyzer` and `code-simplifier` move to `review-design-explorer`. When
+  `review-design-explorer` actually runs (at least one of those three lanes is selected), `review-code-explorer` spends
+  its pass on correctness and security (`code-reviewer` and angles A–D) and the cross-file angles E (sibling surfaces),
+  F (co-change) and I (write/read agreement) move to `review-design-explorer`: tell `review-design-explorer` to run
+  them and `review-code-explorer` to skip them. When none of those three lanes is selected, `review-design-explorer`
+  does not run and `review-code-explorer` keeps angles E, F and I. Error handling is always in
+  `review-failure-explorer`.
 - Otherwise the table above applies as is, without `review-design-explorer`.
 
 Say the size and grouping in one line.
@@ -130,9 +136,10 @@ Say the size and grouping in one line.
 With a `BRIEF`, also select `ticket-coverage`; without one, drop it and say so in one line.
 
 If scope filter keywords were provided, restrict the selected lanes to the ones they name (branch-name tokens alone do
-not restrict anything). `arch`, `secondary` and `tickets` are the exceptions: they run `architecture-reviewer`,
-`secondary-artifacts` and `ticket-coverage` even when the trigger tables did not select them (`tickets` still needs a
-`BRIEF`):
+not restrict anything) — for example, passing `simplify` alone runs only `code-simplifier`. `simplify`, `types`,
+`cold`, `arch`, `secondary` and `tickets` select their lane even when the trigger tables or diff size did not
+(`tickets` still needs a `BRIEF`). To add an opt-in lane (`simplify` or `types`, or `cold` on a non-Large diff) on top
+of a normal review, run it as a second pass:
 
 | Keyword | Lane |
 |---------|-------|
@@ -205,7 +212,8 @@ Each explorer's prompt holds:
   not the `.md` side is in the diff
 - For `review-checklist-explorer` with the `secondary-artifacts` lane: any list of likely-stale artifacts the caller
   passed (a plan's list), as candidates to judge
-- For `review-code-explorer` and `review-design-explorer` on a large diff: which of them runs angles E, F and I
+- For `review-code-explorer` (and `review-design-explorer` when it runs) on a large diff: which of them runs angles E,
+  F and I (`review-design-explorer` when it runs; otherwise `review-code-explorer` keeps them)
 
 Note each explorer's agent id; lead routing resumes them.
 
@@ -238,6 +246,9 @@ raw agent output or per-finding commentary into the conversation — at most a o
 (`review-code-explorer: done, 9 findings, 4 leads`). Findings appear only once, in the consolidated Step 4 report.
 
 ### Cold-read comparison
+
+When `cold-read` was not selected, skip this step and give the reason in both the report and the run log:
+`Cold read: not run (diff not Large)`, or `not run (scope filter)` when scope filters left it out of a Large diff.
 
 **The account** is what the change says about itself: the commit messages, the PR description when you hold one,
 and the `BRIEF`. With none of them (uncommitted work, per `review/selection.md`), there is nothing to compare: report
@@ -366,7 +377,8 @@ Agents: <routed agents, e.g. review-failure-explorer on codex (silent-failure-hu
 rows (`<id>a`) the agents added. **Static** is `ticket-coverage`'s status. Omit **Not verified** when it listed
 nothing. Omit **Runtime checks**, **Refuted by verification** and the `Verification:` line when they would be empty.
 `Cold read:` is the verifier's grade and counts (`dropped` is its count of differences that came from a wrong cold
-read), and the cold reader's `BLIND:` line; or `not run` with the reason. With a grade of `C` or worse, add under the
+read), and the cold reader's `BLIND:` line; or `not run` with the reason (`diff not Large`,
+`scope filter` or `no account`), so a skipped cold read never reads as a clean one. With a grade of `C` or worse, add under the
 Verdict block: "The description cannot stand in for the diff: rewrite it before opening the PR." With no PR
 description yet, say instead: "Cover these in the PR description." A cold read that was not blind keeps its grade,
 but say in one line that it may have missed what the leaked intent described.

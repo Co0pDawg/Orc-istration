@@ -1,0 +1,18 @@
+diff --git a/src/tasks/cleanup.js b/src/tasks/cleanup.js
+new file mode 100644
+--- /dev/null
++++ b/src/tasks/cleanup.js
+@@ -0,0 +1,13 @@
++import fs from 'node:fs';
++import path from 'node:path';
++
++export function cleanStaleWorkdirs(parentDir) {
++  const removed = [];
++  for (const name of fs.readdirSync(parentDir)) {
++    if (!name.startsWith('work-')) continue;
++    const target = path.join(parentDir, name);
++    fs.rmSync(target, { recursive: true, force: true });
++    removed.push(target);
++  }
++  return removed;
++}

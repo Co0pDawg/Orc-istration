@@ -1,0 +1,17 @@
+diff --git a/src/diff/classify.js b/src/diff/classify.js
+new file mode 100644
+--- /dev/null
++++ b/src/diff/classify.js
+@@ -0,0 +1,12 @@
++import path from 'node:path';
++
++const LOCK_FILES = new Set([
++  'package-lock.json',
++  'yarn.lock',
++  'poetry.lock',
++]);
++
++export function isLockFile(filePath) {
++  const base = path.basename(filePath);
++  return LOCK_FILES.has(base);
++}

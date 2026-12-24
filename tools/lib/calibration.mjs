@@ -150,7 +150,8 @@ export function parseRunLog(text) {
   return { leads, verification, heading, tables, rows, escapes, warnings };
 }
 
-const counter = () => ({ total: 0, ...Object.fromEntries(VERDICTS.map((k) => [k, 0])), agent: 0, escaped: 0 });
+const SOLE_SEVERITIES = new Set(['issue', 'warning']);
+const counter = () => ({ total: 0, ...Object.fromEntries(VERDICTS.map((k) => [k, 0])), agent: 0, escaped: 0, sole: 0 });
 
 // The column a row counts in: a triaged verdict from an agent goes to `agent`, so confirmed, false positive and wont
 // fix (and with them precision, recall and the trigger's triaged count) hold developer verdicts only. The metrics
@@ -172,6 +173,11 @@ export function aggregate(logs) {
       for (const lane of r.lanes) {
         (byLane[lane] ??= counter()).total++;
         byLane[lane][bucket(r)]++;
+      }
+      const distinctLanes = new Set(r.lanes);
+      if (distinctLanes.size === 1 && r.kind === 'confirmed' && SOLE_SEVERITIES.has(r.severity)) {
+        const [onlyLane] = distinctLanes;
+        byLane[onlyLane].sole++;
       }
     }
     // An escaped defect is not a finding: it adds to Escaped only, never to Findings.
@@ -224,10 +230,11 @@ export function calibrationReport(dir, minPrecision = DEFAULT_MIN_PRECISION) {
   const out = ['# Calibration report', ''];
   out.push(`${parsed.length} run log(s) parsed, ${skipped.length} skipped, ${rows} finding(s). Triaged verdicts (confirmed, false-positive, wont-fix): ${triaged}. Agent verdicts: ${agent}. Escaped defects: ${escaped}.`);
   out.push(`Precision = confirmed / (confirmed + false-positive), shown from ${MIN_DENOMINATOR} such verdicts; flagged below ${pct(minPrecision)} or at ${FP_TARGET}+ false positives. Unverdicted = pending plus non-canonical verdicts.`);
-  out.push(`Confirmed, false positive, wont fix, precision, recall and the triaged count hold developer verdicts only; a verdict carrying \`(agent)\` counts under Agent verdicts. Recall = confirmed / (confirmed + escaped), shown once a lane has an escape and ${MIN_DENOMINATOR} such rows; flagged at ${ESCAPE_TARGET}+ escaped defects.`, '');
+  out.push(`Confirmed, false positive, wont fix, precision, recall and the triaged count hold developer verdicts only; a verdict carrying \`(agent)\` counts under Agent verdicts. Recall = confirmed / (confirmed + escaped), shown once a lane has an escape and ${MIN_DENOMINATOR} such rows; flagged at ${ESCAPE_TARGET}+ escaped defects.`);
+  out.push('Sole = confirmed issue or warning findings (developer or agent) raised by one distinct lane alone.', '');
   out.push('## Lanes', '');
-  out.push('| Lane | Findings | Confirmed | False positive | Wont fix | Not actioned | Unverdicted | Precision | Flag | Agent verdicts | Escaped | Recall |');
-  out.push('|---|---|---|---|---|---|---|---|---|---|---|---|');
+  out.push('| Lane | Findings | Confirmed | False positive | Wont fix | Not actioned | Unverdicted | Precision | Flag | Agent verdicts | Escaped | Recall | Sole |');
+  out.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|');
   for (const lane of Object.keys(byLane).sort()) {
     const c = byLane[lane];
     const p = precision(c);
@@ -235,7 +242,7 @@ export function calibrationReport(dir, minPrecision = DEFAULT_MIN_PRECISION) {
     if (p !== null && p < minPrecision) flags.push('below threshold');
     if (c.falsePositive >= FP_TARGET) flags.push(`${c.falsePositive} false positives`);
     if (c.escaped >= ESCAPE_TARGET) flags.push(`${c.escaped} escaped`);
-    out.push(`| ${lane.replace(/\|/g, '\\|')} | ${c.total} | ${c.confirmed} | ${c.falsePositive} | ${c.wontFix} | ${c.notActioned} | ${c.pending + c.nonCanonical} | ${pct(p)} | ${flags.join('; ')} | ${c.agent} | ${c.escaped} | ${pct(recall(c))} |`);
+    out.push(`| ${lane.replace(/\|/g, '\\|')} | ${c.total} | ${c.confirmed} | ${c.falsePositive} | ${c.wontFix} | ${c.notActioned} | ${c.pending + c.nonCanonical} | ${pct(p)} | ${flags.join('; ')} | ${c.agent} | ${c.escaped} | ${pct(recall(c))} | ${c.sole} |`);
   }
   out.push('', '## Severities', '');
   out.push('| Severity | Findings | Confirmed | False positive | Wont fix | Not actioned | Unverdicted | Agent verdicts |');

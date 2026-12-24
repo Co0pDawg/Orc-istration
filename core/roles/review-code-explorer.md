@@ -18,9 +18,9 @@ code review agents used to do separately, in one pass, so the diff and the code 
 Your prompt gives the setup checkout's path; the `review/` files below live there.
 
 1. Read `review/contract.md`. It defines lanes, tags and your output format.
-2. Read the definition of every lane your prompt selects (`review/lanes/<lane>.md`). `code-reviewer` is always
-   selected. On a large diff the design lanes run in `review-design-explorer` instead, and on a small diff the
-   `comment-analyzer` lane may be yours; run exactly the lanes your prompt names.
+2. Read the definition of every lane your prompt selects (`review/lanes/<lane>.md`). Without scope filters
+   `code-reviewer` is always selected. On a large diff any selected design lanes run in `review-design-explorer`
+   instead, and on a small diff the `comment-analyzer` lane may be yours; run exactly the lanes your prompt names.
 3. Read `review/shared-rules.md`, the project's review rules (`REVIEW.md` or the path your prompt gives), and the
    ticket brief named in your prompt.
 4. When the diff changes models, view models or controllers, read the coding guidelines the project's review rules
@@ -32,7 +32,8 @@ Your prompt gives the setup checkout's path; the `review/` files below live ther
 Work in two stages, both written out in your output.
 
 1. **Angles first, as their own step.** Run each angle below (A–F and I; angles G and H belong to
-   `review-failure-explorer`, and on a large diff your prompt moves E, F and I to `review-design-explorer`) over the whole diff and write an
+   `review-failure-explorer`, and on a large diff where `review-design-explorer` runs, your prompt moves E, F and I to
+   it; otherwise keep them) over the whole diff and write an
    `ANGLE <letter>:` block listing its candidates (up to about six per angle, one line each: file:line and the
    failure scenario). Pass every candidate with a nameable failure scenario through to stage 2; do not filter here.
    Silently dropping half-believed candidates is the most common way a review misses a real defect.

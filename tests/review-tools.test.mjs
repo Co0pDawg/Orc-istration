@@ -55,17 +55,19 @@ test('calibration aggregates per lane, flags low precision and false-positive ta
   const r = await run(['calibration', '--logs', REVIEWS]);
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /4 run log\(s\) parsed, 1 skipped, 20 finding\(s\)\. Triaged verdicts \(confirmed, false-positive, wont-fix\): 17\./);
+  assert.match(r.out, /^Sole = confirmed issue or warning findings \(developer or agent\) raised by one distinct lane alone\.$/m);
+  assert.match(r.out, /^\| Lane \| Findings \| Confirmed \| False positive \| Wont fix \| Not actioned \| Unverdicted \| Precision \| Flag \| Agent verdicts \| Escaped \| Recall \| Sole \|$/m);
   // The precision gate: 4 confirmed + false-positive verdicts show n/a, 5 show a percentage.
-  assert.match(r.out, /\| type-design-analyzer \| 4 \| 3 \| 1 \| 0 \| 0 \| 0 \| n\/a \| {2}\|/);
-  assert.match(r.out, /\| pr-test-analyzer \| 5 \| 4 \| 1 \| 0 \| 0 \| 0 \| 80% \| {2}\|/);
-  // code-reviewer: 5 + 1 rows; confirmed 3 (1, 4, 5 of export + login 1), fp 4, wont-fix 1, pending 1.
-  assert.match(r.out, /\| code-reviewer \| 9 \| 3 \| 4 \| 1 \| 0 \| 1 \| 43% \| below threshold; 4 false positives \|/);
-  assert.match(r.out, /\| silent-failure-hunter \| 1 \| 1 \| 0 \| 0 \| 0 \| 0 \| n\/a \| {2}\|/, 'under 5 verdicts: no precision');
-  assert.match(r.out, /\| comment-analyzer \| 2 \| 0 \| 0 \| 0 \| 1 \| 1 \| n\/a \| {2}\|/);
+  assert.match(r.out, /^\| type-design-analyzer \| 4 \| 3 \| 1 \| 0 \| 0 \| 0 \| n\/a \| {2}\| 0 \| 0 \| n\/a \| 0 \|$/m);
+  assert.match(r.out, /^\| pr-test-analyzer \| 5 \| 4 \| 1 \| 0 \| 0 \| 0 \| 80% \| {2}\| 0 \| 0 \| n\/a \| 3 \|$/m);
+  // code-reviewer: 5 + 1 rows; confirmed 3 (1, 4, 5 of export + login 1), fp 4, wont-fix 1, pending 1. Sole 0 (login 1 merged, export 4 & 5 are nits).
+  assert.match(r.out, /^\| code-reviewer \| 9 \| 3 \| 4 \| 1 \| 0 \| 1 \| 43% \| below threshold; 4 false positives \| 0 \| 0 \| n\/a \| 0 \|$/m);
+  assert.match(r.out, /^\| silent-failure-hunter \| 1 \| 1 \| 0 \| 0 \| 0 \| 0 \| n\/a \| {2}\| 0 \| 0 \| n\/a \| 0 \|$/m, 'under 5 verdicts: no precision; merged issue is not sole');
+  assert.match(r.out, /^\| comment-analyzer \| 2 \| 0 \| 0 \| 0 \| 1 \| 1 \| n\/a \| {2}\| 0 \| 0 \| n\/a \| 0 \|$/m);
   assert.match(r.out, /- 1 x `fixed`/);
   assert.match(r.out, /- notes\.md: not a run log/);
   const strict = await run(['calibration', '--logs', REVIEWS, '--min-precision', '0.4']);
-  assert.match(strict.out, /\| code-reviewer \| 9 \| 3 \| 4 \| 1 \| 0 \| 1 \| 43% \| 4 false positives \|/);
+  assert.match(strict.out, /^\| code-reviewer \| 9 \| 3 \| 4 \| 1 \| 0 \| 1 \| 43% \| 4 false positives \| 0 \| 0 \| n\/a \| 0 \|$/m);
 });
 
 test('sourceOf: (agent) anywhere in the cell is the agent, otherwise the developer; verdictOf ignores the suffix', () => {
@@ -137,20 +139,23 @@ test('calibration: agent verdicts stay out of precision and the triaged count; e
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /1 run log\(s\) parsed, 0 skipped, 8 finding\(s\)\. Triaged verdicts \(confirmed, false-positive, wont-fix\): 5\. Agent verdicts: 2\. Escaped defects: 3\./);
   // code-reviewer: developer confirmed 3 (rows 1, 2, 8), false positive 1 (row 6): 4 verdicts, no precision.
-  // Counting the two agent verdicts would give 4 confirmed + 2 false positives = 67%.
-  assert.match(r.out, /\| code-reviewer \| 7 \| 3 \| 1 \| 0 \| 1 \| 0 \| n\/a \| 2 escaped \| 2 \| 2 \| 60% \|/);
-  assert.match(r.out, /\| silent-failure-hunter \| 1 \| 1 \| 0 \| 0 \| 0 \| 0 \| n\/a \| {2}\| 0 \| 1 \| n\/a \|/, 'under 5 confirmed + escaped: no recall');
-  assert.match(r.out, /\| warning \| 3 \| 1 \| 0 \| 0 \| 0 \| 0 \| 2 \|/);
+  // Counting the two agent verdicts would give 4 confirmed + 2 false positives = 67%. Sole counts both developer and agent confirmed issues/warnings (rows 1, 2, 3, 8 = 4).
+  assert.match(r.out, /^\| code-reviewer \| 7 \| 3 \| 1 \| 0 \| 1 \| 0 \| n\/a \| 2 escaped \| 2 \| 2 \| 60% \| 4 \|$/m);
+  assert.match(r.out, /^\| silent-failure-hunter \| 1 \| 1 \| 0 \| 0 \| 0 \| 0 \| n\/a \| {2}\| 0 \| 1 \| n\/a \| 1 \|$/m, 'under 5 confirmed + escaped: no recall');
+  assert.match(r.out, /^\| warning \| 3 \| 1 \| 0 \| 0 \| 0 \| 0 \| 2 \|$/m);
   // The four older fixtures carry none of the new parts: zero agent verdicts and escapes, numbers unchanged.
   const old = await run(['calibration', '--logs', REVIEWS]);
   assert.match(old.out, /Triaged verdicts \(confirmed, false-positive, wont-fix\): 17\. Agent verdicts: 0\. Escaped defects: 0\./);
-  assert.match(old.out, /\| code-reviewer \| 9 \| 3 \| 4 \| 1 \| 0 \| 1 \| 43% \| below threshold; 4 false positives \| 0 \| 0 \| n\/a \|/);
+  assert.match(old.out, /^\| code-reviewer \| 9 \| 3 \| 4 \| 1 \| 0 \| 1 \| 43% \| below threshold; 4 false positives \| 0 \| 0 \| n\/a \| 0 \|$/m);
 });
 
 // Source suffixes in any case, an agent wont-fix, a two-lane escape, a lane with no escape, and a non-escape table
 // that has a Lane column.
 const EDGE_LOG = [
   '# Review Log: feature/x → main',
+  '',
+  'Date: 2026-03-01',
+  'Procedure: 1.7.0',
   '',
   '| # | Severity | Agent | Finding (one line) | Where | Verdict |',
   '|---|---|---|---|---|---|',
@@ -177,16 +182,48 @@ const EDGE_LOG = [
   '',
 ].join('\n');
 
-test('calibration edges: an agent wont-fix, (Agent) in any case, a two-lane escape, recall n/a with no escape, a Lane-column table', async () => {
+test('calibration edges: an agent wont-fix, (Agent) in any case, a two-lane escape, recall n/a with no escape, a Lane-column table, Sole edge cases and Procedure header', async () => {
   const dir = tempDir('edge');
   fs.writeFileSync(path.join(dir, '2026-03-01-feature-x.md'), EDGE_LOG);
   const r = await run(['calibration', '--logs', dir]);
   assert.equal(r.code, 0, r.err);
+  assert.doesNotMatch(r.out, /Parser warnings/, 'Procedure: 1.7.0 parses with no warning');
   assert.match(r.out, /18 finding\(s\)\. Triaged verdicts \(confirmed, false-positive, wont-fix\): 15\. Agent verdicts: 3\. Escaped defects: 1\./);
-  assert.match(r.out, /\| lane-d \| 4 \| 3 \| 1 \| 0 \| 0 \| 0 \| n\/a \| {2}\| 0 \| 0 \| n\/a \|/, '4 developer verdicts: no precision');
-  assert.match(r.out, /\| lane-a \| 8 \| 5 \| 0 \| 0 \| 0 \| 0 \| 100% \| {2}\| 3 \| 1 \| 83% \|/, 'the Lane notes row is not a second escape');
-  assert.match(r.out, /\| lane-b \| 1 \| 0 \| 1 \| 0 \| 0 \| 0 \| n\/a \| {2}\| 0 \| 1 \| n\/a \|/, 'a two-lane escape counts for both');
-  assert.match(r.out, /\| lane-c \| 5 \| 5 \| 0 \| 0 \| 0 \| 0 \| 100% \| {2}\| 0 \| 0 \| n\/a \|/, 'no escape recorded: recall n/a, not 100%');
+  assert.match(r.out, /^\| lane-d \| 4 \| 3 \| 1 \| 0 \| 0 \| 0 \| n\/a \| {2}\| 0 \| 0 \| n\/a \| 3 \|$/m, '4 developer verdicts: no precision');
+  assert.match(r.out, /^\| lane-a \| 8 \| 5 \| 0 \| 0 \| 0 \| 0 \| 100% \| {2}\| 3 \| 1 \| 83% \| 6 \|$/m, 'the Lane notes row is not a second escape; Sole includes agent-confirmed warning');
+  assert.match(r.out, /^\| lane-b \| 1 \| 0 \| 1 \| 0 \| 0 \| 0 \| n\/a \| {2}\| 0 \| 1 \| n\/a \| 0 \|$/m, 'a two-lane escape counts for both');
+  assert.match(r.out, /^\| lane-c \| 5 \| 5 \| 0 \| 0 \| 0 \| 0 \| 100% \| {2}\| 0 \| 0 \| n\/a \| 0 \|$/m, 'no escape recorded: recall n/a, not 100%; suggestions are not sole');
+
+  // Sole edge cases: duplicate lane name in Agent cell counts once as one distinct lane; merged two distinct lanes,
+  // confirmed question, non-confirmed issue and escape-only lane do not count; logs without Procedure: warn nothing.
+  const soleDir = tempDir('sole');
+  const soleLog = [
+    '# Review Log: feature/sole → main',
+    '',
+    'Date: 2026-03-02',
+    'Cold read: not run (diff not Large)',
+    '',
+    '| # | Severity | Agent | Finding (one line) | Where | Verdict |',
+    '|---|---|---|---|---|---|',
+    '| 1 | issue | lane-dup, lane-dup | Duplicate lane name in one cell | a.js:1 | confirmed |',
+    '| 2 | warning | lane-dup, lane-other | Merged across two distinct lanes | a.js:2 | confirmed (agent) |',
+    '| 3 | question | lane-dup | Confirmed question is not issue/warning | a.js:3 | confirmed |',
+    '| 4 | issue | lane-other | Unconfirmed issue | a.js:4 | wont-fix — deliberate |',
+    '',
+    '## Escaped defects',
+    '',
+    '| # | Lane | Defect (one line) | Where | Found by | Why missed |',
+    '|---|---|---|---|---|---|',
+    '| 1 | lane-esc-only | Missed case | a.js:9 | teammate | no check |',
+    '',
+  ].join('\n');
+  fs.writeFileSync(path.join(soleDir, '2026-03-02-feature-sole.md'), soleLog);
+  const s = await run(['calibration', '--logs', soleDir]);
+  assert.equal(s.code, 0, s.err);
+  assert.doesNotMatch(s.out, /Parser warnings/, 'existing log without Procedure: parses with no warning');
+  assert.match(s.out, /^\| lane-dup \| 4 \| 3 \| 0 \| 0 \| 0 \| 0 \| n\/a \| {2}\| 1 \| 0 \| n\/a \| 1 \|$/m, 'duplicate lane name counts as 1 sole; merged and question do not');
+  assert.match(s.out, /^\| lane-other \| 2 \| 0 \| 0 \| 1 \| 0 \| 0 \| n\/a \| {2}\| 1 \| 0 \| n\/a \| 0 \|$/m);
+  assert.match(s.out, /^\| lane-esc-only \| 0 \| 0 \| 0 \| 0 \| 0 \| 0 \| n\/a \| {2}\| 0 \| 1 \| n\/a \| 0 \|$/m);
 });
 
 // The Precision cell (8th) of every lane row in the table under `heading`.
@@ -254,6 +291,10 @@ test('corpus list prints each case with its lanes and title', async () => {
   assert.deepEqual(r.out.split('\n'), [
     'cache-key-scope  [code-reviewer]  Cache written under one key scope and read under another',
     'cancelled-job-done  [silent-failure-hunter, code-reviewer]  A job that reports a cancelled run as done and swallows the failure',
+    'extension-family-gap  [code-reviewer]  Lock-file classifier misses sibling forms in the same family',
+    'prefix-sweep-delete  [code-reviewer]  Cleanup recursively deletes folders by name prefix alone',
+    'sibling-send-guard  [code-reviewer]  Guard added to only one of two sibling email-sending functions',
+    'stale-confirmation  [code-reviewer]  Confirmation acts on current state instead of what it showed',
   ]);
 });
 
@@ -371,7 +412,7 @@ test('corpus score names a report with no finding section instead of reporting e
 test('every corpus expected range falls inside lines its diff.patch adds', () => {
   const root = path.join(FIX, 'corpus');
   const ids = fs.readdirSync(root).filter((d) => fs.existsSync(path.join(root, d, 'expected.md')));
-  assert.ok(ids.length >= 2);
+  assert.ok(ids.length >= 6);
   for (const id of ids) {
     const added = new Map();
     let file = null;
