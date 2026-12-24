@@ -289,7 +289,7 @@ test('change-report git check: the lines shown must be lines that changed', asyn
     assert.deepStrictEqual(r.err, [`items[0].code[0].lines: line${lines.includes('-') ? 's' : ''} ${lines} of ${file} did not change between ${base} and ${head}`]);
   };
   // A reader's own git settings must not change what counts.
-  for (const [k, v] of [['diff.external', 'no-such-program'], ['color.ui', 'always'], ['color.diff', 'always'], ['diff.noprefix', 'true'], ['diff.renames', 'copies'], ['diff.interHunkContext', '50'], ['diff.context', '9'], ['diff.x.textconv', 'no-such-program'], ['diff.x.command', 'no-such-program']]) git(dir, 'config', k, v);
+  for (const [k, v] of [['diff.external', 'no-such-program'], ['color.ui', 'always'], ['color.diff', 'always'], ['diff.noprefix', 'true'], ['diff.renames', 'copies'], ['diff.interHunkContext', '50'], ['diff.context', '9'], ['diff.x.textconv', 'no-such-program'], ['diff.x.command', 'no-such-program'], ['diff.algorithm', 'patience']]) git(dir, 'config', k, v);
   fs.writeFileSync(path.join(dir, '.git', 'info', 'attributes'), '* diff=x\nwin.txt -diff\n');
 
   for (const lines of ['5', '1-5', '5-7', '10', '11', '9-12', '16', '17-20', '1-21']) await passes('a[1].txt', lines);
@@ -370,7 +370,7 @@ test('change-report git check: neither git settings nor the environment change w
   assert.match(go(good, path.join(dir, 'docs')).stdout, /`tests\/cart\.test\.js`/, 'the list of files is not cut to the folder');
 
   const gitDir = path.join(other, '.git');
-  for (const env of [{ GIT_DIFF_OPTS: '--unified=10' }, { GIT_DIFF_OPTS: '-u10' }, { GIT_EXTERNAL_DIFF: 'no-such-program' }, { GIT_DIR: gitDir }, { GIT_DIR: gitDir, GIT_WORK_TREE: other }, { GIT_WORK_TREE: other }, { GIT_INDEX_FILE: path.join(folder, 'none') }, { GIT_DIR: path.join(dir, '.git'), GIT_COMMON_DIR: gitDir }]) {
+  for (const env of [{ GIT_DIFF_OPTS: '--unified=10' }, { GIT_DIFF_OPTS: '-u10' }, { GIT_LITERAL_PATHSPECS: '1' }, { GIT_GLOB_PATHSPECS: '1' }, { GIT_ICASE_PATHSPECS: '1' }, { GIT_EXTERNAL_DIFF: 'no-such-program' }, { GIT_DIR: gitDir }, { GIT_DIR: gitDir, GIT_WORK_TREE: other }, { GIT_WORK_TREE: other }, { GIT_INDEX_FILE: path.join(folder, 'none') }, { GIT_DIR: path.join(dir, '.git'), GIT_COMMON_DIR: gitDir }]) {
     const name = JSON.stringify(env);
     const g = go(good, dir, env);
     assert.strictEqual(g.status, 0, `${name}: ${g.stderr}`);
@@ -427,7 +427,7 @@ test('change-report method names: every called one, not a parameter, a type argu
     ['save()', 'save'], ['Cart.total()', 'total'], ['Cart#total', 'total'], ['ns::fn<T>(a, b)', 'fn'], ['submit_row', 'submit_row'], ['Cart.total() and save(x)', 'total save'], ['`x`', 'x'],
     ['save(a, make(b))', 'save'], ['fn<Map<K, V>>(cb: (x) => void): Promise<void>', 'fn'], ['def load(self) -> int', 'load'], ['(c *Cart) Total()', 'Total'],
     ['add2()', 'add2'], ['gr\u00f6\u00dfe()', 'gr\u00f6\u00dfe'], ['(save)', 'save'], ['<T>() 7', 'T'], ['() 42', ''],
-    ['a?() and b()', 'a b'], ['a!() and b()', 'a b'], ['a::<T>() and b()', 'a b'], ['a[T]() and b()', 'a b'], ['a?.() and b()', 'a b'], ['xs[i()].a() and b()', 'a b'],
+    ['a?() and b()', 'a b'], ['a!() and b()', 'a b'], ['a::<T>() and b()', 'a b'], ['a[T]() and b()', 'a b'], ['a?.() and b()', 'a b'], ['xs[i()].a() and b()', 'a b'], ['$total()', '$total'], ['$x->save()', 'save'],
   ]) assert.strictEqual(methodNames(method).join(' '), want, method);
 });
 
@@ -466,6 +466,8 @@ test('change-report pr format: compact, then cut in a fixed order to 3200 charac
   ]);
   assert.match(full, /After:\n\n```\nNEWCODEx+\n```/);
   assert.doesNotMatch(full, /OLDCODE|MIDCODE/);
+  const removed = renderReport(page([item('Gone', 'high', { code: [{ file: 'src/a.js', lines: '1', before: 'GUARD' }] })]), 'pr');
+  assert.match(removed, /Before:\n\n```\nGUARD\n```/, 'a removed guard still shows');
 
   // What may never go, at every length.
   const kept = (text) => {
@@ -571,7 +573,7 @@ test('change-report --session: writes the report with the files no item names, a
 
   const failures = [
     ['the write fails', stubBoard(t, () => "process.stderr.write('sessions/x\\nnot found'); process.exit(1);").env, /\(sessions\/x not found\)/],
-    ['the board hangs', stubBoard(t, () => 'setTimeout(() => {}, 30000);').env, /\(timed out after 1\.5s\)/],
+    ['the board hangs', stubBoard(t, () => 'setTimeout(() => {}, 30000);').env, /\(timed out after 1\.5s; look at the session before trying again/],
     ['no board.js', stubBoard(t, null).env, /\(board CLI not found/],
     ['a board that is not local', stubBoard(t, null, 'https://claude.ai/artifact/demo-123').env, /is not a local board/],
     ['no config.json', { ...process.env, ORC_DATA_DIR: NO_BOARD }, /\(no board is configured\)/],

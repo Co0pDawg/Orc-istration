@@ -4,9 +4,9 @@ The work around the build loop. Moved here from the [README](../README.md), whic
 
 The work around the build loop, ported from the same production setup and made repo-neutral (`workflows/README.md`):
 
-- `start <ticket>` works a ticket end to end: judge it, plan, branch, grill, build loop with a commit per accepted task, full tests once, pre-PR review, live verification, durable-rules check, with a live checklist on the ticket. It never opens the PR.
+- `start <ticket>` works a ticket end to end: judge it, plan, branch, grill, build loop with a commit per accepted task, full tests once, pre-PR review, live verification, durable-rules check, change report, with a live checklist on the ticket. It never opens the PR.
 - `grill [plan]` interviews you on a plan until no decision is open.
-- `draft-pr` writes the description, led by the change report (`orchestration/change-report.md`: each change with its risk, cause, lines, tests and what is open, checked against the commit), and opens a draft PR linked to its work items. In a repo under your own GitHub account, wrap-up marks it ready for review once CI and the reviews have passed; elsewhere it stays a draft.
+- `draft-pr` writes the description, led by the change report (`orchestration/change-report.md`: each change with its risk, cause, lines, tests and what is open, low-risk ones in one line, checked against the commit), and opens a draft PR linked to its work items. In a repo under your own GitHub account, wrap-up marks it ready for review once CI and the reviews have passed; elsewhere it stays a draft.
 - `peer-review <PR>` reviews and fixes a teammate's PR at a tier sized to its diff.
 - `create` files a work item from the conversation.
 - `fix-ci [run]` gets a failing pipeline back to green in capped cycles.

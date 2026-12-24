@@ -36,7 +36,7 @@ Review someone else's PR with effort scaled to its size and risk, fix what the r
    2. Each touched `Test, full` project once, at the end, in the background.
    3. Check the test logs' timestamps against the last code edit.
 7. **Commit** on `review/<id>-fix`, referencing the PR's ticket, then **ask once** before pushing to `<source>`: it is the author's branch. Capture metrics first when the tool supports it (`metrics capture --workflow peer-review`); at M and above it links the review panel's report as a child run.
-8. **Draft the comment** in the scratch folder: one summary of what was fixed (with commit shas), the open questions, and what was not verified.
+8. **Draft the comment** in the scratch folder: one summary of what was fixed (with commit shas), the open questions, and what was not verified. When the PR's description leads with a change report, say that it was written before these fixes.
    - Every question for the author goes to the developer first; only the ones they approve reach the comment.
    - Write in a neutral review voice ("This change...", "Consider..."), never as if the developer were speaking.
    - Post only after the developer approves the text: `TRACKER pr-comment-add -Pr <id> -BodyFile <file>`.

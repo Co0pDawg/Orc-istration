@@ -74,7 +74,7 @@ function parseLines(lines) {
   return from <= to ? { from, to } : null;
 }
 
-const WORD_RE = /[\p{L}\p{M}\p{N}_]+/gu;
+const WORD_RE = /[\p{L}\p{M}\p{N}_$]+/gu;
 const identifiers = (text) => (text.match(WORD_RE) ?? []).filter((word) => /[^\p{N}]/u.test(word));
 
 // The bare names in a method text: "fn" from "ns::fn<T>(a, b)", both from "a() and b()". Each name with a parameter list
@@ -88,7 +88,7 @@ export function methodNames(method) {
       text = text.replace(group, mark);
     }
   }
-  const called = text.match(/[\p{L}\p{M}\p{N}_]+[\s?!:.]*\0/gu) ?? [];
+  const called = text.match(/[\p{L}\p{M}\p{N}_$]+[\s?!:.]*\0/gu) ?? [];
   const names = identifiers(called.join(' '));
   if (names.length) return names;
   const outside = identifiers(text);
@@ -171,8 +171,9 @@ export function contractProblems(report) {
   return found;
 }
 
-// Set by a git hook or a user: these name another repository than --repo, or change what a diff prints.
-const GIT_ENV = new Set(['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_DIFF_OPTS', 'GIT_EXTERNAL_DIFF']);
+// Set by a git hook or a user: these name another repository than --repo, or change how a path is read or a diff is made.
+const GIT_ENV = new Set(['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_DIFF_OPTS', 'GIT_EXTERNAL_DIFF',
+  'GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS']);
 
 // Runs git without a shell. A non-zero exit is returned; git missing or killed is an error.
 function git(repo, args) {
@@ -227,7 +228,7 @@ function fileAt(repo, commit, file) {
 // compared, not a path in two commits, so no attribute, rename setting or path prefix applies; the options switch off
 // the rest of a user's config.
 function hunksBetween(repo, old, now) {
-  const diff = git(repo, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-relative', '--text', '-U0', '--inter-hunk-context=0', old.blob, now.blob]);
+  const diff = git(repo, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-relative', '--diff-algorithm=myers', '--text', '-U0', '--inter-hunk-context=0', old.blob, now.blob]);
   if (diff.status !== 0) throw new CliError(`git diff failed: ${diff.err}`);
   // Split at \n only, as git does: a lone CR is part of a line.
   return diff.out.toString('latin1').split('\n').flatMap((line) => {
@@ -380,7 +381,8 @@ const heading = (item, n) => `${n}. ${plain(item.title)}: ${item.risk.toUpperCas
 const place = (code) => `${codeSpan(`${code.file}:${code.lines}`)}${code.method ? ` in ${codeSpan(code.method.replace(/\s+/g, ' ').trim())}` : ''}`;
 const listOf = (title, entries) => (entries?.length ? [`### ${title}\n\n${entries.map((e) => `- ${plain(e)}`).join('\n')}`] : []);
 
-function fullItem(item, n, codeKeys) {
+// Prints the code in codeKeys; with onlyOne, the old code only where there is no new code, so a removed guard still shows.
+function fullItem(item, n, codeKeys, onlyOne = false) {
   const parts = [
     `### ${heading(item, n)}`,
     `**Why this risk:** ${plain(item.why)}`,
@@ -390,7 +392,7 @@ function fullItem(item, n, codeKeys) {
   for (const code of item.code) {
     parts.push(place(code));
     for (const key of codeKeys) {
-      if (code[key] !== undefined) parts.push(`${key === 'before' ? 'Before:' : 'After:'}\n\n${codeBlock(code[key])}`);
+      if (code[key] !== undefined && !(onlyOne && key === 'before' && code.after !== undefined)) parts.push(`${key === 'before' ? 'Before:' : 'After:'}\n\n${codeBlock(code[key])}`);
     }
   }
   if (item.tests?.length) parts.push(`**Tests:** ${item.tests.map(codeSpan).join(', ')}`);
@@ -422,7 +424,7 @@ export function renderReport(report, format = 'chat', undescribed = []) {
   if (format === 'chat') return page(sorted.map(({ item, n }) => fullItem(item, n, ['before', 'after'])));
 
   const compact = ({ withCode, lowTitlesOnly }) => {
-    const items = sorted.filter(({ item }) => item.risk !== 'low').map(({ item, n }) => fullItem(item, n, withCode && item.risk === 'high' ? ['after'] : []));
+    const items = sorted.filter(({ item }) => item.risk !== 'low').map(({ item, n }) => fullItem(item, n, withCode && item.risk === 'high' ? ['before', 'after'] : [], true));
     const low = sorted.filter(({ item }) => item.risk === 'low').map(({ item, n }) => shortItem(item, n, lowTitlesOnly));
     return page(low.length ? [...items, low.join('\n')] : items);
   };
@@ -472,7 +474,7 @@ function writeToBoard({ cli, port }, session, report, { env, timeoutMs }) {
     };
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
-      settle(`timed out after ${timeoutMs / 1000}s`);
+      settle(`timed out after ${timeoutMs / 1000}s; look at the session before trying again, since the report may be there`);
     }, timeoutMs);
     const ended = (code, signal) => settle(code === 0 ? null : oneLine(stderr) || `exit ${code ?? signal}`);
     child.stderr.on('data', (chunk) => { stderr += chunk.toString('utf8'); });

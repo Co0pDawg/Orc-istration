@@ -83,7 +83,7 @@ Follow the repo's PR guidelines (its rulebook or documentation map names them) f
 8. **ASCII punctuation only:** no em or en dashes, curly quotes or ellipsis characters; use ` - `, straight quotes and `...`. Write it right the first time: a description is visible from the moment the PR exists. In the report part, reword the JSON; only code copied from a file, or a file name, may keep such a character.
 9. End with any line the rulebook requires on every PR description.
 
-Write it to `<scratch>/pr-<branch-slug>.md` and print it in full. Check the budget and scan for non-ASCII characters with `node <checkout>/tools/orc.mjs text-check <file> --max-bytes 4000 --ascii`, and the word limit with `text-check <file> --max-words 399` on a scratch copy without the report part (with no report part, on the same file): it prints the word and byte counts, then one `non-ascii: <line>: <text>` line per offending line, and exits 1 when the text is over budget or holds one. That exit is expected when every line it lists is code or a file name in the report part and the text is within budget. Regenerate the offending sentence rather than find-and-replacing in the file (a blind dash replace leaves doubled spaces).
+Write it to `<scratch>/pr-<branch-slug>.md` and print it in full. Check the budget and scan for non-ASCII characters with `node <checkout>/tools/orc.mjs text-check <file> --max-bytes 4000 --ascii`, and the word limit with `text-check <file> --max-words 399` on a scratch copy without the report part (with no report part, on the same file): it prints the word and byte counts, then one `non-ascii: <line>: <text>` line per offending line, and exits 1 when the text is over budget or holds one. That exit is expected when every line it lists is code or a file name in the report part, or the footer the rulebook asks for, and the text is within budget. Regenerate the offending sentence rather than find-and-replacing in the file (a blind dash replace leaves doubled spaces).
 
 ## Step 6 - Create the draft PR
 
@@ -112,7 +112,7 @@ Never `git add`, commit or push in this workflow. If `pr-create` fails because t
 5. Never claim verification you did not perform; the report's Checked list says what was run.
 6. Never invent a *Why*; ask.
 7. Never sign in for the developer.
-8. Generated files go in the scratch folder, by absolute path.
+8. Generated files go in the scratch folder, by absolute path, except the change report's JSON (`orchestration/change-report.md` says where).
 9. Never assume the target branch; resolve it (Step 2) and name it in the summary.
 10. Never write a negative Note (the report's Not run list is not a Note).
 11. "Not enough context, asking" is a valid outcome.
