@@ -11,15 +11,15 @@ Why it is separate: a normal sprint starts from an empty folder and is judged on
 | Discover, Grill the brief | Baseline, then Map and rank (below) |
 | Slices and ACs | Bugs, worked one at a time in ranked order. Use the ticket's id, else `BUG-1`, `BUG-2` |
 | The Timebox table | The clock below |
-| The theme copy and the story page | Skipped |
-| `REQUIREMENTS.md`, `WALKTHROUGH.md`, the sprint report | One `NOTES.md` (below) |
-| `sprint-events.json` | Skipped: its readers are the sprint report and the story page. The reviews and corrections go in `NOTES.md` |
+| The theme copy | Skipped |
+| `REQUIREMENTS.md`, `WALKTHROUGH.md`, the sprint report | One `NOTES.md` (below); the story page stays an option: run `make-story.mjs` after `finish`, with `--events`, `--meta` and `--out` all naming full paths in the record folder, never in the repo |
+| The sprint record (`sprint-log.mjs`) | Kept outside the repo, because that belongs to someone else: in `.orc/sprints/<yyyy-mm-dd>-<repo>` under the home folder. Start it with `--kind bug-hunt`, and pass `--dir` with that folder's full path (not `~`) on every command. One `item` per bug (stages: `Reproduce, Cause, Fix, Review`; `--cut --note` for parked or declined bugs); catches as `correction` events; `tests` after baseline and final runs; `finish` at T-5 |
 | The polish ladder | "Time left over" below |
 | The Walkthrough section, its timing included | The walkthrough under "NOTES.md" below. Only "check that it landed" carries over |
 | No full-suite run until the end, and only under 2 minutes | One at the baseline and one before the freeze, whatever the suite takes, as long as it fits the marks |
 | The Finish report | "Report" below |
 
-The repo belongs to someone else. Follow its conventions for code, tests and commits. Add only what a fix needs, its tests, an approved test framework and `NOTES.md`; none of the sprint's own files. When it already has a `NOTES.md`, ask for another name.
+The repo belongs to someone else. Follow its conventions for code, tests and commits. Add only what a fix needs, its tests, an approved test framework and `NOTES.md`; keep `sprint-log.mjs` output outside the repo (under `~/.orc/sprints/`). When it already has a `NOTES.md`, ask for another name.
 
 ## The clock
 
