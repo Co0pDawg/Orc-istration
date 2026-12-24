@@ -56,6 +56,15 @@ export function resolveExecutable(name, toolId, env = process.env, { binaries = 
   return { command: name, pre: [], source: 'PATH', missing: true, shim };
 }
 
+// The first line of `text` that says something, shortened to fit a message, or null.
+export function firstLine(text) {
+  const line = (text ?? '').split('\n').map((l) => l.trim()).find(Boolean);
+  return line ? (line.length > 160 ? `${line.slice(0, 157)}...` : line) : null;
+}
+
+// The tool this process runs inside, by the environment variable its adapter names (`sessionEnv`), or null.
+export const sessionTool = (adapters, env = process.env) => adapters.find((a) => a.sessionEnv && env[a.sessionEnv]?.trim())?.id ?? null;
+
 // Why a planned tool cannot run, or null: no headless recipe, no model for the role's tier, settings of the user's it
 // must honour and cannot read (`refused`), or no executable.
 export function unavailable(plan) {
@@ -103,7 +112,7 @@ export function dispatchPlan(adapter, role, models, briefText, env = process.env
   const tierModel = tierSettings(models, adapter.id, role.tier, role.effort);
   if (model) tierModel.model = model;
   if (!tierModel.model) return { error: `no ${role.tier} model for ${adapter.id} in the models files (models.json, ~/.orc/models.json, models.local.json)` };
-  const own = typeof adapter.headlessSettings === 'function' ? adapter.headlessSettings(briefText, home) : null;
+  const own = typeof adapter.headlessSettings === 'function' ? adapter.headlessSettings(briefText, home, { env }) : null;
   const settings = own && !own.error ? { file: path.join(os.tmpdir(), `orc-${adapter.id}-${randomBytes(6).toString('hex')}`, 'settings.json'), forRun: own.forRun } : null;
   const spec = adapter.headless(role, tierModel, briefText, ...(settings ? [{ settingsFile: settings.file }] : []));
   const exe = resolveExecutable(spec.command, adapter.id, env, { binaries, configFile });
@@ -125,8 +134,7 @@ export const RESULT_TAIL_BYTES = 256 * 1024;
 export function headlessFailure(toolId, result) {
   if (!result) return null;
   if (!result.ok) {
-    const first = `${result.response ?? ''}\n${result.error ?? ''}`.split('\n').map((l) => l.trim()).find(Boolean);
-    const reason = first ? (first.length > 160 ? `${first.slice(0, 157)}...` : first) : 'no response';
+    const reason = firstLine(`${result.response ?? ''}\n${result.error ?? ''}`) ?? 'no response';
     return `dispatch: ${toolId} reported ${result.status}: ${reason}${result.denied?.length ? `; denied: ${result.denied.join(', ')}` : ''}`;
   }
   if (!(result.response ?? '').trim() && result.denied?.length) return `dispatch: ${toolId} ended with a denied permission (${result.denied.join(', ')}) and no report`;
@@ -268,9 +276,10 @@ export function stillRunning(proc, { platform = process.platform, list = listPro
 // Both streams are passed through unchanged while their last RESULT_TAIL_BYTES are kept. When the adapter can read its
 // result object (headlessResult), a run that ends with one saying it did no work exits 1 with one stderr line. A timeout
 // or signal code always wins, and output with no result object keeps the process exit code.
-// `ended`, when given, is filled with how the run ended ({timedOut, signalled, startFailed, outcome, denied, proc}, and
-// `result`, the adapter's reading of the result object when it has one; `proc` is for stillRunning), so a caller can tell a
-// tool's own exit code from orc's 124, 127 and 128+signal.
+// `ended`, when given, is filled with how the run ended ({timedOut, signalled, startFailed, settingsFailed, outcome, denied,
+// proc}, and `result`, the adapter's reading of the result object when it has one; `proc` is for stillRunning;
+// `settingsFailed` says that the run settings could not be written, so nothing started), so a caller can tell a tool's own
+// exit code from orc's 124, 127 and 128+signal.
 export async function runDispatch(plan, { timeoutSec, err = console.error, env = process.env, out = process.stdout, errOut = process.stderr, ended = null, cwd = process.cwd() } = {}) {
   const tee = { out, bytes: RESULT_TAIL_BYTES, broken: false };
   const teeErr = { out: errOut, bytes: RESULT_TAIL_BYTES, broken: false };
@@ -286,7 +295,7 @@ export async function runDispatch(plan, { timeoutSec, err = console.error, env =
         fs.writeFileSync(plan.settings.file, JSON.stringify(run.settings, null, 2), { mode: 0o600, flag: 'wx' });
       } catch (e) {
         err(`dispatch: cannot write the run settings ${plan.settings.file} (${e.code ?? e.message}), so ${plan.toolId} was not started`);
-        r = { code: 127, startFailed: true };
+        r = { code: 127, startFailed: true, settingsFailed: true };
       }
     }
     r ??= await runTool(plan, { timeoutSec, err, env: { ...env, ORC_HEADLESS: '1' }, tee, teeErr });
@@ -318,7 +327,7 @@ export async function runDispatch(plan, { timeoutSec, err = console.error, env =
   const denied = result?.denied ?? [];
   if (ended) {
     const outcome = runOutcome({ code, timedOut: r.timedOut, signalled: r.signalled, result, hasResult: reads, stdoutTail: r.tail, stderrTail: r.errTail });
-    Object.assign(ended, { timedOut: Boolean(r.timedOut), signalled: r.signalled ?? null, startFailed: Boolean(r.startFailed), outcome, denied, proc: r.proc ?? null, ...(reads ? { result } : {}) });
+    Object.assign(ended, { timedOut: Boolean(r.timedOut), signalled: r.signalled ?? null, startFailed: Boolean(r.startFailed), settingsFailed: Boolean(r.settingsFailed), outcome, denied, proc: r.proc ?? null, ...(reads ? { result } : {}) });
   }
   if (failure) err(failure);
   else if (denied.length && !r.timedOut && !r.signalled) err(`dispatch: ${plan.toolId} was denied ${denied.join(', ')}, which can end a run early: check that the report is complete`);

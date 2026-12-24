@@ -17,7 +17,7 @@ import { runStackCheck, formatProblem, stackCheckNext, STACKCHECK_USAGE, PR_LIST
 import { prSize } from './lib/prsize.mjs';
 import { textCheck } from './lib/textcheck.mjs';
 import { pollUntil } from './lib/poll.mjs';
-import { runGate, treeState, treeChanges } from './lib/gate.mjs';
+import { runGate, treeState, treeChanges, gitTop, nativePath, realish } from './lib/gate.mjs';
 import { readQuota, quotaLine } from './lib/quota.mjs';
 import { checkCostLog, costlog, readBoardExport, sessionWindow } from './lib/costlog.mjs';
 import { calibrationReport, DEFAULT_MIN_PRECISION } from './lib/calibration.mjs';
@@ -26,7 +26,7 @@ import { listCases, scoreReport } from './lib/corpus.mjs';
 import { listBenchCases, runBench, loadBenchResults, benchReport, BENCH_USAGE } from './lib/bench.mjs';
 import { runQueue, QUEUE_USAGE } from './lib/queue.mjs';
 import { capture, loadRuns, metricsReport, orcDir, findTranscript, DEFAULT_PRICES } from './lib/metrics.mjs';
-import { dispatchPlan, runDispatch, formatCommand, formatSettings, argvProblem, binEnv, chooseTool, unavailable, stillRunning } from './lib/dispatch.mjs';
+import { dispatchPlan, runDispatch, formatCommand, formatSettings, argvProblem, binEnv, chooseTool, unavailable, stillRunning, sessionTool } from './lib/dispatch.mjs';
 import { orcaDisplayCommand, resolveOrcaExecutable, orcaPlan, startOrcaWorker } from './lib/orca.mjs';
 import { mergeHooks, formatLike, readSettings, writeSettings, ANTIGRAVITY_GUARD_KEY, antigravityGuardPath, antigravityGuardScript, setAntigravityGuard, removeAntigravityGuard } from './lib/hooks.mjs';
 import { KIT_HOOK_SCRIPTS, KIT_PROCEDURES, KIT_NOTES, KNOWN_STACKS, presetRules, detectStacks, kitHookExample, planKitSettings, removeKitSettings, kitRecordProblem, guardStatus } from './lib/sprintkit.mjs';
@@ -966,9 +966,7 @@ function briefRouting(repo, adapters, role, briefText, briefArg, fromOpt, io, en
   (cfg.warnings ?? []).forEach((w) => io.err(`WARN ${w}`));
   if (!cfg.config?.routing || !Object.hasOwn(cfg.config.routing, role.name)) return null;
   const chain = routeChain(cfg.config, role.name);
-  const from = fromOpt
-    ?? adapters.find((a) => a.sessionEnv && typeof env[a.sessionEnv] === 'string' && env[a.sessionEnv].trim() !== '')?.id
-    ?? null;
+  const from = fromOpt ?? sessionTool(adapters, env);
   if (!from) return { from: null, chain, brief: briefPath };
   if (chain[0] === from) return { from, chain, pick: from, skipped: [], brief: briefPath };
   let models = null;
@@ -1003,7 +1001,7 @@ const gateNext = (r) => {
   if (/tree changed/.test(r.line)) return 'the test run itself changed the tree: find what wrote to it, and send that to the same builder before any refuter';
   return 'send this output to the same builder, not to a refuter';
 };
-const runFailure = (ended) => (ended.startFailed ? 'could not start' : ended.outcome === 'quota' ? 'stopped on its quota' : `was denied ${ended.denied.join(', ')}`);
+const runFailure = (ended) => (ended.settingsFailed ? 'could not start (its run settings could not be written)' : ended.startFailed ? 'could not start' : ended.outcome === 'quota' ? 'stopped on its quota' : `was denied ${ended.denied.join(', ')}`);
 // Only these failures leave the work for another tool to do: a timeout, a signal or any other failure may have a cause
 // that the next tool meets too, or an agent that still holds the tree.
 const canMoveOn = (ended) => ended.startFailed || ended.outcome === 'quota' || ended.outcome === 'denied';
@@ -1017,10 +1015,27 @@ const sameTreeNext = (toolId, ended, tree) =>
 // Two writers in one tree lose work, so a process of the first run that is alive, or may be, stops the chain.
 const stillRunningNext = (toolId, ended, running, tree) =>
   `${toolId} ${runFailure(ended)}${tree.changed ? ` after ${changedText(tree)}` : ''}, but ${running}: start nothing in this tree until you have proved they are not its processes or have ended; then check the tree, and ${tree.changed ? 'dispatch a verify-and-finish brief on it' : 'dispatch the same brief again'}`;
+// The folder on the brief's own `Worktree:` line, or null; a line quoted with `>` or in a code fence is a carried report's.
+function briefWorktree(briefText) {
+  let fenced = false;
+  for (const l of briefText.replace(/\r\n?/g, '\n').split('\n')) {
+    if (/^\s*```/.test(l)) fenced = !fenced;
+    const named = fenced ? null : /^\s*(?:[-*]\s+)?Worktree: `?(\S.*?)`? on `?[^\s`]+`? @ /.exec(l)?.[1];
+    if (named) return nativePath(named);
+  }
+  return null;
+}
+// A headless run works in the folder it starts in, whatever the brief says. A network path is not looked up.
+function wrongFolder(briefText, cwd) {
+  const named = briefWorktree(briefText);
+  if (!named || !path.isAbsolute(named) || /^[\\/]{2}/.test(named) || !fs.existsSync(named)) return null;
+  const top = gitTop(cwd) ?? cwd;
+  return realish(named) === realish(top) ? null : `the brief's Worktree is ${named}, but this run works in ${top}`;
+}
 // The loop's own dispatches retry only once the cause changed (rulebook, Test runs). Two procedures never retry: a
 // routed review-* agent falls back in-session (review/PROCEDURE.md), and the second reviewer is recorded as not run
 // (orchestration/wrap-up.md). A refuter dispatch may be the loop's refuter or the second reviewer, so its lines name both.
-const dispatchNext = (code, role, { timedOut = false, signalled = null, startFailed = false, binVar = 'ORC_TOOL_BIN_<TOOL>' } = {}) => {
+const dispatchNext = (code, role, { timedOut = false, signalled = null, startFailed = false, settingsFailed = false, binVar = 'ORC_TOOL_BIN_<TOOL>' } = {}) => {
   const isReview = /^review-/.test(role ?? '');
   const noRetry = isReview
     ? 'do not retry: run this role in-session and note `<role> ran in-session: <tool> failed (<reason>)` (review/PROCEDURE.md)'
@@ -1034,6 +1049,7 @@ const dispatchNext = (code, role, { timedOut = false, signalled = null, startFai
   }
   if (noRetry) return `the run ${timedOut ? 'timed out' : startFailed ? 'could not start' : signalled ? 'was stopped by a signal' : 'failed'}: ${noRetry}`;
   if (timedOut) return `the run timed out: it may have left changes or may still hold the tree, so check the tree before dispatching again; retry only once the cause changed (rulebook, Test runs)${secondReview}`;
+  if (settingsFailed) return `the run settings could not be written, so nothing started: make the temp folder (TEMP or TMPDIR) writable, then dispatch again${secondReview}`;
   if (startFailed) return `the tool could not start: fix its executable (${binVar}, or binaries in config.json) before retrying${secondReview}`;
   if (signalled) return `the run was stopped by ${signalled}: it may still hold the tree, so prove it stopped and check the tree before dispatching again${secondReview}`;
   return `the run failed: retry only once its cause changed; the same failure twice goes to the user${secondReview}`;
@@ -2418,6 +2434,7 @@ export async function main(argv, io = { out: console.log, err: console.error, st
     let role;
     let chain;
     let planOf;
+    let inSession;
     try {
       if (opt.tier !== undefined && !['low', 'mid', 'high'].includes(opt.tier)) return fail(`--tier must be low, mid or high, got ${opt.tier}`);
       if (opt.tier && opt.model) return fail('pass --tier or --model, not both');
@@ -2425,6 +2442,9 @@ export async function main(argv, io = { out: console.log, err: console.error, st
       role = opt.tier ? { ...known, tier: opt.tier } : known;
       if (viaOrca && role.name !== 'builder') return fail('dispatch --via orca runs the builder role only (issue 64)');
       const adapters = await loadAdapters(repo);
+      // A Claude Code session dispatches its own roles: a headless Claude Code run cannot get its edits approved. Only an
+      // explicit --tool claude-code starts one from inside a session.
+      inSession = opt.tool ? null : sessionTool(adapters);
       if (opt.tool && opt.prefer) return fail('pass --tool or --prefer, not both (--tool has no fallback)');
       if (opt.tool) {
         const adapter = adapters.find((a) => a.id === opt.tool);
@@ -2511,10 +2531,9 @@ export async function main(argv, io = { out: console.log, err: console.error, st
       warnAgent();
       return startOrcaWorker(plan, { out: io.out, err: io.err });
     }
-    // A Claude Code session dispatches its own roles: a headless Claude Code run cannot get its edits approved. Only an
-    // explicit --tool claude-code starts one from inside a session.
-    const inSession = !opt.tool && process.env.CLAUDE_CODE_SESSION_ID?.trim() ? 'claude-code' : null;
     const cwd = process.cwd();
+    const elsewhere = wrongFolder(briefText, cwd);
+    if (elsewhere) io.err(`WARN dispatch: ${elsewhere}`);
     const quotaOf = (p) => planQuota(p, process.env);
     let rest = chain;
     let last = null; // the run that failed before this one: {toolId, ended, code}
@@ -2557,7 +2576,7 @@ export async function main(argv, io = { out: console.log, err: console.error, st
       if (plan.refused ?? plan.exe.reason) return fail(`cannot run ${plan.toolId}: ${plan.refused ?? plan.exe.reason}`);
       if (plan.exe.missing) return fail(`cannot run ${plan.command}: not found${plan.exe.shim ? ' (only a .cmd/.bat shim)' : ''}; set ${binEnv(plan.toolId)} to its full path`);
       const writes = role.access !== 'read-only';
-      const before = writes ? treeState(cwd) : null;
+      const before = treeState(cwd);
       const ended = {};
       const started = Date.now();
       const code = await runDispatch(plan, { timeoutSec, err: io.err, ended, cwd });
@@ -2599,6 +2618,11 @@ export async function main(argv, io = { out: console.log, err: console.error, st
               return code;
             }
           }
+        }
+        // A read-only role goes on all the same, but what it left is in the tree the next run reads.
+        if (!writes && before && !ended.startFailed) {
+          const tree = treeChanges(before, treeState(cwd));
+          if (tree.changed) io.err(`WARN dispatch: ${plan.toolId} ${runFailure(ended)} after ${changedText(tree)}, though a ${role.name} only reads: check what it left`);
         }
         if (rest.length) {
           last = { toolId: plan.toolId, ended, code };

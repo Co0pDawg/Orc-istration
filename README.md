@@ -158,7 +158,7 @@ For a timeboxed build, such as a live AI-assisted interview exercise, ask for "a
 - **[Opt-in Light-tier auto-merge](docs/cli.md#method-tooling):** `orc automerge` is opt-in and off by default (`autoMerge` in `~/.orc/config.json`), merges tests-and-docs changes only once CI is green and the PR is mergeable, and caps itself to a trial of 10 merges logged in `~/.orc/log/automerge.md`.
 - **[Stacked PR check](docs/cli.md#method-tooling):** `orc stack-check` scans pull requests through `gh` for commits stranded on a dead base branch, open PRs that need retargeting onto the branch their base went to, and open stacked PRs.
 - **[The cost log](docs/method.md#the-cost-log) and [the anomaly log](docs/method.md#the-anomaly-log):** one record per task with a row per dispatch (`orc stats` compiles them, with the board and the review panel's logs, into run statistics). `orc costlog` drafts it with every agent's tokens, model and time and the orchestrator's share of the cost, read from the session transcript and from a ledger of the runs `orc dispatch` made on other tools; `orc costlog check` finds what a finished log leaves out. The anomaly log is one line per oddity that is promoted only when it repeats: to a deny rule, hook or CI check when a tool can enforce it, otherwise to a rule.
-- **[The CLI](docs/cli.md):** every command is `node tools/orc.mjs <command>` (written `orc` above), and `help` lists them.
+- **[The CLI](docs/cli.md):** every command is `node tools/orc.mjs <command>` (written `orc` above), and `help` lists them. `orc quota` shows what is left of each tool's usage quota, and `orc doctor` checks this machine's setup.
 
 ### The git guard
 

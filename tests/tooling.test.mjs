@@ -55,7 +55,9 @@ function isolated(argv, extraEnv = {}) {
   const fakeHome = tempDir('fakehome');
   const base = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome };
   const env = argv[0] === 'dispatch' || argv[0] === 'brief' ? agentFree(base, extraEnv) : { ...base, ...extraEnv };
-  const r = spawnSync(process.execPath, [ORC, ...argv], { env, encoding: 'utf8', timeout: 60000 });
+  // PATH holds no git either, so a dispatch runs outside any repo: in one, it would warn that git cannot be read.
+  const cwd = argv[0] === 'dispatch' ? tempDir('cwd') : undefined;
+  const r = spawnSync(process.execPath, [ORC, ...argv], { env, cwd, encoding: 'utf8', timeout: 60000 });
   assert.deepEqual(fs.readdirSync(fakeHome), [], 'scratch home stays empty');
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
@@ -68,7 +70,7 @@ function isolatedAsync(argv, extraEnv = {}, killMs = 20000) {
   const env = argv[0] === 'dispatch' || argv[0] === 'brief' ? agentFree(base, extraEnv) : { ...base, ...extraEnv };
   const t0 = Date.now();
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [ORC, ...argv], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [ORC, ...argv], { env, cwd: tempDir('cwd'), stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     let err = '';
     child.stdout.setEncoding('utf8').on('data', (c) => (out += c));
@@ -1040,7 +1042,7 @@ test('dispatch antigravity: a reader that closes early stops the pass-through, n
   fs.writeFileSync(outFile, `${AGY_ERROR}\n`);
   const fakeHome = tempDir('fakehome');
   const env = agentFree({ ...process.env, HOME: fakeHome, USERPROFILE: fakeHome }, { ORC_TOOL_BIN_ANTIGRAVITY: resultStub(dir), STUB_STDOUT_FILE: outFile, STUB_PAD: String(2 * 1024 * 1024) });
-  const child = spawn(process.execPath, [ORC, 'dispatch', '--tool', 'antigravity', '--role', 'scout', '--brief', briefFile()], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [ORC, 'dispatch', '--tool', 'antigravity', '--role', 'scout', '--brief', briefFile()], { env, cwd: tempDir('cwd'), stdio: ['ignore', 'pipe', 'pipe'] });
   let read = 0;
   let stderr = '';
   child.stderr.on('data', (c) => (stderr += c));
@@ -1067,6 +1069,10 @@ test('antigravity headlessResult reads the last result object; null when there i
   assert.deepStrictEqual(agy.headlessResult(`${AGY_ERROR}\n${AGY_OK}\n`).status, 'SUCCESS');
   const nested = JSON.stringify({ status: 'SUCCESS', response: 'saw\n{"status":"ERROR","response":""}\nand {"status":"ERROR"} in a log', usage: { inner: { status: 'ERROR' } } }, null, 2);
   assert.deepStrictEqual(agy.headlessResult(`${nested}\n`), { ok: true, status: 'SUCCESS', response: 'saw\n{"status":"ERROR","response":""}\nand {"status":"ERROR"} in a log', error: '', denied: [], tokens: null });
+  // The error is text, or an object with a message; a message that is no text is left out.
+  for (const [error, text] of [['quota', 'quota'], [{ message: 'quota', code: 429 }, 'quota'], [{ message: { code: 429 } }, ''], [{}, '']]) {
+    assert.strictEqual(agy.headlessResult(JSON.stringify({ status: 'ERROR', error })).error, text, JSON.stringify(error));
+  }
   for (const none of ['', 'plain text\n', '{"status": cut off', '[1,2]', '{"no_status":true}', AGY_ERROR.slice(10)]) {
     assert.strictEqual(agy.headlessResult(none), null, JSON.stringify(none));
   }

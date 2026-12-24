@@ -50,7 +50,10 @@ export function treeHashes(top) {
       batch.push(files[i]);
       len += files[i].length + 1;
     }
-    parts.push(git(top, ['hash-object', '--', ...batch]).stdout);
+    const hashed = git(top, ['hash-object', '--', ...batch]);
+    // git stops at the first file it cannot read, so the rest of the batch would go unseen.
+    if (hashed.status !== 0) throw new Error(`git hash-object failed: ${hashed.stderr.toString('utf8').trim()}`);
+    parts.push(hashed.stdout);
   }
   return { status: hashObject(top, status.stdout), change: hashObject(top, Buffer.concat(parts)) };
 }
@@ -98,8 +101,9 @@ export function treeState(dir) {
 export function treeChanges(before, after) {
   if (!before || !after) return { changed: true, files: [], refs: [] };
   const refs = Object.keys(after.refs).filter((r) => before.refs[r] !== after.refs[r]);
-  if (!refs.length && before.status === after.status && before.change === after.change) return { changed: false, files: [], refs };
   const names = new Set([...before.files.keys(), ...after.files.keys()].filter((f) => before.files.get(f) !== after.files.get(f)));
+  // The files are compared too: a change of line endings alone can leave both hashes as they were.
+  if (!refs.length && !names.size && before.status === after.status && before.change === after.change) return { changed: false, files: [], refs };
   const [from, to] = [before.refs.HEAD, after.refs.HEAD];
   const committed = from && to && from !== to ? git(after.top, ['diff', '--name-only', '-z', from, to]).stdout.toString('utf8').split('\0').filter(Boolean) : [];
   committed.forEach((f) => names.add(f));
@@ -127,6 +131,9 @@ export function realish(p) {
   const full = path.join(real, ...rest);
   return process.platform === 'win32' ? full.toLowerCase() : full;
 }
+
+// Git Bash writes `C:/x` as `/c/x`, which no Windows program reads that way.
+export const nativePath = (p) => (process.platform === 'win32' ? p.replace(/^\/([A-Za-z])(?=\/)/, (_, drive) => `${drive.toUpperCase()}:`) : p);
 
 export function inside(top, p) {
   const rel = path.relative(realish(top), realish(p));
@@ -192,13 +199,14 @@ export function resolveCommand(name, { cwd, env = process.env, platform = proces
 }
 
 // Says which file the gate is about to run, and warns when another of that name is on PATH: a bare `lua` can be an old
-// interpreter that fails tests the right one passes. It only informs, so it never fails the gate.
+// interpreter that fails tests the right one passes. A shell line that starts with anything but a program found on PATH
+// (`cd`, `X=y`) gets a line saying that this is not known. It only informs, so it never fails the gate.
 function reportCommand({ command, shellLine, cwd, env, platform, err }) {
   try {
     const word = shellLine === null ? command : /^\s*(?:"([^"]+)"|'([^']+)'|([^\s"'&|<>;()]+))/.exec(shellLine)?.slice(1).find(Boolean);
-    if (!word || (shellLine !== null && SHELL_WORDS.has(word.toLowerCase()))) return;
-    const { file, others } = resolveCommand(word, { cwd, env, platform, shell: shellLine !== null });
+    const { file, others } = !word || (shellLine !== null && SHELL_WORDS.has(word.toLowerCase())) ? { file: null, others: [] } : resolveCommand(word, { cwd, env, platform, shell: shellLine !== null });
     if (file) err(`gate: ${word} -> ${file}`);
+    else if (shellLine !== null) err(`gate: cannot tell which interpreter this line runs: it starts with ${word ? `"${word}", which the shell runs itself or PATH does not hold` : 'no program name'}`);
     if (file && others.length) err(`WARN gate: PATH also holds ${others.join(', ')}; name the full path if ${word} should be another one`);
   } catch {
     // information only

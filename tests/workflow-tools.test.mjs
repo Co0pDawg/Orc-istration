@@ -516,6 +516,18 @@ test('gate CLI: a command that exits 0 but changes the tree FAILs with exit 1, a
   assert.strictEqual(s[3], s[4], 'the change hash does not');
 });
 
+test('gate CLI: no PASS when git cannot hash a file of the tree', async () => {
+  const dir = gateRepo();
+  // git lists an untracked repo as one name and cannot hash it.
+  fs.mkdirSync(path.join(dir, 'inner'));
+  git(path.join(dir, 'inner'), 'init', '-q');
+  git(path.join(dir, 'inner'), 'commit', '-q', '--allow-empty', '-m', 'x');
+  const r = await run(['gate', '--dir', dir, '--', process.execPath, '-e', '']);
+  assert.strictEqual(r.code, 1);
+  assert.strictEqual(r.out, '');
+  assert.match(r.err, /^gate: git hash-object failed: .*inner/m);
+});
+
 test('gate CLI: --timeout kills the command and FAILs with 124', async () => {
   const dir = gateRepo();
   const out = path.join(tempDir('gate-log'), 'run.log');
@@ -565,7 +577,7 @@ test('gate names the file it runs and warns when PATH holds another of that name
     for (const [first, second] of [[one, two], [two, one]]) {
       process.env.PATH = [first.dir, first.dir, second.dir, saved].join(path.delimiter);
       const direct = spawnSync(first.file, { encoding: 'utf8' }).stdout;
-      for (const argv of [['--', 'orcprobe'], ['--shell', 'orcprobe && exit 0']]) {
+      for (const argv of [['--', 'orcprobe'], ['--shell', 'orcprobe && exit 0'], ['--shell', '"orcprobe" && exit 0']]) {
         const r = await gate(...argv);
         assert.strictEqual(r.code, 0, r.err);
         assert.strictEqual(r.err.split('\n')[0].toLowerCase(), `gate: orcprobe -> ${first.file}`.toLowerCase());
@@ -574,7 +586,11 @@ test('gate names the file it runs and warns when PATH holds another of that name
       }
       // A full path names one file, and a word the shell runs itself is no file.
       assert.doesNotMatch((await gate('--', first.file)).err, /WARN/);
-      assert.doesNotMatch((await gate('--shell', 'echo orcprobe')).err, /->|WARN/);
+      for (const [line, said] of [['echo orcprobe', 'it starts with "echo", which the shell runs itself or PATH does not hold'], ['X=y orcprobe', 'it starts with "X=y", which the shell runs itself or PATH does not hold'], ['(orcprobe)', 'it starts with no program name']]) {
+        const { err } = await gate('--shell', line);
+        assert.doesNotMatch(err, /->|WARN/);
+        assert.strictEqual(err.split('\n').filter((l) => l === `gate: cannot tell which interpreter this line runs: ${said}`).length, 1, err);
+      }
     }
   } finally {
     process.env.PATH = saved;

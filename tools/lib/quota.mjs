@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { firstLine } from './dispatch.mjs';
 
 export const QUOTA_TIMEOUT_MS = 10000;
 // A window is low when less than this percentage is left; a window of another length is shown, never judged.
@@ -13,6 +14,9 @@ const TITLE = { '5h': '5-hour', weekly: 'weekly' };
 // Codex: how many of the newest session files are read, and how much of each one's end.
 const CODEX_FILES = 5;
 const CODEX_TAIL_BYTES = 1024 * 1024;
+
+// Every field of a bucket in `agy usage --json` (agy 1.6.3).
+const BUCKET_FIELDS = ['id', 'name', 'description', 'window', 'remaining_fraction', 'reset_time'];
 
 const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const unknown = (reason, windows = []) => ({ state: 'unknown', windows, reason });
@@ -45,27 +49,32 @@ export function quotaLine(toolId, model, q, now = Date.now()) {
 
 function antigravityQuota({ model, exe, env, now, timeoutMs }) {
   if (!model) return unknown('no model named, and each model group has its own quota');
-  if (!exe || exe.missing || exe.unusable) return unknown('agy not found');
-  const r = spawnSync(exe.command, [...exe.pre, 'usage', '--json'], { encoding: 'utf8', env, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024 });
-  if (r.error?.code === 'ETIMEDOUT') return failed(`agy usage gave no answer within ${timeoutMs / 1000} seconds`);
-  if (r.error || r.status !== 0) return failed(`agy usage failed (${r.error?.code ?? `exit ${r.status}`})`);
+  if (!exe || exe.missing || exe.unusable) return unknown(exe?.reason ?? exe?.unusable ?? 'agy not found');
+  const r = spawnSync(exe.command, [...exe.pre, 'usage', '--json'], { encoding: 'utf8', env, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024 });
+  const said = firstLine(r.stderr);
+  const bad = (reason) => failed(said ? `${reason}: ${said}` : reason);
+  if (r.error?.code === 'ETIMEDOUT') return bad(`agy usage gave no answer within ${timeoutMs / 1000} seconds`);
+  if (r.error || r.status !== 0) return bad(`agy usage failed (${r.error?.code ?? `exit ${r.status}`})`);
   let groups;
   try {
     groups = JSON.parse(r.stdout).command.data.groups;
   } catch {
-    return failed('agy usage printed no usage data');
+    return bad('agy usage printed no usage data');
   }
   const prefix = /^gemini/i.test(model) ? 'gemini-' : '3p-';
-  const buckets = (Array.isArray(groups) ? groups : []).flatMap((g) => (Array.isArray(g?.buckets) ? g.buckets : [])).filter((b) => typeof b?.id === 'string' && b.id.startsWith(prefix));
+  const all = (Array.isArray(groups) ? groups : []).flatMap((g) => (Array.isArray(g?.buckets) ? g.buckets : []));
+  // A bucket without the field is spent (below); an answer with none at all, and a field orc does not know, renamed it.
+  if (all.some((b) => Object.keys(b ?? {}).some((k) => !BUCKET_FIELDS.includes(k))) && !all.some((b) => Object.hasOwn(b ?? {}, 'remaining_fraction'))) return bad('agy usage names no remaining_fraction');
+  const buckets = all.filter((b) => typeof b?.id === 'string' && b.id.startsWith(prefix));
   const windows = [];
   for (const b of buckets) {
     const reset = Date.parse(b.reset_time);
     // agy leaves a zero `remaining_fraction` out of its JSON (`omitempty`), so a bucket in use that names none is spent.
     const fraction = Number.isFinite(b.remaining_fraction) ? b.remaining_fraction : b.remaining_fraction === undefined && Number.isFinite(reset) ? 0 : null;
-    if (fraction === null || typeof b.window !== 'string') return failed(`agy usage: bucket ${b.id} cannot be read`);
+    if (fraction === null || typeof b.window !== 'string') return bad(`agy usage: bucket ${b.id} cannot be read`);
     windows.push({ name: b.window, remainingPct: fraction * 100, resetsAt: Number.isFinite(reset) ? new Date(reset).toISOString() : null });
   }
-  return windows.length ? judge(windows, now) : failed(`agy usage lists no ${prefix}* bucket`);
+  return windows.length ? judge(windows, now) : bad(`agy usage lists no ${prefix}* bucket`);
 }
 
 // The .jsonl files below `dir`, newest first. Only names and times are read here, never the files.
@@ -102,6 +111,7 @@ function codexQuota({ env, home, now, timeoutMs }) {
   if (!fs.existsSync(dir)) return unknown('no Codex session on this machine yet');
   const deadline = Date.now() + timeoutMs;
   let newest = null;
+  let unread = false;
   for (const file of newestSessions(dir, deadline)) {
     if (Date.now() > deadline) throw new Error('out of time');
     for (const line of tailOf(file, CODEX_TAIL_BYTES).split('\n')) {
@@ -116,10 +126,12 @@ function codexQuota({ env, home, now, timeoutMs }) {
       const at = Date.parse(o.timestamp);
       // Which window is `primary` is not fixed: the length says which is which. A record with neither is skipped.
       const windows = (isObject(limits) ? [limits.primary, limits.secondary] : []).filter((w) => Number.isFinite(w?.used_percent) && Number.isFinite(w?.window_minutes));
+      // A record whose windows are null has nothing to say; one in any other form is one orc cannot read.
+      if (isObject(limits) && !windows.length && !(('primary' in limits || 'secondary' in limits) && !limits.primary && !limits.secondary)) unread = true;
       if (windows.length && Number.isFinite(at) && (!newest || at >= newest.at)) newest = { at, windows };
     }
   }
-  if (!newest) return unknown('no rate limits in the newest Codex sessions');
+  if (!newest) return unread ? failed('the newest Codex sessions hold rate limits in a form orc does not know') : unknown('no rate limits in the newest Codex sessions');
   return judge(newest.windows.map((w) => {
     const reset = Number.isFinite(w.resets_at) ? w.resets_at * 1000 : null;
     const over = reset !== null && reset <= now;

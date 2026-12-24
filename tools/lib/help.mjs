@@ -166,7 +166,7 @@ export const HELP = {
     },
   },
   gate: {
-    summary: 'Rerun a test command fresh in a worktree and print one GATE PASS or GATE FAIL line; PASS needs exit 0 and a tree the run left unchanged (the builder role\'s status and change hashes). Stderr names the file the command resolves to, with a WARN when PATH holds others of that name',
+    summary: 'Rerun a test command fresh in a worktree and print one GATE PASS or GATE FAIL line; PASS needs exit 0 and a tree the run left unchanged (the builder role\'s status and change hashes). Stderr names the file the command resolves to, with a WARN when PATH holds others of that name, or says that it cannot tell',
     synopsis: 'gate [--dir <dir>] [--out <file>] [--timeout <seconds>] (-- <command> [args...] | --shell "<command line>")',
     options: {
       '--dir <dir>': 'where the command runs; must be inside a git work tree, whose top folder is hashed (default the current folder)',

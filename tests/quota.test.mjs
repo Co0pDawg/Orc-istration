@@ -9,8 +9,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import antigravity, { scratchPath } from '../adapters/antigravity.mjs';
 import { parseMarchingOrders } from '../tools/lib/brief.mjs';
-import { listProcesses, runDispatch, runOutcome, stillRunning } from '../tools/lib/dispatch.mjs';
-import { treeChanges, treeState } from '../tools/lib/gate.mjs';
+import { dispatchPlan, listProcesses, runDispatch, runOutcome, stillRunning } from '../tools/lib/dispatch.mjs';
+import { treeChanges, treeHashes, treeState } from '../tools/lib/gate.mjs';
 import { clock, quotaLine, readQuota } from '../tools/lib/quota.mjs';
 
 // No test in this file can reach the real home folder, and none reads this machine's ~/.orc.
@@ -45,6 +45,7 @@ test('antigravity quota: the model\'s own group, low under 20% of 5 hours or 5% 
   assert.equal(spent.state, 'low');
   assert.deepEqual(spent.windows.find((w) => w.name === '5h'), { name: '5h', remainingPct: 0, resetsAt: '2099-01-02T03:04:00.000Z' });
   assert.match(spent.reason, /^quota: 5-hour window 0% left, resets Jan [12] at \d{1,2}:\d\d [AP]M$/);
+  assert.equal(state({ gemini5h: 0, geminiWeekly: 0, other5h: 0, otherWeekly: 0 }), 'low', 'every bucket spent');
   assert.deepEqual(Object.keys(agy(printing(agyUsage()))), ['state', 'windows', 'reason']);
 });
 
@@ -56,7 +57,9 @@ test('antigravity quota: an answer that cannot be read is unknown, inside the ti
     [printing('{"command":{"data":{}}}'), /lists no gemini-\* bucket/],
     [printing('null'), /no usage data/],
     [printing(JSON.stringify(broken)), /bucket gemini-5h cannot be read/],
-    [usageStub('process.exit(4)'), /exit 4/],
+    [usageStub('process.exit(4)'), /exit 4\)$/],
+    [usageStub(`console.error('\\n  not signed in: ' + 'x'.repeat(300) + '\\nmore'); process.exit(4)`), /^agy usage failed \(exit 4\): not signed in: x{142}\.\.\.$/],
+    [printing(agyUsage().replaceAll('remaining_fraction', 'fraction_left')), /names no remaining_fraction$/],
     [{ command: path.join(tempDir('gone'), 'agy.exe'), pre: [] }, /ENOENT/],
   ]) {
     const q = agy(exe);
@@ -69,6 +72,8 @@ test('antigravity quota: an answer that cannot be read is unknown, inside the ti
   assert.equal(slow.state, 'unknown');
   assert.match(slow.reason, /no answer within 0\.5 seconds/);
   assert.ok(Date.now() - t0 < 10000);
+  assert.equal(agy({ command: 'agy', pre: [], missing: true, reason: 'C:/x/agy.exe (binaries.antigravity) does not exist' }).reason, 'C:/x/agy.exe (binaries.antigravity) does not exist');
+  assert.equal(agy({ command: 'agy', pre: [], unusable: 'ORC_TOOL_BIN_ANTIGRAVITY names a shim' }).reason, 'ORC_TOOL_BIN_ANTIGRAVITY names a shim');
   // Nothing to read is not a failed read, so nobody is warned.
   for (const toolId of ['claude-code', 'cursor', 'toString']) assert.deepEqual(readQuota({ toolId }), { state: 'unknown', windows: [], reason: `orc cannot read a quota for ${toolId}` });
 });
@@ -100,6 +105,17 @@ test('codex quota: windows are told apart by their length, whichever key holds t
   assert.equal(low.state, 'low');
   assert.match(low.reason, /^quota: 5-hour window 19% left, resets /);
   assert.equal(codex(codexHome({ 'a.jsonl': { lines: [limitsLine(NOW, win(96, 10080), win(0, 300))] } })).state, 'low');
+});
+
+test('codex quota: a window of another length is shown, never judged; an answer in an unknown form is a failed read', () => {
+  const day = codex(codexHome({ 'a.jsonl': { lines: [limitsLine(NOW, win(99, 1440), win(10, 300))] } }));
+  assert.equal(day.state, 'ok');
+  assert.deepEqual(day.windows.map((w) => [w.name, w.remainingPct]), [['1440-minute', 1], ['5h', 90]]);
+  const only = codex(codexHome({ 'a.jsonl': { lines: [limitsLine(NOW, win(99, 1440), null)] } }));
+  assert.deepEqual([only.state, only.failed, only.reason], ['unknown', true, 'no 5-hour or weekly window in the answer']);
+  const renamed = codex(codexHome({ 'a.jsonl': { lines: [limitsLine(NOW, { percent: 99, minutes: 300 }, null)] } }));
+  assert.deepEqual([renamed.state, renamed.failed, renamed.windows], ['unknown', true, []]);
+  assert.equal(codex(codexHome({ 'a.jsonl': { lines: [limitsLine(NOW, null, null)] } })).failed, undefined, 'null windows have nothing to say');
 });
 
 test('codex quota: a window past its reset is full; the newest record with windows wins over file times', () => {
@@ -206,7 +222,17 @@ test('antigravity grants: each file git opens for a hasconfig include, in a repo
   assert.notEqual(spawnSync('git', ['status'], { cwd: repo }).status, 0);
   // Files that include each other stop git as well, so there is nothing to grant, and the search ends.
   fs.writeFileSync(path.join(home, 'four.inc'), when(remote, 'one.inc'));
-  assert.deepEqual(grantsFor(repo, 'none', home).grants, []);
+  const loop = grantsFor(repo, 'none', home);
+  assert.deepEqual(loop.grants, []);
+  assert.equal(loop.warnings.length, 1);
+  assert.match(loop.warnings[0], /^antigravity: there is a \.git at or above .*, but git finds no work tree \(\S.*\), so no git file has a grant$/);
+  // A target that only orc opens, because its condition is not met, stops nothing but is said.
+  fs.writeFileSync(path.join(home, 'four.inc'), '[a]\n\te = 1\n');
+  fs.writeFileSync(path.join(home, 'other.inc'), '[broken');
+  const broken = grantsFor(repo, 'none', home);
+  assert.ok(broken.grants.includes(`read_file(${slash(path.join(home, 'four.inc'))})`));
+  assert.equal(broken.warnings.length, 1, broken.warnings.join('\n'));
+  assert.match(broken.warnings[0], /^antigravity: git config failed \(.*bad config.*other\.inc.*\), so a git file the run needs may have no grant$/);
 });
 
 test('antigravity grants: a write never reaches a .git or a git config file, and no path is too wide', () => {
@@ -344,7 +370,7 @@ const readsFor = (text, { home = tempDir('home'), cwd = tempDir('plain') } = {})
 };
 const rule = (p) => `read_file(${slash(p)})`;
 
-test('antigravity grants: a run may read the outside paths its Scope, Known and Intent name, and no other', () => {
+test('antigravity grants: a run may read the outside paths its Scope and Known name, and no other', () => {
   const home = fullHome();
   const cwd = tempDir('plain');
   const base = tempDir('docs');
@@ -353,8 +379,8 @@ test('antigravity grants: a run may read the outside paths its Scope, Known and 
     return path.join(base, n);
   });
   fs.writeFileSync(path.join(cwd, 'inside.md'), 'x');
-  for (const item of [2, 7, 9]) {
-    const run = readsFor(readBrief(item, `see ${slash(a)}:25, (${slash(b)}#L3-L9). Also \`${spaced}\` and \`node ${slash(tool)} --check\`,\n   **~/notes/plan.md**, ${base}, ${path.join(cwd, 'inside.md')}, docs/x.md, ${slash(base)}/gone.md, ${slash(base)}/<name>.md.`), { home, cwd });
+  for (const item of [2, 7]) {
+    const run = readsFor(readBrief(item, `see ${slash(a)}:25, (${slash(b)}#L3-L9). Also \`${spaced}\` and \`node ${slash(tool)} --check\`,\n   **~/notes/plan.md**, ${base}, ${path.join(cwd, 'inside.md')}, docs/x.md, ${slash(base)}/<name>.md.`), { home, cwd });
     assert.deepEqual(run.reads.sort(), [a, b, spaced, tool, path.join(home, 'notes', 'plan.md'), base].map(rule).sort(), `item ${item}`);
     assert.deepEqual([run.warnings, run.grants.length], [[], run.reads.length], 'and no other kind of rule');
   }
@@ -371,6 +397,64 @@ test('antigravity grants: a run may read the outside paths its Scope, Known and 
   const twice = readsFor(`${readBrief(7, a)}\n${readBrief(7, b)}`, { home, cwd });
   assert.deepEqual(twice.reads, []);
   assert.match(twice.warnings.join('\n'), /for the paths in item 7: the brief has two such items/);
+});
+
+test('antigravity grants: Intent gives only the path it starts with, because it can hold a ticket word for word', () => {
+  const home = fullHome();
+  const base = tempDir('docs');
+  const [a, spaced] = ['a.md', 'my notes.md'].map((n) => {
+    fs.writeFileSync(path.join(base, n), 'x');
+    return path.join(base, n);
+  });
+  const items = parseMarchingOrders(fs.readFileSync(path.join(REPO, 'core', 'AGENTS.md'), 'utf8').replace(/\r\n/g, '\n'));
+  const filled = (value) => items.map((i) => `${i.n}. ${i.text}\n   ${/^intent/i.test(i.label) ? value : 'x'}`).join('\n');
+  for (const [text, p] of [
+    [readBrief(9, `${slash(a)}:3 holds the criteria`), a],
+    [readBrief(9, `\`${spaced}\`, then ask`), spaced],
+    [readBrief(9, a).replace('**Intent**:', '**Intent** (refuters):'), a],
+    [readBrief(9, a).replace('**Intent**:', '**Intent**'), a],
+    [filled(a), a],
+    [filled(`"${spaced}"`), spaced],
+  ]) {
+    const run = readsFor(text, { home });
+    assert.deepEqual([run.reads, run.warnings.filter((w) => !/Scratch path/.test(w))], [[rule(p)], []], text);
+  }
+  for (const text of [`The app reads ${a} at start`, `Customer: "open ${a}"\n   ${a}`, `none: see ${a}`]) {
+    const run = readsFor(readBrief(9, text), { home });
+    assert.deepEqual(run.reads, [], text);
+    assert.equal(run.warnings.length, 1);
+    assert.match(run.warnings[0], /a\.md: only the text of item 9 names it; if the run must read it, name it under Known too$/);
+  }
+  assert.deepEqual(readsFor(readBrief(9, 'n/a'), { home }).warnings, []);
+  assert.match(readsFor(readBrief(9, `${slash(base)}/my gone/x.md`), { home }).warnings.join('\n'), /the Intent path has a space in it; put it in backticks$/);
+});
+
+test('antigravity grants: a path that Scope or Known names and that does not exist is one WARN, unless the run creates it', () => {
+  const cwd = tempDir('plain');
+  const base = slash(tempDir('docs'));
+  for (const item of [2, 7]) {
+    const run = readsFor(readBrief(item, `${base}/gone.md, \`${base}/lost.md\` and ${base}/gone.md again; new ${base}/made.md, a new \`${base}/my made.md\`, **new** x, ${slash(cwd)}/inside.md, src/gone.md, \`/start\`, a/b`), { cwd });
+    assert.deepEqual(run.reads, []);
+    assert.deepEqual(run.warnings.map((w) => /grant for (.*): item (\d) names it, but it does not exist \(put `new` before a path the run creates\)$/.exec(w)?.slice(1).map(slash)).sort(), [[`${base}/gone.md`, String(item)], [`${base}/lost.md`, String(item)]], run.warnings.join('\n'));
+  }
+  // The word counts only right before the path, and a taken code span does not pass it on.
+  fs.writeFileSync(path.join(base, 'here.md'), 'x');
+  assert.equal(readsFor(readBrief(7, `new \`${base}/here.md\` ${base}/gone.md`), { cwd }).warnings.length, 1);
+  for (const item of [3, 5, 9, 10]) assert.deepEqual(readsFor(readBrief(item, `x ${base}/gone.md`), { cwd }).warnings, [], `item ${item}`);
+});
+
+test('antigravity grants: a Git Bash path is read as its Windows one', { skip: !WIN && 'Windows only' }, () => {
+  const base = tempDir('docs');
+  const a = path.join(base, 'my a.md');
+  fs.writeFileSync(a, 'x');
+  const bash = (p) => `/${p[0].toLowerCase()}${slash(p).slice(2)}`;
+  for (const item of [2, 7, 9]) {
+    assert.deepEqual(readsFor(readBrief(item, `\`${bash(a)}\``)).reads, [rule(a)], `item ${item}`);
+    assert.deepEqual(readsFor(readBrief(item, bash(base))).reads, [rule(base)], `item ${item}`);
+  }
+  assert.match(readsFor(readBrief(4, `node ${bash(base)}`)).warnings.join(), /only item 4 names it/);
+  assert.deepEqual(scratchPath(scratchBrief(`${bash(base)}/x.md`)), { path: `${slash(base)}/x.md`, warning: null });
+  assert.deepEqual(readsFor(readBrief(7, 'run `cmd /c dir`, not / or /c')).warnings, []);
 });
 
 test('antigravity grants: no read of a drive root, the home folder, a credential place or a folder that holds one', () => {
@@ -405,7 +489,9 @@ test('antigravity grants: no read of a drive root, the home folder, a credential
     ['~/.claude', holds],
     ['~/.gemini', holds],
     ...['.gnupg/x', '.aws/credentials', '.azure/x', '.config/gh/hosts.yml', '.npmrc', '.netrc', '.git-credentials', '.env', '.env.local', 'server.pem', 'server.key', 'a.pfx', 'a.p12', 'a.ppk', 'id_ed25519'].map(file),
+    ...['.Credentials.json', 'credentials.csv', 'OAuth_creds.json', 'auth.json', 'hosts.yml', 'application_default_credentials.json', '_netrc', '.pypirc', '.vault-token', 'my-tokens.yaml', 'client_secret.JSON.bak', 'token', 'github.token', 'app-secrets.toml', 'tokens.db', '.cargo/credentials.toml', '.config/git/credentials', '.config/gcloud/configurations/x', '.config/github-copilot/apps.json', '.gemini/tokens/a.bin', '.gemini/tokens/a.json', '.copilot/config.json', '.cursor/x/auth/state', '.local/share/opencode/mcp-auth.json', 'plain/tokens/a.json', 'plain/.secrets/db'].map((n) => file(`in/${n}`)),
     [path.join(base, 'project'), holds],
+    [path.join(base, 'in', 'plain'), holds],
     [path.join(base, 'linked'), holds],
     [path.join(base, 'linked-deep'), holds],
     [path.join(base, 'tool'), holds],
@@ -418,7 +504,72 @@ test('antigravity grants: no read of a drive root, the home folder, a credential
     assert.equal(run.warnings.length, why ? 1 : 0, `${p}: ${run.warnings.join('\n')}`);
     if (why) assert.match(run.warnings[0], why, p);
   }
+  // Source code and docs that only have such a word in their name, or in a folder's, are ordinary files.
+  const open = path.join(tempDir('open'), 'token-weight');
+  for (const n of ['package.json', 'tokens.mjs', 'secrets.py', 'token-weight.md', 'src/oauth/x.ts', 'src/tokens/index.mjs', 'js-tokens/package.json', 'secret-santa/list.txt', '.cursor/rules/auth.md', '.copilot/agents/token.md', '.gemini/config/skills/account.md']) {
+    fs.mkdirSync(path.dirname(path.join(open, n)), { recursive: true });
+    fs.writeFileSync(path.join(open, n), 'x');
+    assert.deepEqual(readsFor(readBrief(7, `\`${path.join(open, n)}\``), { home, cwd }).reads, [rule(path.join(open, n))], n);
+  }
+  assert.deepEqual(readsFor(readBrief(7, open), { home, cwd }).reads, [rule(open)]);
   assert.deepEqual(readsFor(readBrief(7, '~/notes and ~/.claude/settings.json'), { home, cwd }).reads, [rule(path.join(home, 'notes')), rule(path.join(home, '.claude', 'settings.json'))]);
+});
+
+test('antigravity grants: the refused places follow the variables that move them', () => {
+  const home = fullHome();
+  const cwd = tempDir('plain');
+  const at = (name, ...files) => {
+    const dir = tempDir(name);
+    for (const f of files) fs.writeFileSync(path.join(dir, f), '{}');
+    return dir;
+  };
+  const env = { CODEX_HOME: at('cx', 'auth.toml', 'notes.md'), CLAUDE_CONFIG_DIR: at('cc', 'settings.json'), GH_CONFIG_DIR: at('gh', 'config.yml'), ORC_DATA_DIR: at('data', 'config.json') };
+  const run = (item, p, vars = env) => {
+    const r = antigravity.headlessSettings(readBrief(item, `\`${p}\``), home, { env: vars }).forRun(cwd);
+    return [r.grants.length, r.warnings.join('\n')];
+  };
+  const settings = /it reaches the settings of a tool, orc or PowerShell$/;
+  for (const [item, p, why] of [
+    [7, path.join(env.CODEX_HOME, 'auth.toml'), /place for credentials$/],
+    [7, env.CODEX_HOME, /it holds .*auth\.toml$/],
+    [7, path.join(env.GH_CONFIG_DIR, 'config.yml'), /place for credentials$/],
+    [7, env.GH_CONFIG_DIR, /place for credentials$/],
+    [8, path.join(env.GH_CONFIG_DIR, 'x.yml'), /place for sign-ins/],
+    [8, path.join(env.CODEX_HOME, 'x.toml'), settings],
+    [8, path.join(env.CLAUDE_CONFIG_DIR, 'agents', 'x.md'), settings],
+    [8, path.join(env.ORC_DATA_DIR, 'config.json'), settings],
+    [8, path.join(env.ORC_DATA_DIR, 'models.json'), settings],
+    [8, `${env.ORC_DATA_DIR}/`, settings],
+    [8, '~/.codex/x.toml', settings],
+  ]) {
+    const [grants, warning] = run(item, p);
+    assert.equal(grants, 0, p);
+    assert.match(warning, why, p);
+  }
+  // Only those places: other files in them, and the same folder when no variable names it.
+  for (const [item, p, vars] of [
+    [7, path.join(env.CODEX_HOME, 'notes.md')],
+    [8, path.join(env.ORC_DATA_DIR, 'scratch', 'x.md')],
+    [7, path.join(env.CODEX_HOME, 'auth.toml'), {}],
+    [8, path.join(env.CLAUDE_CONFIG_DIR, 'x.md'), { CLAUDE_CONFIG_DIR: ' ' }],
+  ]) assert.deepEqual(run(item, p, vars), [1, ''], p);
+  // dispatch hands its own environment on.
+  const plan = dispatchPlan(antigravity, { name: 'scout', tier: 'low', body: '' }, { antigravity: { low: { model: 'm' } } }, readBrief(7, `\`${path.join(env.CODEX_HOME, 'auth.toml')}\``), env, { home });
+  assert.deepEqual(plan.settings.forRun(cwd).grants, []);
+});
+
+test('antigravity grants: a folder with too many files, or one that cannot be checked, is not granted', (t) => {
+  const dir = tempDir('many');
+  for (const n of ['a', 'b', 'c']) fs.writeFileSync(path.join(dir, n), 'x');
+  const run = (maxChecked) => antigravity.headlessSettings(readBrief(7, dir), tempDir('home'), { maxChecked }).forRun(tempDir('plain'));
+  assert.deepEqual(run(3).grants, [rule(dir)]);
+  assert.deepEqual(run(2).grants, []);
+  assert.match(run(2).warnings.join('\n'), /: it holds more than 2 files, too many to check$/);
+  t.mock.method(fs, 'readdirSync', () => {
+    throw Object.assign(new Error('no access'), { code: 'EACCES' });
+  });
+  assert.deepEqual(run(3).grants, []);
+  assert.match(run(3).warnings.join('\n'), /: it could not be checked \(EACCES\)$/);
 });
 
 const withUserSettings = (text) => {
@@ -429,12 +580,15 @@ const withUserSettings = (text) => {
   return home;
 };
 
-test('the per-run settings keep the user\'s own rules; rules that cannot be read make the tool unavailable', () => {
+test('the per-run settings keep all of the user\'s own; settings that cannot be read make the tool unavailable', () => {
   const own = { allow: ['read_file(/x)'], ask: ['command(git push)'], deny: ['command(rm)', 'write_file(/y)'] };
-  const run = grantsFor(tempDir('plain'), 'none', withUserSettings(`\uFEFF${JSON.stringify({ title: 't', permissions: own })}`));
-  assert.deepEqual(run.settings, { permissions: own });
+  const run = grantsFor(tempDir('plain'), 'none', withUserSettings(`\uFEFF${JSON.stringify({ title: 't', sandbox: { on: true }, permissions: { ...own, mode: 'strict' } })}`));
+  assert.deepEqual(run.settings, { title: 't', sandbox: { on: true }, permissions: { ...own, mode: 'strict' } });
   assert.deepEqual(run.kept, { allow: 1, ask: 1, deny: 2 });
   assert.deepEqual(grantsFor(tempDir('plain'), 'none', withUserSettings('{"title":"t"}')).settings.permissions.deny, []);
+  const folder = tempDir('home');
+  fs.mkdirSync(path.join(folder, '.gemini', 'antigravity-cli', 'settings.json'), { recursive: true });
+  assert.match(antigravity.headlessSettings('', folder).error, /settings\.json cannot be read \(EISDIR\), so its permission rules would be lost$/);
   for (const bad of ['{ "permissions": { "deny": [', '[]', '{"permissions":[]}', '{"permissions":{"deny":"command(rm)"}}', '{"permissions":{"deny":[{"x":1}]}}']) {
     assert.match(antigravity.headlessSettings('', withUserSettings(bad)).error, /its permission rules would be lost$/, bad);
   }
@@ -527,6 +681,21 @@ test('dispatch writes the run settings to the temp folder and removes them, afte
   assert.deepEqual(fs.readdirSync(slow.temp), [], 'and after a timeout');
 });
 
+test('run settings that cannot be written start nothing, and the next: line says so', () => {
+  const agyStub = agent({ out: OK });
+  const other = agent({ out: 'report' });
+  const gone = path.join(tempDir('gone'), 'no-temp');
+  const s = setup({ tools: { antigravity: agyStub, codex: other }, env: { TEMP: gone, TMP: gone, TMPDIR: gone } });
+  const alone = s.dispatch('builder', '--tool', 'antigravity');
+  assert.equal(alone.code, 127, alone.err);
+  assert.match(alone.err, /^dispatch: cannot write the run settings .*settings\.json \(ENOENT\), so antigravity was not started$/m);
+  assert.equal(nextLine(alone.err), 'next: the run settings could not be written, so nothing started: make the temp folder (TEMP or TMPDIR) writable, then dispatch again');
+  const chain = s.dispatch('builder');
+  assert.equal(chain.code, 0, chain.err);
+  assert.match(chain.err, /^dispatch: antigravity could not start \(its run settings could not be written\); going on to codex$/m);
+  assert.deepEqual([agyStub.starts().length, other.starts().length], [0, 1]);
+});
+
 test('runDispatch removes the run settings after a signal, on every platform', async () => {
   const file = path.join(tempDir('sig'), 'run', 'settings.json');
   const ready = path.join(tempDir('sig'), 'ready');
@@ -588,6 +757,31 @@ test('a low quota skips the tool in lint and dispatch alike, and only warns with
   assert.equal(first.starts().length, 1);
 });
 
+test('a low quota: --model stays with the first tool and --tier with the role; after a failed run it leaves nothing to try', () => {
+  const env = { STUB_USAGE: agyUsage({ gemini5h: 0.1 }) };
+  const second = agent({ out: 'report' });
+  const s = setup({ tools: { antigravity: agent({ out: OK }), codex: second }, env });
+  const models = JSON.parse(fs.readFileSync(path.join(REPO, 'models.json'), 'utf8')).codex;
+  const command = (r) => r.out.split('\n').find((l) => l.startsWith('command: '));
+  const model = s.dispatch('scout', '--model', 'gemini-my-slug');
+  assert.equal(model.code, 0, model.err);
+  assert.match(model.err, /^dispatch: --model gemini-my-slug dropped \(it was for antigravity\); codex runs its low model$/m);
+  assert.ok(command(model).includes(` --model ${models.low.model} `) && !model.out.includes('gemini-my-slug'), model.out);
+  const tier = s.dispatch('scout', '--tier', 'high');
+  assert.equal(tier.code, 0, tier.err);
+  assert.ok(command(tier).includes(` --model ${models.high.model} `), tier.out);
+  assert.notEqual(models.high.model, models.low.model);
+  assert.doesNotMatch(tier.err, /dropped/);
+  // The run that failed keeps its code and its next: line, and the skipped tool is named.
+  const failed = agent({ err: CODEX_ERR, exit: 7 });
+  const last = setup({ tools: { codex: failed, antigravity: agent({ out: OK }) }, env }).dispatch('scout');
+  assert.equal(last.code, 7, last.err);
+  assert.match(last.err, /^dispatch: antigravity unavailable \(quota: 5-hour window 10% left/m);
+  assert.doesNotMatch(last.err, /going on to/);
+  assert.match(nextLine(last.err), /^next: the run failed: retry only once its cause changed/);
+  assert.equal(failed.starts().length, 1);
+});
+
 test('an unknown quota never blocks: one WARN when the read failed, and the tool runs', () => {
   const first = agent({ out: OK });
   const s = setup({ tools: { antigravity: first, codex: agent({}) }, env: { STUB_USAGE: 'no json' } });
@@ -614,6 +808,14 @@ test('quota: one line per dispatchable tool; exit 3 only when the named tool is 
   assert.equal(row.state, 'low');
   assert.equal(s.run('quota', '--tool', 'nosuch').code, 1);
   assert.equal(s.run('quota', 'extra').code, 1);
+  // Without a config that can be read, `binaries` is lost and the override still finds the stub.
+  const stub = agent({});
+  const bad = setup({ env: { STUB_USAGE: agyUsage(), ORC_TOOL_BIN_ANTIGRAVITY: stub.file } });
+  fs.writeFileSync(path.join(bad.env.ORC_DATA_DIR, 'config.json'), '{ nope');
+  const r = bad.run('quota', '--tool', 'antigravity');
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.err, /^WARN .*config\.json.*not valid JSON.* \(quota goes on without its binaries\)\n$/);
+  assert.match(r.out, /^antigravity \(\S+\): ok; /);
 });
 
 test('a read-only role goes on after a quota stop, a denial or a failed start; every run has its own ledger line', () => {
@@ -713,19 +915,23 @@ test('a writer goes on only when the tree is as it was; otherwise it stops and n
   stops('', 'it may have changed files (the tree could not be compared)', tempDir('plain'));
   stops("fs.appendFileSync('dirty.txt', 'more\\n');", 'changing dirty.txt', wt, 'debugger');
   stops("execFileSync('git', ['checkout', '-q', '-b', 'elsewhere']);", 'changing the current branch');
-  // A read-only role is not held to it.
-  const next = agent({ out: 'report' });
-  const s = setup({ tools: { antigravity: agent({ out: DENIED, act: "fs.writeFileSync('probe.txt', 'x');" }), codex: next }, cwd: wt });
-  assert.equal(s.dispatch('refuter').code, 0);
-  assert.equal(next.starts().length, 1);
+  // A read-only role is not held to it, but what it left is said once. Outside a work tree there is nothing to compare.
+  const read = go("fs.writeFileSync('probe.txt', 'x');", wt, 'refuter');
+  assert.deepEqual([read.r.code, read.started], [0, 1], read.r.err);
+  assert.deepEqual(read.r.err.match(/^WARN .*/gm), ['WARN dispatch: antigravity was denied read_file after changing probe.txt, though a refuter only reads: check what it left']);
+  assert.doesNotMatch(go('', wt, 'refuter').r.err, /^WARN/m);
+  assert.doesNotMatch(go('', tempDir('plain'), 'refuter').r.err, /^WARN/m);
 });
 
-test('a writer stops on its changed files with no tool left, and on a change made while its processes were checked', () => {
+test('a writer stops on its changed files with no tool left', () => {
   const { wt } = linkedWorktree();
   const alone = setup({ tools: { antigravity: agent({ out: DENIED, act: "fs.writeFileSync('new.txt', 'x');" }) }, cwd: wt });
   const r = alone.dispatch('builder', '--tool', 'antigravity');
   assert.match(nextLine(r.err), /after changing new\.txt: do not start over/);
-  if (!WIN) return;
+});
+
+test('a writer stops on a change made while its processes were checked', { skip: !WIN && 'only on Windows does orc list processes' }, () => {
+  const { wt } = linkedWorktree();
   const late = path.join(tempDir('late'), 'orc-late.mjs');
   fs.writeFileSync(late, fs.readFileSync(ORC_ALONE, 'utf8').replace('() => [{', "() => (fs.writeFileSync('late.txt', 'x'), true) && [{").replace(/^/, "import fs from 'node:fs';\n"));
   const next = agent({ out: 'STATUS: DONE' });
@@ -750,6 +956,35 @@ test('tree state: a switched branch and work put away in the stash count as chan
     fs.appendFileSync(path.join(wt, 'a.txt'), 'two\n');
     git(wt, 'stash', 'push', '-q');
   }), { changed: true, files: [], refs: ['the stash'] });
+});
+
+test('tree state: a file whose line endings alone changed counts, and one git cannot hash is "could not be compared"', () => {
+  const { wt } = linkedWorktree();
+  git(wt, 'config', 'core.autocrlf', 'true');
+  fs.writeFileSync(path.join(wt, 'a.txt'), 'two\n');
+  const before = treeState(wt);
+  fs.writeFileSync(path.join(wt, 'a.txt'), 'two\r\n');
+  const after = treeState(wt);
+  assert.deepEqual([after.status, after.change], [before.status, before.change], 'both hashes miss it');
+  assert.deepEqual(treeChanges(before, after), { changed: true, files: ['a.txt'], refs: [] });
+  // git lists an untracked repo as one name and cannot hash it.
+  fs.mkdirSync(path.join(wt, 'inner'));
+  git(path.join(wt, 'inner'), 'init', '-q');
+  git(path.join(wt, 'inner'), 'commit', '-q', '--allow-empty', '-m', 'x');
+  assert.throws(() => treeHashes(wt), /^Error: git hash-object failed: \S/);
+  assert.equal(treeState(wt), null);
+  assert.deepEqual(treeChanges(treeState(wt), treeState(wt)), { changed: true, files: [], refs: [] });
+});
+
+test('tree state: a renamed file is read from git status -z with its old name', () => {
+  const { wt } = linkedWorktree();
+  const clean = treeState(wt);
+  git(wt, 'mv', 'a.txt', 'b c.txt');
+  fs.writeFileSync(path.join(wt, 'z.txt'), 'x');
+  const { files } = treeState(wt);
+  assert.deepEqual([...files.keys()].sort(), ['b c.txt', 'z.txt'], 'the old name is not a file of its own');
+  assert.match(files.get('b c.txt'), /^R {2}a\.txt [0-9a-f]{64}$/);
+  assert.deepEqual(treeChanges(clean, treeState(wt)).files, ['b c.txt', 'z.txt']);
 });
 
 test('stillRunning on Windows: the run\'s own processes by parent pid and start time, and "cannot tell" for the rest', () => {
@@ -820,7 +1055,8 @@ Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600);`;
 });
 
 test('inside Claude Code a chain that reaches claude-code starts nothing and exits 3, before or after a failed run', () => {
-  const env = { CLAUDE_CODE_SESSION_ID: 'sess-1' };
+  // The variable the adapter names, which `brief lint` reads too: with it the two agree.
+  const env = { CLAUDECODE: '1' };
   const claude = agent({ out: 'report' });
   const inSession = /^next: dispatch the (scout|builder) in-session by its roster name with this same brief/;
   const first = setup({ tools: { 'claude-code': claude, codex: agent({}) }, env });
@@ -828,6 +1064,7 @@ test('inside Claude Code a chain that reaches claude-code starts nothing and exi
   assert.equal(r.code, 3, r.err);
   assert.match(r.err, inSession);
   assert.equal(r.out, '');
+  assert.match(first.run('brief', 'lint', BRIEF, '--role', 'builder').err, /^next: dispatch the builder by its roster name with this brief$/m);
   const denied = agent({ out: DENIED });
   const after = setup({ tools: { antigravity: denied, 'claude-code': claude }, env });
   const r2 = after.dispatch('scout');
@@ -837,7 +1074,25 @@ test('inside Claude Code a chain that reaches claude-code starts nothing and exi
   assert.equal(claude.starts().length, 0);
   assert.equal(first.dispatch('scout', '--tool', 'claude-code').code, 0, 'an explicit --tool still runs');
   assert.equal(claude.starts().length, 1);
-  const outside = setup({ tools: { 'claude-code': claude } });
+  const outside = setup({ tools: { 'claude-code': claude }, env: { CLAUDE_CODE_SESSION_ID: 'sess-1' } });
   assert.equal(outside.dispatch('scout').code, 0, 'and so does a chain outside Claude Code');
   assert.equal(claude.starts().length, 2);
+});
+
+test('dispatch warns once, and goes on, when the brief\'s Worktree is another folder than the one it runs in', () => {
+  const { main, wt } = linkedWorktree();
+  fs.mkdirSync(path.join(wt, 'sub'));
+  const text = fs.readFileSync(BRIEF, 'utf8');
+  const go = (named, cwd, carried = '') => {
+    const brief = path.join(tempDir('brief'), 'brief.md');
+    fs.writeFileSync(brief, text.replace('Worktree: /w on', () => `${carried}Worktree: ${named} on`));
+    const r = setup({ tools: { antigravity: agent({ out: DENIED }), codex: agent({ out: 'report' }) }, cwd }).run('dispatch', '--role', 'scout', '--brief', brief);
+    assert.equal(r.code, 0, r.err);
+    return r.err.match(/^WARN dispatch: the brief's Worktree.*/gm) ?? [];
+  };
+  assert.deepEqual(go(wt, main), [`WARN dispatch: the brief's Worktree is ${wt}, but this run works in ${main}`]);
+  assert.equal(go(`\`${path.join(wt, 'sub')}\``, wt).length, 1, 'a folder in the tree is not its top');
+  if (WIN) assert.equal(go(`/${wt[0].toLowerCase()}${slash(wt).slice(2)}`, main).length, 1, 'a Git Bash path');
+  for (const [named, cwd] of [[wt, wt], [slash(wt), path.join(wt, 'sub')], [path.join(main, 'gone'), wt]]) assert.deepEqual(go(named, cwd), [], named);
+  assert.deepEqual(go(wt, wt, `> Worktree: ${main} on b @ 1a2b3c4, a carried report\n   `), []);
 });
