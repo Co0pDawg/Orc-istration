@@ -22,7 +22,7 @@ export function score(numstat) {
   for (const [added, deleted, name] of numstatRows(numstat)) {
     if (added === '-') continue;
     const n = (Number(added) || 0) + (Number(deleted) || 0);
-    const file = name.split(' => ')[0];
+    const file = name.replace(/\{(.*?) => .*?\}/, '$1').split(' => ')[0];
     if (TESTS_RE.test(file)) tests += n;
     else if (DOCS_RE.test(file)) docs += n;
     else product += n;

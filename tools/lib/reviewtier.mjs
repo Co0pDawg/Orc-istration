@@ -30,11 +30,17 @@ export const PRODUCT_PATTERNS = [
 
 // Lock and vendored files decide what runs wherever they sit, so a tests/ or docs/ folder around them does not make them
 // Light.
-const DEPENDENCY_FILE = /\.(lock|lockb|lockfile|resolved|freeze)$|[._-]lock\.(ya?ml|json|hcl|toml)$|(^|\/)npm-shrinkwrap\.json$|(^|\/)go(\.work)?\.sum$|(^|\/)(_?vendor(s|ed)?|third[-_]?party|node_modules|bower_components|pods|\.yarn)\//i;
+const DEPENDENCY_FILE = /\.(lock|lockb|lockfile|resolved|freeze)$|[._-]lock\.(ya?ml|json|hcl|toml)$|(^|\/)npm-shrinkwrap\.json$|(^|\/)go(\.work)?\.sum$|(^|\/)(_?vendor(s|ed)?|third[-_]?party|node_modules|bower_components|\.yarn)\//i;
+const PODS = /(^|\/)Pods\//; // CocoaPods; a lower-case pods/ folder is ordinary code
+// Dependency manifests, container files and key files: CI may install from, build or trust them in a tests/ folder too, so
+// they are Light only as test data under fixtures/.
+const MANIFEST_FILE = /\.(\w*proj|gemspec|nuspec|cabal|sbt|gradle(\.kts)?|pem|key|pfx|p12|crt|cer|jks|keystore|ppk|snk|dockerfile)$|(^|\/)((package|composer|bower|vcpkg|global)\.json|deno\.jsonc?|directory\.(packages|build)\.(props|targets)|packages\.config|nuget\.config|go\.(mod|work)|(cargo|pyproject)\.toml|gemfile|pipfile|podfile|package\.swift|setup\.(py|cfg)|mix\.exs|conanfile\.(txt|py)|pom\.xml|gradle(-wrapper)?\.properties|(docker|container)file(?![^/]*\.md$)([._-][^/]*)?|id_(rsa|dsa|ecdsa|ed25519))$|(^|\/)([^/]*[._-])?(requirements|constraints)([._-][^/]*)?\.(txt|in)$|(^|\/)requirements\/[^/]+\.(txt|in)$/i;
+const FIXTURE = /(^|\/)(fixtures|__fixtures__)\//;
 
 export const isLightPath = (p) => {
   const n = p.replace(/\\/g, '/');
-  return !DEPENDENCY_FILE.test(n) && !PRODUCT_PATTERNS.some((re) => re.test(n)) && LIGHT_PATTERNS.some(({ re }) => re.test(n));
+  return !DEPENDENCY_FILE.test(n) && !PODS.test(n) && (FIXTURE.test(n) || !MANIFEST_FILE.test(n))
+    && !PRODUCT_PATTERNS.some((re) => re.test(n)) && LIGHT_PATTERNS.some(({ re }) => re.test(n));
 };
 
 // Small: product code, but little of it (the `pr-size` score, tiers S and M) and none in a prompt file or a path that
@@ -42,12 +48,12 @@ export const isLightPath = (p) => {
 // past reviews (docs/rulebook-notes.md, "Small review tier").
 export const SMALL_MAX_SCORE = 400;
 const RISK_WORD = /^(?:o?auth[nz]?\d*|authenticat\w*|authori[sz]\w*|oidc|sso|saml|acl|rbac|admin|guard|stripe|paypal|checkout|login|password|passwd|secret|token|jwt|credential|session|permission|role|security|(?:en|de|b|s)?crypt(?!ic)\w*|apikey|tenant|tenancy|payment|billing|invoice|refund|price|pricing|migration|schema|[a-z]*config|configuration|(?:app)?settings?)s?$/i;
-// Dependency manifests, project, build and container files, key files, and the generated files that `score` leaves out: those would otherwise count as no
+// Configuration and build files, and the generated files that `score` leaves out: those would otherwise count as no
 // change at all.
-const RISK_FILE = /\.(sql|ya?ml|toml|ini|cfg|conf|config|env|props|targets|\w*proj|sln|slnx|gradle(\.kts)?|sbt|cabal|gemspec|nuspec|tf|tfvars|bicep|pem|key|pfx|p12|crt|cer|jks|keystore|ppk)$|(^|\/)\.[^/]+|(^|\/)((docker|container)file[^/]*|[^/]+\.dockerfile|makefile|jenkinsfile|(package|composer|bower|vcpkg)\.json|deno\.jsonc?|go\.(mod|work)|gemfile|pipfile|podfile|package\.swift|setup\.py|mix\.exs|conanfile\.(txt|py)|cmakelists\.txt|pom\.xml|(requirements|constraints)[^/]*\.txt|id_(rsa|dsa|ecdsa|ed25519))$|api[-_]?key|\.min\.|\.designer\.cs$/i;
+const RISK_FILE = /\.(sql|ya?ml|toml|ini|cfg|conf|config|env|props|targets|sln|slnx|tf|tfvars|bicep|bazel|cmake)$|(^|\/)\.[^/]+|(^|\/)(makefile|jenkinsfile|cmakelists\.txt|build\.rs)$|api[-_]?key|\.min\.|\.designer\.cs$/i;
 // Names are read word by word, so `PaymentService.cs`, `payment-service.js` and `payment/index.js` all count and
 // `Author.cs` does not.
-export const isRiskPath = (p) => DEPENDENCY_FILE.test(p) || RISK_FILE.test(p)
+export const isRiskPath = (p) => [DEPENDENCY_FILE, PODS, MANIFEST_FILE, RISK_FILE].some((re) => re.test(p))
   || p.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2').split(/[^A-Za-z0-9]+/).some((w) => RISK_WORD.test(w));
 
 export function smallReason(paths, numstatText, sensitive) {

@@ -90,6 +90,7 @@ test('pr-size score: the three path classes, binary rows skipped, a quarter of t
   assert.strictEqual(score('1\t0\ttests/{a.mjs => b.mjs}\n').tests, 1);
   assert.strictEqual(score('1\t0\t{tools => tests}/x.mjs\n').product, 1);
   assert.strictEqual(score('1\t0\tsrc/a.js => tests/a.js\n').product, 1);
+  assert.strictEqual(score('1\t0\tsrc/{a => b}/x.test.js\n').tests, 1, 'the name after the braces counts');
   assert.deepStrictEqual(score(''), { product: 0, tests: 0, docs: 0, score: 0, tier: 'S' });
   assert.strictEqual(score('0\t10000\ttests/big.test.js\n').score, 1000, 'the quarter is capped at 1000');
 });

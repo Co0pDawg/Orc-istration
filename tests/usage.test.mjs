@@ -313,14 +313,23 @@ test('Small review tier: little product code, no prompt or sensitive path', () =
   assert.equal(smallReason(['src/file.md\nhelper.bin'], '-\t-\tsrc/file.md\nhelper.bin\0', null).small, false, 'NUL records keep a name with a line break');
 });
 
-test('review tiers: lock, vendored, manifest and key files are read by family, wherever they sit', () => {
-  for (const name of ['pnpm-lock.yaml', '.terraform.lock.hcl', 'go.work.sum', 'conda-lock.yml', 'cabal.project.freeze', 'bun.lockb', 'packages.lock.json', '.yarn/releases/yarn.cjs', '_vendor/x.js', 'Pods/x.m', 'bower_components/x.js', 'node_modules/x/index.js']) {
+test('review tiers: lock, vendored, manifest, container and key files are read by family, wherever they sit', () => {
+  const dependency = ['yarn.lock', 'bun.lockb', 'gradle.lockfile', 'Package.resolved', 'cabal.project.freeze', 'pnpm-lock.yaml', 'conda-lock.yml', 'packages.lock.json', '.terraform.lock.hcl', 'pylock.dev-lock.toml', 'npm-shrinkwrap.json', 'go.sum', 'go.work.sum',
+    'vendor/x.js', 'vendors/x.js', 'vendored/x.js', '_vendor/x.js', 'third_party/x.js', 'node_modules/x/index.js', 'bower_components/x.js', '.yarn/releases/yarn.cjs', 'Pods/x.m'];
+  const manifest = ['App.csproj', 'App.fsproj', 'x.gemspec', 'App.nuspec', 'x.cabal', 'build.sbt', 'build.gradle', 'build.gradle.kts', 'a.pem', 'a.key', 'a.pfx', 'a.p12', 'a.crt', 'a.cer', 'a.jks', 'a.keystore', 'a.ppk', 'a.snk', 'api.dockerfile',
+    'package.json', 'composer.json', 'bower.json', 'vcpkg.json', 'global.json', 'deno.json', 'deno.jsonc', 'Directory.Packages.props', 'Directory.Build.targets', 'packages.config', 'NuGet.Config', 'go.mod', 'go.work', 'Cargo.toml', 'pyproject.toml', 'Gemfile', 'Pipfile', 'Podfile', 'Package.swift', 'setup.py', 'setup.cfg', 'mix.exs', 'conanfile.txt', 'conanfile.py', 'pom.xml',
+    'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties', 'Dockerfile', 'Dockerfile.prod', 'Containerfile', 'id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519', 'requirements.txt', 'dev-requirements.txt', 'requirements-dev.txt', 'requirements.in', 'constraints.txt', 'requirements/base.txt', 'requirements/base.in'];
+  for (const name of [...dependency, ...manifest]) {
     for (const folder of ['tests/', 'docs/']) assert.equal(isLightPath(folder + name), false, folder + name);
     assert.equal(isRiskPath(name), true, name);
   }
-  for (const p of ['build.gradle.kts', 'build.sbt', 'x.gemspec', 'App.nuspec', 'App.sln', 'App.slnx', 'Pipfile', 'Podfile', 'go.work', 'Package.swift', 'setup.py', 'mix.exs', 'conanfile.py', 'constraints.txt', 'CMakeLists.txt', 'Jenkinsfile', 'Dockerfile.prod', 'Containerfile', 'api.dockerfile', 'bower.json', 'deno.jsonc', 'vcpkg.json', 'certs/server.key', 'certs/server.pem', 'id_rsa', 'id_ed25519', 'src/bcrypt.js']) assert.equal(isRiskPath(p), true, p);
-  for (const p of ['src/keyboard.js', 'src/block.js', 'src/lockScreen.js', 'src/clock.json', 'src/setup.js', 'src/monkey.js']) assert.equal(isRiskPath(p), false, p);
-  for (const p of ['docs/locking.md', 'tests/lock.test.mjs', 'docs/vendors.md']) assert.equal(isLightPath(p), true, p);
+  for (const name of dependency) assert.equal(isLightPath(`tests/fixtures/${name}`), false, name);
+  for (const name of manifest) assert.equal(isLightPath(`tests/fixtures/${name}`), true, `${name} as test data`);
+  assert.equal(isLightPath('src/__tests__/__fixtures__/package.json'), true);
+  assert.equal(isLightPath('fixtures/package.json'), false, 'fixtures/ alone is neither a test nor a doc');
+  for (const p of ['a.yml', 'a.yaml', 'a.toml', 'a.ini', 'a.cfg', 'a.conf', 'a.config', 'prod.env', 'a.props', 'a.targets', 'a.tfvars', 'a.bicep', '.npmrc', 'web/.npmrc', 'web/Makefile', 'Form1.Designer.cs', 'App.sln', 'App.slnx', 'main.tf', 'x.bazel', 'x.cmake', 'CMakeLists.txt', 'Makefile', 'Jenkinsfile', 'build.rs', 'src/bcrypt.js', 'src/scrypt.js', 'src/encrypt.js', 'src/decrypt.js']) assert.equal(isRiskPath(p), true, p);
+  for (const p of ['src/keyboard.js', 'src/block.js', 'src/lockScreen.js', 'src/clock.json', 'src/setup.js', 'src/monkey.js', 'src/dockerfileParser.ts', 'src/pods/list.ts', 'src/requirements.ts']) assert.equal(isRiskPath(p), false, p);
+  for (const p of ['docs/locking.md', 'tests/lock.test.mjs', 'docs/vendors.md', 'tests/pods/list.test.ts', 'docs/requirements.md', 'docs/dockerfile-guide.md']) assert.equal(isLightPath(p), true, p);
 });
 
 test('--sensitive for the Small tier ignores case and leaves tests and docs out', () => {
