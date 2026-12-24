@@ -739,3 +739,33 @@ test('sprint-log --stdin takes true for late and cut; --dir naming a file is ref
   assert.match((await runLog(['event', 'decision', '--stdin'], { dir, stdin: '{"title":"x","late":"yes"}' })).err, /must be true or false/);
   assert.match((await runLog(['core'], { dir: path.join(dir, 'story-meta.json') })).err, /is not a folder/);
 });
+
+test('sprint-log board: a change report written on the session stays there after sync and after finish', async (t) => {
+  const dir = makeTemp(t);
+  // Keeps documents the way the board store does: update merges the top-level fields, set replaces the document.
+  const board = setupStubBoard(t, { body: (file) => `
+import fs from 'node:fs';
+const docs = fs.existsSync(${JSON.stringify(file)}) ? JSON.parse(fs.readFileSync(${JSON.stringify(file)}, 'utf8')) : {};
+for (const w of JSON.parse(fs.readFileSync(0, 'utf8')).writes) {
+  const key = w.collection + '/' + w.id;
+  if (w.op === 'update' && !docs[key]) { process.stderr.write('404 not found'); process.exit(1); }
+  docs[key] = w.op === 'set' ? w.data : { ...docs[key], ...w.data };
+}
+fs.writeFileSync(${JSON.stringify(file)}, JSON.stringify(docs));
+` });
+  const go = (argv) => runLog(argv, { dir, env: board.env });
+  const docs = () => JSON.parse(fs.readFileSync(board.logFile, 'utf8'));
+  await go(['start', '--title', 'Report', '--minutes', '45']);
+  const key = `sessions/${readJson(dir, 'story-meta.json').session}`;
+  const report = { at: '2026-12-23T18:00:00-05:00', summary: 'One fix.', items: [] };
+  const withReport = docs();
+  withReport[key].report = report;
+  fs.writeFileSync(board.logFile, JSON.stringify(withReport));
+  for (const argv of [['sync'], ['finish', '--now', 'Shipped'], ['sync']]) {
+    const r = await go(argv);
+    assert.strictEqual(r.code, 0, r.err);
+    assert.strictEqual(r.err, '');
+    assert.deepStrictEqual(docs()[key].report, report, argv[0]);
+  }
+  assert.strictEqual(docs()[key].status, 'Done', 'the later writes did land');
+});
