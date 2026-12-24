@@ -10,6 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { resolveExecutable, runTool, formatCommand, tierSettings } from './dispatch.mjs';
 import { parseResultJson, redact } from './bench.mjs';
 import { orcHome } from './config.mjs';
+import { CLAUDE_EFFORTS } from './models.mjs';
 
 export const QUEUE_USAGE =
   'usage: queue list [--repo-dir <dir>] [--label <l>] [--author <login>]... [--state <dir>] | queue run [--repo-dir <dir>] [--label <l>] [--author <login>]... [--base <branch>] [--max <n>] [--until <HH:mm>] [--budget-usd <n>] [--timeout <seconds>] [--model <m>] [--allow <tool rule>]... [--state <dir>] [--issue <n>] [--apply]';
@@ -267,8 +268,6 @@ const wholeNumber = (v, name, max) => {
   return n;
 };
 
-// The levels `claude --effort` takes (models.json also allows `ultra`, which it does not).
-const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 // The options, validated, with their defaults (models.json, with ~/.orc/models.json and models.local.json over it,
 // gives the model and effort of the Claude Code high tier; --model replaces the model).

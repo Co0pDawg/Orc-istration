@@ -7,6 +7,8 @@ const OWN_REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 
 export const TIERS = ['low', 'mid', 'high'];
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+// The levels `claude --effort` takes: with another one it runs at its default effort instead of failing.
+export const CLAUDE_EFFORTS = EFFORTS.filter((e) => e !== 'ultra');
 const TIER_KEYS = ['model', 'effort'];
 
 // The repo's adapters; a models-only copy (no adapters/ folder) falls back to this checkout's adapters.

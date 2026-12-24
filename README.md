@@ -181,7 +181,7 @@ Built and run daily on Claude Code. The same rulebook and roles are generated fo
 | Gemini CLI | Golden-file tests against documented formats | No nested or documented parallel subagents |
 | Cursor | Golden-file tests against documented formats | No global rulebook; model ids must be set |
 | GitHub Copilot CLI | Golden-file tests against documented formats | Model ids must be set; coarse tool aliases |
-| OpenCode | Golden-file tests against documented formats | One documented model id for every tier |
+| OpenCode | Golden-file tests against documented formats | One model id for every tier |
 
 What gets generated for each tool: [docs/tools-and-limits.md](docs/tools-and-limits.md#works-with) and the wiki's [Supported Tools](https://github.com/Co0pDawg/Orc-istration/wiki/Supported-Tools).
 

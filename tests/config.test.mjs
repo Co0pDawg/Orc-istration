@@ -580,6 +580,20 @@ test('dispatch --model replaces the first tool\'s model, keeps the effort, and i
   assert.match(cli(['status', '--tool', 'codex', '--model', 'x'], fallback).err, /--model applies to dispatch and queue only/);
 });
 
+test('dispatch passes the tier\'s own effort to claude, and refuses one claude does not take', () => {
+  const dir = tempDir('stub');
+  const run = (effort) => {
+    const data = dataDir({ version: 1, binaries: { 'claude-code': stub(dir) } });
+    fs.writeFileSync(path.join(data, 'models.json'), JSON.stringify({ 'claude-code': { high: { model: 'opus', effort } } }));
+    return cli(['dispatch', '--tool', 'claude-code', '--role', 'builder', '--brief', briefFile(), '--dry-run'], data);
+  };
+  assert.match(run('max').out, /--agent builder --model opus --effort max$/m);
+  const refused = run('ultra');
+  assert.equal(refused.code, 1, refused.out);
+  assert.match(refused.err, /effort "ultra" \(the high tier\) is not one claude-code takes \(low, medium, high, xhigh, max\)/);
+  assert.doesNotMatch(refused.out, /--effort/);
+});
+
 // ---------- dispatch --via orca ----------
 
 const EXPECTED_ORCA_BUILDER_HEADER =

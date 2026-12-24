@@ -2,6 +2,7 @@
 // (core/procedures.mjs) the routine skills (skills/<name>/SKILL.md) and the workflow and review commands (commands/<name>.md).
 import { serialize, generatedMarker } from '../tools/lib/frontmatter.mjs';
 import { ALL_CAPABILITIES } from '../tools/lib/roles.mjs';
+import { CLAUDE_EFFORTS } from '../tools/lib/models.mjs';
 import { checkoutLookup, readStep } from '../core/procedures.mjs';
 
 const capabilityTools = {
@@ -130,6 +131,8 @@ export default {
     }
     return { path: `.claude/agents/${role.name}.md`, content: serialize(fm, role.body) };
   },
+  // `dispatch` refuses a tier whose effort is not one of these.
+  headlessEfforts: CLAUDE_EFFORTS,
   // Headless run: `claude -p --agent <name> --model <model>` with the brief on stdin, and `--effort` when the tier names one.
   headless(role, tierModel, briefText) {
     const args = ['-p', '--agent', role.name, '--model', tierModel.model];
