@@ -17,7 +17,8 @@ import { runStackCheck, formatProblem, stackCheckNext, STACKCHECK_USAGE, PR_LIST
 import { prSize } from './lib/prsize.mjs';
 import { textCheck } from './lib/textcheck.mjs';
 import { pollUntil } from './lib/poll.mjs';
-import { runGate } from './lib/gate.mjs';
+import { runGate, treeState, treeChanges } from './lib/gate.mjs';
+import { readQuota, quotaLine } from './lib/quota.mjs';
 import { checkCostLog, costlog, readBoardExport, sessionWindow } from './lib/costlog.mjs';
 import { calibrationReport, DEFAULT_MIN_PRECISION } from './lib/calibration.mjs';
 import { statsReport } from './lib/stats.mjs';
@@ -25,7 +26,7 @@ import { listCases, scoreReport } from './lib/corpus.mjs';
 import { listBenchCases, runBench, loadBenchResults, benchReport, BENCH_USAGE } from './lib/bench.mjs';
 import { runQueue, QUEUE_USAGE } from './lib/queue.mjs';
 import { capture, loadRuns, metricsReport, orcDir, findTranscript, DEFAULT_PRICES } from './lib/metrics.mjs';
-import { dispatchPlan, runDispatch, formatCommand, argvProblem, binEnv, unavailable } from './lib/dispatch.mjs';
+import { dispatchPlan, runDispatch, formatCommand, formatSettings, argvProblem, binEnv, chooseTool, unavailable } from './lib/dispatch.mjs';
 import { orcaDisplayCommand, resolveOrcaExecutable, orcaPlan, startOrcaWorker } from './lib/orca.mjs';
 import { mergeHooks, formatLike, readSettings, writeSettings, ANTIGRAVITY_GUARD_KEY, antigravityGuardPath, antigravityGuardScript, setAntigravityGuard, removeAntigravityGuard } from './lib/hooks.mjs';
 import { KIT_HOOK_SCRIPTS, KIT_PROCEDURES, KIT_NOTES, KNOWN_STACKS, presetRules, detectStacks, kitHookExample, planKitSettings, removeKitSettings, kitRecordProblem, guardStatus } from './lib/sprintkit.mjs';
@@ -979,17 +980,16 @@ function briefRouting(repo, adapters, role, briefText, briefArg, fromOpt, io, en
     io.err(`WARN ${modelsError}`);
   }
   const bins = { binaries: cfg.config?.binaries ?? null, configFile: cfg.file };
-  const skipped = [];
-  for (const id of chain) {
-    if (id === from) return { from, chain, pick: from, skipped, brief: briefPath };
-    // A brief too big for a tool's command line is refused by dispatch before anything starts, so it counts here too.
-    const plan = modelsError === null ? dispatchPlan(adapters.find((a) => a.id === id), role, models, briefText, env, bins) : null;
-    const reason = modelsError ?? unavailable(plan) ?? argvProblem(plan);
-    if (!reason) return { from, chain, pick: id, skipped, brief: briefPath };
-    skipped.push({ tool: id, reason });
-  }
-  return { from, chain, pick: null, skipped, brief: briefPath };
+  const choice = chooseTool(chain, {
+    inSession: from,
+    planOf: (id) => (modelsError === null ? dispatchPlan(adapters.find((a) => a.id === id), role, models, briefText, env, bins) : { error: modelsError }),
+    quotaOf: (plan) => planQuota(plan, env),
+  });
+  choice.warnings.forEach((w) => io.err(`WARN ${w}`));
+  return { from, chain, pick: choice.pick, skipped: choice.skipped, brief: briefPath };
 }
+
+const planQuota = (plan, env) => readQuota({ toolId: plan.toolId, model: plan.model, exe: plan.exe, env });
 const TIER_NEXT = {
   Full: 'run the review panel (review/PROCEDURE.md in the setup checkout), staged 3+3, then the second reviewer (orchestration/wrap-up.md)',
   'Small-eligible': 'if those hold, run the Small review: the review panel with the scope words `code errors comments`, plus your own full diff read and a check of every acceptance criterion against the diff; otherwise run Full (review/PROCEDURE.md)',
@@ -1002,6 +1002,15 @@ const gateNext = (r) => {
   if (r.shellNotFound) return 'the shell may not have found a command (POSIX exit 127, or cmd\'s "not recognized"): if the log shows the gate command itself missing, fix it and gate again; otherwise send this output to the same builder';
   if (/tree changed/.test(r.line)) return 'the test run itself changed the tree: find what wrote to it, and send that to the same builder before any refuter';
   return 'send this output to the same builder, not to a refuter';
+};
+const runFailure = (ended) => (ended.startFailed ? 'could not start' : ended.outcome === 'quota' ? 'stopped on its quota' : `was denied ${ended.denied.join(', ')}`);
+// Only these failures leave the work for another tool to do: a timeout, a signal or any other failure may have a cause
+// that the next tool meets too, or an agent that still holds the tree.
+const canMoveOn = (ended) => ended.startFailed || ended.outcome === 'quota' || ended.outcome === 'denied';
+const NAMED_FILES = 20;
+const sameTreeNext = (toolId, ended, files) => {
+  const names = `${files.slice(0, NAMED_FILES).join(', ')}${files.length > NAMED_FILES ? ` and ${files.length - NAMED_FILES} more` : ''}`;
+  return `${toolId} ${runFailure(ended)} after ${files.length ? `changing ${names}` : 'it may have changed files (the tree could not be compared)'}: do not start over; write a verify-and-finish brief (check what is there, then finish it) and dispatch it on this same tree`;
 };
 // The loop's own dispatches retry only once the cause changed (rulebook, Test runs). Two procedures never retry: a
 // routed review-* agent falls back in-session (review/PROCEDURE.md), and the second reviewer is recorded as not run
@@ -1086,7 +1095,7 @@ export async function main(argv, io = { out: console.log, err: console.error, st
   if (profiles.length && !['build', 'install', 'status'].includes(cmd)) return fail('--profile applies to build, install and status only');
   if ((opt['no-profile'] || opt['no-board']) && !['install', 'status'].includes(cmd)) return fail('--no-profile and --no-board apply to install and status only');
   const kitStack = opt.stack && cmd === 'install' && opt['sprint-kit'];
-  if (((opt.stack && !kitStack) || (opt.from && cmd !== 'brief') || (opt.json && !['doctor', 'stack-check'].includes(cmd))) && cmd !== 'standards') return fail('--stack, --from and --json apply to standards only (and --stack to install --sprint-kit, --from to brief, --json to doctor and stack-check)');
+  if (((opt.stack && !kitStack) || (opt.from && cmd !== 'brief') || (opt.json && !['doctor', 'stack-check', 'quota'].includes(cmd))) && cmd !== 'standards') return fail('--stack, --from and --json apply to standards only (and --stack to install --sprint-kit, --from to brief, --json to doctor, stack-check and quota)');
   if (opt.family !== undefined && cmd !== 'models') return fail('--family applies to models only');
   if (opt.remove && cmd !== 'hooks') return fail('--remove applies to hooks only');
   if (opt.node && cmd !== 'hooks') return fail('--node applies to hooks only');
@@ -2401,11 +2410,14 @@ export async function main(argv, io = { out: console.log, err: console.error, st
     if (Number.isNaN(timeoutSec)) return fail(TIMEOUT_USAGE(opt.timeout));
     let plan;
     let briefText;
+    let role;
+    let chain;
+    let planOf;
     try {
       if (opt.tier !== undefined && !['low', 'mid', 'high'].includes(opt.tier)) return fail(`--tier must be low, mid or high, got ${opt.tier}`);
       if (opt.tier && opt.model) return fail('pass --tier or --model, not both');
       const known = knownRole(opt.role);
-      const role = opt.tier ? { ...known, tier: opt.tier } : known;
+      role = opt.tier ? { ...known, tier: opt.tier } : known;
       if (viaOrca && role.name !== 'builder') return fail('dispatch --via orca runs the builder role only (issue 64)');
       const adapters = await loadAdapters(repo);
       if (opt.tool && opt.prefer) return fail('pass --tool or --prefer, not both (--tool has no fallback)');
@@ -2432,7 +2444,7 @@ export async function main(argv, io = { out: console.log, err: console.error, st
       (cfg.warnings ?? []).forEach((w) => io.err(`WARN ${w}`));
       // An explicit --tool is the whole chain (no fallback); otherwise the role's routing entry, then the fallback,
       // with --prefer moved to the front.
-      const chain = opt.tool ? [opt.tool] : [...new Set([...(opt.prefer ? [opt.prefer] : []), ...routeChain(cfg.config, role.name)])];
+      chain = opt.tool ? [opt.tool] : [...new Set([...(opt.prefer ? [opt.prefer] : []), ...routeChain(cfg.config, role.name)])];
       if (!chain.length) return fail(`dispatch needs --tool, or a routing entry for ${role.name} (or a fallback) in ${cfg.file}`);
       const briefPath = path.resolve(opt.brief);
       if (!fs.existsSync(briefPath)) return fail(`no brief at ${briefPath}`);
@@ -2448,9 +2460,9 @@ export async function main(argv, io = { out: console.log, err: console.error, st
       // --model belongs to the first tool in the chain: dropped when another tool runs.
       const bins = { binaries: cfg.config?.binaries ?? null, configFile: cfg.file };
       const orcaExe = viaOrca ? resolveOrcaExecutable(process.env) : null;
-      const plans = chain.map((id, i) => {
+      planOf = (id) => {
         const adapter = adapters.find((a) => a.id === id);
-        const model = i === 0 ? opt.model : undefined;
+        const model = id === chain[0] ? opt.model : undefined;
         return viaOrca
           ? orcaPlan(adapter, role, models, briefPath, briefText, process.env, {
               ...bins,
@@ -2460,11 +2472,12 @@ export async function main(argv, io = { out: console.log, err: console.error, st
               exe: orcaExe,
             })
           : dispatchPlan(adapter, role, models, briefText, process.env, { ...bins, model });
-      });
-      const reasonOf = viaOrca ? (p) => p.error ?? p.agentUnavailable ?? null : (p) => unavailable(p);
-      if (opt.tool) plan = plans[0];
-      else {
-        // Decided before anything starts: a tool that starts and fails is never retried on another.
+      };
+      // Orca's worker is chosen once, before it starts; a headless run chooses below, and again when a run fails.
+      if (viaOrca && opt.tool) plan = planOf(opt.tool);
+      else if (viaOrca) {
+        const plans = chain.map(planOf);
+        const reasonOf = (p) => p.error ?? p.agentUnavailable ?? null;
         const pick = plans.findIndex((p) => !reasonOf(p));
         if (pick < 0) {
           chain.forEach((id, i) => io.err(`dispatch: ${id} unavailable (${reasonOf(plans[i])})`));
@@ -2477,8 +2490,8 @@ export async function main(argv, io = { out: console.log, err: console.error, st
     } catch (e) {
       return fail(e instanceof Error ? e.message : String(e));
     }
-    if (plan.error) return fail(plan.error);
     if (viaOrca) {
+      if (plan.error) return fail(plan.error);
       // Printed for a preview and for a real start, never when Orca itself is refused below.
       const warnAgent = () => {
         if (opt.tool && plan.agentUnavailable) io.err(`WARN ${opt.tool} CLI not found by orc (${plan.agentUnavailable}); Orca decides whether it can start it`);
@@ -2493,37 +2506,122 @@ export async function main(argv, io = { out: console.log, err: console.error, st
       warnAgent();
       return startOrcaWorker(plan, { out: io.out, err: io.err });
     }
-    const tooBig = argvProblem(plan);
-    if (tooBig) return fail(`dispatch refused: ${tooBig}; nothing started`);
-    io.out(formatCommand(plan));
-    if (opt['dry-run']) return 0;
-    if (plan.exe.reason) return fail(`cannot run ${plan.toolId}: ${plan.exe.reason}`);
-    if (plan.exe.missing) return fail(`cannot run ${plan.command}: not found${plan.exe.shim ? ' (only a .cmd/.bat shim)' : ''}; set ${binEnv(plan.toolId)} to its full path`);
-    const ended = {};
-    const started = Date.now();
-    const code = await runDispatch(plan, { timeoutSec, err: io.err, ended });
-    // The record is a by-product: a failure to write it is one WARN and never changes how the run ended.
-    if (!ended.startFailed) {
-      try {
-        appendLedger({
-          startedUtc: new Date(started).toISOString(),
-          endedUtc: new Date().toISOString(),
-          sessionId: process.env.CLAUDE_CODE_SESSION_ID ?? null,
-          card: briefCard(briefText),
-          role: opt.role,
-          tool: plan.toolId,
-          model: plan.model,
-          effort: plan.effort,
-          tokens: headlessTokens({ toolId: plan.toolId, briefText, since: started, result: ended.result }),
-          exit: code,
-          brief: path.basename(opt.brief),
-        });
-      } catch (e) {
-        io.err(`WARN dispatch: the run was not recorded for the cost log (${e instanceof Error ? e.message : String(e)})`);
+    // A Claude Code session dispatches its own roles: a headless Claude Code run cannot get its edits approved. Only an
+    // explicit --tool claude-code starts one from inside a session.
+    const inSession = !opt.tool && process.env.CLAUDE_CODE_SESSION_ID?.trim() ? 'claude-code' : null;
+    const cwd = process.cwd();
+    const quotaOf = (p) => planQuota(p, process.env);
+    let rest = chain;
+    let last = null; // the run that failed before this one: {toolId, ended, code}
+    for (;;) {
+      if (opt.tool) {
+        plan = planOf(opt.tool);
+        if (plan.error) return fail(plan.error);
+        const tooBig = argvProblem(plan);
+        if (tooBig) return fail(`dispatch refused: ${tooBig}; nothing started`);
+        const quota = unavailable(plan) ? null : quotaOf(plan);
+        if (quota && (quota.state === 'low' || quota.failed)) io.err(`WARN ${plan.toolId}: ${quota.reason}`);
+      } else {
+        const choice = chooseTool(rest, { planOf, quotaOf, inSession });
+        if (!choice.pick) {
+          choice.skipped.forEach((s) => io.err(`dispatch: ${s.tool} unavailable (${s.reason})`));
+          if (!last) return fail(`dispatch: no tool available for ${role.name} (${chain.join(', ')}); nothing started`);
+          io.err(`next: ${dispatchNext(last.code, role.name, { ...last.ended, binVar: binEnv(last.toolId) })}`);
+          return last.code;
+        }
+        choice.skipped.forEach((s, i) => io.err(`dispatch: ${s.tool} unavailable (${s.reason}); falling back to ${choice.skipped[i + 1]?.tool ?? choice.pick}`));
+        choice.warnings.forEach((w) => io.err(`WARN ${choice.pick}: ${w}`));
+        if (last) io.err(`dispatch: ${last.toolId} ${runFailure(last.ended)}; going on to ${choice.pick}`);
+        if (choice.pick !== chain[0] && opt.model) io.err(`dispatch: --model ${opt.model} dropped (it was for ${chain[0]}); ${choice.pick} runs its ${role.tier} model`);
+        if (choice.pick === inSession) {
+          const at = opt.tier ? ` at the ${opt.tier} tier` : opt.model && inSession === chain[0] ? ` on ${opt.model}` : '';
+          io.err(`next: dispatch the ${role.name} in-session by its roster name with this same brief${at}: routing reached ${inSession}, the tool you are running in, and a headless run of it cannot get its edits approved`);
+          return 3;
+        }
+        plan = choice.plan;
       }
+      // The last run's output may not end its line, and a reader finds this run's report by its `command:` line.
+      if (last) io.out('');
+      io.out(formatCommand(plan));
+      if (opt['dry-run']) {
+        const run = plan.settings?.forRun(cwd);
+        run?.warnings.forEach((w) => io.err(`WARN ${w}`));
+        if (run) io.out(formatSettings(plan, run));
+        return 0;
+      }
+      if (plan.refused ?? plan.exe.reason) return fail(`cannot run ${plan.toolId}: ${plan.refused ?? plan.exe.reason}`);
+      if (plan.exe.missing) return fail(`cannot run ${plan.command}: not found${plan.exe.shim ? ' (only a .cmd/.bat shim)' : ''}; set ${binEnv(plan.toolId)} to its full path`);
+      const writes = role.access !== 'read-only';
+      const before = writes ? treeState(cwd) : null;
+      const ended = {};
+      const started = Date.now();
+      const code = await runDispatch(plan, { timeoutSec, err: io.err, ended, cwd });
+      // The record is a by-product: a failure to write it is one WARN and never changes how the run ended.
+      if (!ended.startFailed) {
+        try {
+          appendLedger({
+            startedUtc: new Date(started).toISOString(),
+            endedUtc: new Date().toISOString(),
+            sessionId: process.env.CLAUDE_CODE_SESSION_ID ?? null,
+            card: briefCard(briefText),
+            role: opt.role,
+            tool: plan.toolId,
+            model: plan.model,
+            effort: plan.effort,
+            tokens: headlessTokens({ toolId: plan.toolId, briefText, since: started, result: ended.result }),
+            exit: code,
+            outcome: ended.outcome,
+            denied: ended.denied,
+            brief: path.basename(opt.brief),
+          });
+        } catch (e) {
+          io.err(`WARN dispatch: the run was not recorded for the cost log (${e instanceof Error ? e.message : String(e)})`);
+        }
+      }
+      if (canMoveOn(ended)) {
+        // A run that never started changed nothing; any other may have left a writer's work half done.
+        const tree = writes && !ended.startFailed ? treeChanges(before, treeState(cwd)) : { changed: false, files: [] };
+        if (tree.changed) {
+          io.err(`next: ${sameTreeNext(plan.toolId, ended, tree.files)}`);
+          return code;
+        }
+        rest = opt.tool ? [] : chain.slice(chain.indexOf(plan.toolId) + 1);
+        if (rest.length) {
+          last = { toolId: plan.toolId, ended, code };
+          continue;
+        }
+      }
+      io.err(`next: ${dispatchNext(code, opt.role, { ...ended, binVar: binEnv(plan.toolId) })}`);
+      return code;
     }
-    io.err(`next: ${dispatchNext(code, opt.role, { ...ended, binVar: binEnv(plan.toolId) })}`);
-    return code;
+  }
+
+  if (cmd === 'quota') {
+    if (opt._.length !== 1) return fail('usage: quota [--tool <id>] [--json]');
+    try {
+      const adapters = await loadAdapters(repo);
+      if (opt.tool && !adapters.some((a) => a.id === opt.tool)) return fail(`unknown tool ${opt.tool}`);
+      let binaries = null;
+      try {
+        const cfg = loadConfig({ tools: adapters.map((a) => a.id), roles: loadRoles(repo).map((r) => r.name) });
+        binaries = cfg.config?.binaries ?? null;
+      } catch (e) {
+        io.err(`WARN ${e instanceof Error ? e.message : String(e)} (quota goes on without its binaries)`);
+      }
+      const models = loadModels(repo, { shared: true, warn: (w) => io.err(`WARN ${w}`) });
+      // The model group that counts is the one builders and refuters run on.
+      const role = { ...knownRole('refuter'), tier: 'high' };
+      const rows = adapters.filter((a) => (opt.tool ? a.id === opt.tool : typeof a.headless === 'function')).map((a) => {
+        const plan = dispatchPlan(a, role, models, '', process.env, { binaries, configFile: configFile() });
+        const { state, windows, reason } = readQuota({ toolId: a.id, model: plan.model ?? null, exe: plan.exe ?? null });
+        return { tool: a.id, model: plan.model ?? null, state, windows, reason };
+      });
+      if (opt.json) io.out(JSON.stringify(rows, null, 2));
+      else for (const r of rows) io.out(quotaLine(r.tool, r.model, r));
+      return opt.tool && rows[0].state === 'low' ? 3 : 0;
+    } catch (e) {
+      return fail(e instanceof Error ? e.message : String(e));
+    }
   }
 
   if (cmd === 'hooks') {

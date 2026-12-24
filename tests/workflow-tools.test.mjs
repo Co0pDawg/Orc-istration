@@ -12,7 +12,7 @@ import { main, isoNow } from '../tools/orc.mjs';
 import { score, tierOf, riskPaths } from '../tools/lib/prsize.mjs';
 import { textCheck } from '../tools/lib/textcheck.mjs';
 import { pollUntil } from '../tools/lib/poll.mjs';
-import { gitTop, treeHashes } from '../tools/lib/gate.mjs';
+import { gitTop, resolveCommand, treeHashes } from '../tools/lib/gate.mjs';
 
 // No test in this file can reach the real home folder.
 isolateHome();
@@ -451,7 +451,7 @@ test('gate CLI: PASS on exit 0 with an unchanged tree, the log outside it holdin
   const hashes = treeHashes(gitTop(dir));
   const r = await run(['gate', '--dir', dir, '--', process.execPath, '-e', 'console.log("hi " + process.argv[1]); console.error("there")', '--', '--help']);
   assert.strictEqual(r.code, 0, r.err);
-  assert.strictEqual(r.err, 'next: dispatch the refuter with this GATE PASS line under its Known');
+  assert.strictEqual(r.err, `gate: ${process.execPath} -> ${process.execPath}\nnext: dispatch the refuter with this GATE PASS line under its Known`);
   const m = new RegExp(`^GATE PASS exit 0 in \\d+\\.\\ds at (${ISO}) tree (${HEX}) log (.+)$`).exec(r.out);
   assert.ok(m, r.out);
   assert.ok(Math.abs(Date.parse(m[1]) - Date.now()) < 60000, 'the finish time is now');
@@ -487,7 +487,7 @@ test('gate CLI: a failing command FAILs with its exit code and the last 20 log l
   const r = await run(['gate', '--dir', dir, '--out', out, '--', process.execPath, '-e', script]);
   assert.strictEqual(r.code, 3);
   assert.match(r.out, new RegExp(`^GATE FAIL exit 3 in \\d+\\.\\ds at ${ISO} tree ${HEX} log ${esc(out)}$`));
-  assert.strictEqual(r.err, [...Array.from({ length: 20 }, (_, i) => `row ${i + 6}`), 'next: send this output to the same builder, not to a refuter'].join('\n'));
+  assert.strictEqual(r.err, [`gate: ${process.execPath} -> ${process.execPath}`, ...Array.from({ length: 20 }, (_, i) => `row ${i + 6}`), 'next: send this output to the same builder, not to a refuter'].join('\n'));
   assert.ok(fs.existsSync(out), 'the --out folder is created');
 });
 
@@ -523,7 +523,7 @@ test('gate CLI: --timeout kills the command and FAILs with 124', async () => {
   const r = await run(['gate', '--dir', dir, '--out', out, '--timeout', '1', '--', process.execPath, '-e', 'setTimeout(() => {}, 30000)']);
   assert.strictEqual(r.code, 124, r.err);
   assert.match(r.out, new RegExp(`^GATE FAIL exit 124 in `));
-  assert.match(r.err, /^gate: timed out after 1s; killing the process tree/);
+  assert.match(r.err, /^gate: timed out after 1s; killing the process tree/m);
   assert.match(r.err, /^next: the gate timed out, so it proves nothing about the code and its test process may still hold the tree: prove it is gone/m);
   assert.doesNotMatch(r.err, /^next: send this output to the same builder/m);
   assert.ok(Date.now() - t0 < 15000, 'returned well before the command would have ended');
@@ -540,6 +540,72 @@ test('gate CLI: --shell runs one line through the platform shell, pipes included
   const fail = await run(['gate', '--dir', dir, '--out', out, '--shell', `${node} -e "process.exit(5)"`]);
   assert.strictEqual(fail.code, 5);
   assert.match(fail.out, /^GATE FAIL exit 5 /);
+});
+
+// Folders each holding a file of one name, runnable on this platform; the first prints "one", the second "two".
+function twoInterpreters(name) {
+  const win = process.platform === 'win32';
+  return ['one', 'two'].map((word) => {
+    const dir = fs.realpathSync.native(tempDir(`interp-${word}`));
+    const file = path.join(dir, win ? `${name}.exe` : name);
+    // hostname.exe and whoami.exe stand for two versions of one program.
+    if (win) fs.copyFileSync(path.join(process.env.SystemRoot, 'System32', word === 'one' ? 'hostname.exe' : 'whoami.exe'), file);
+    else fs.writeFileSync(file, `#!/bin/sh\necho ${word}\n`, { mode: 0o755 });
+    return { dir, file };
+  });
+}
+
+test('gate names the file it runs and warns when PATH holds another of that name', async () => {
+  const repo = gateRepo();
+  const out = path.join(tempDir('gate-log'), 'run.log');
+  const [one, two] = twoInterpreters('orcprobe');
+  const saved = process.env.PATH;
+  const gate = async (...argv) => (await run(['gate', '--dir', repo, '--out', out, ...argv]));
+  try {
+    for (const [first, second] of [[one, two], [two, one]]) {
+      process.env.PATH = [first.dir, first.dir, second.dir, saved].join(path.delimiter);
+      const direct = spawnSync(first.file, { encoding: 'utf8' }).stdout;
+      for (const argv of [['--', 'orcprobe'], ['--shell', 'orcprobe && exit 0']]) {
+        const r = await gate(...argv);
+        assert.strictEqual(r.code, 0, r.err);
+        assert.strictEqual(r.err.split('\n')[0].toLowerCase(), `gate: orcprobe -> ${first.file}`.toLowerCase());
+        assert.strictEqual(r.err.split('\n')[1].toLowerCase(), `WARN gate: PATH also holds ${second.file}; name the full path if orcprobe should be another one`.toLowerCase());
+        assert.strictEqual(fs.readFileSync(out, 'utf8').trim(), direct.trim(), 'the named file is the one that ran');
+      }
+      // A full path names one file, and a word the shell runs itself is no file.
+      assert.doesNotMatch((await gate('--', first.file)).err, /WARN/);
+      assert.doesNotMatch((await gate('--shell', 'echo orcprobe')).err, /->|WARN/);
+    }
+  } finally {
+    process.env.PATH = saved;
+  }
+});
+
+test('resolveCommand follows Windows\' own order: the work folder, .com before .exe, and never a .cmd', { skip: process.platform !== 'win32' && 'Windows only' }, () => {
+  const [one, two] = twoInterpreters('orcprobe');
+  const cwd = fs.realpathSync.native(tempDir('interp-cwd'));
+  const env = { ...process.env, PATH: `${one.dir};${two.dir}` };
+  delete env.NoDefaultCurrentDirectoryInExePath;
+  const has = (dir, name, like = two.file) => {
+    fs.copyFileSync(like, path.join(dir, name));
+    return path.join(dir, name);
+  };
+  // What Node really starts: its own lookup reads NoDefaultCurrentDirectoryInExePath from the parent process.
+  const ran = (name, extra = {}) => spawnSync(process.execPath, ['-e', 'process.stdout.write(require("child_process").spawnSync(process.argv[1], { cwd: process.argv[2] }).stdout ?? "")', name, cwd], { env: { ...env, ...extra }, encoding: 'utf8' }).stdout;
+  const direct = (file) => spawnSync(file, { encoding: 'utf8' }).stdout;
+  const same = (name, file, extra = {}) => {
+    assert.strictEqual(resolveCommand(name, { cwd, env: { ...env, ...extra } }).file?.toLowerCase(), file.toLowerCase());
+    assert.strictEqual(ran(name, extra), direct(file), `${name} runs ${file}`);
+  };
+  same('orcprobe', one.file);
+  const com = has(one.dir, 'orcprobe.com');
+  same('orcprobe', com);
+  const here = has(cwd, 'orcprobe.exe');
+  same('orcprobe', here);
+  same('orcprobe', com, { NoDefaultCurrentDirectoryInExePath: '1' });
+  fs.writeFileSync(path.join(two.dir, 'shimmed.cmd'), '@echo off\r\n');
+  assert.deepStrictEqual(resolveCommand('shimmed', { cwd, env }), { file: null, others: [path.join(two.dir, 'shimmed.cmd')] });
+  assert.strictEqual(resolveCommand('shimmed', { cwd, env, shell: true }).file?.toLowerCase(), path.join(two.dir, 'shimmed.cmd').toLowerCase());
 });
 
 test('gate CLI: usage errors exit 2; outside a work tree or a command that cannot start fail', async () => {

@@ -14,7 +14,7 @@ import { resolveExecutable } from '../tools/lib/dispatch.mjs';
 import { orcaDisplayCommand, orcaOutcome, orcaPlan, resolveOrcaExecutable } from '../tools/lib/orca.mjs';
 import { knownTools } from '../tools/lib/models.mjs';
 import { parseMarchingOrders } from '../tools/lib/brief.mjs';
-import { q, esc } from './helpers.mjs';
+import { q, esc, STUB_USAGE_BRANCH } from './helpers.mjs';
 
 // No test in this file can reach the real home folder: commands that default --home use this scratch one.
 isolateHome();
@@ -36,7 +36,7 @@ setEnv(process.env, 'PATH', SAFE_PATH);
 setEnv(process.env, 'LOCALAPPDATA', tempDir('localappdata'));
 for (const k of Object.keys(process.env)) {
   const up = k.toUpperCase();
-  if (up.startsWith('ORC_TOOL_BIN_') || up === 'ORCA_CLI_COMMAND' || up === 'ORC_HEADLESS') delete process.env[k];
+  if (up.startsWith('ORC_TOOL_BIN_') || up === 'ORCA_CLI_COMMAND' || ['ORC_HEADLESS', 'CLAUDE_CODE_SESSION_ID', 'CODEX_HOME'].includes(up)) delete process.env[k];
 }
 
 const TOOLS = knownTools(REPO);
@@ -110,7 +110,7 @@ function briefFile() {
 function stub(dir, { auth = 0, hang = false, name = 'stub.mjs', version = 0 } = {}) {
   const file = path.join(dir, name);
   fs.writeFileSync(file, `import fs from 'node:fs';
-if (${hang}) setInterval(() => {}, 1000);
+${STUB_USAGE_BRANCH}if (${hang}) setInterval(() => {}, 1000);
 else if (process.argv[2] === '--version') { console.log('stub-tool 9.9.9'); process.exit(${version}); }
 else if (['auth', 'login'].includes(process.argv[2]) && process.argv[3] === 'status') { console.log('Logged in as someone@example.com'); process.exit(${auth}); }
 else {
@@ -1240,6 +1240,28 @@ test('doctor with no state home: exit 0, a WARN for config.json, and nothing cre
   const parsed = JSON.parse(j.out);
   assert.equal(parsed.ok, true);
   assert.deepEqual(parsed.checks.map((c) => `${c.level} ${c.check}`), ['WARN config', 'OK models']);
+});
+
+test('doctor counts the anomaly lines due for promotion that no closed status ends', () => {
+  const data = dataDir({ version: 1 });
+  const warn = (text) => {
+    fs.mkdirSync(path.join(data, 'log'), { recursive: true });
+    fs.writeFileSync(path.join(data, 'log', 'anomalies.md'), text);
+    return cli(['doctor', '--home', tempDir('home')], data).out.split('\n').filter((l) => / anomalies: /.test(l));
+  };
+  assert.deepEqual(warn('# Log\n- odd thing. open\n'), []);
+  const lines = warn([
+    '# Log',
+    '- a: repeat, so due for a fix in x. open',
+    '- b: Due for promotion.',
+    '- c: due for a fix. tooled (PR 12, see (y))',
+    '2026-12-01 | p | due for promotion | x | y | ruled: the notes',
+    '- d: due for promotion. closed.',
+    '- e: tooled once (PR 3), due for a routing fix again',
+    '- f: no repeat. open',
+  ].join('\r\n'));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /^WARN anomalies: 3 line\(s\) of .*anomalies\.md are due for promotion or a fix and not closed: 2, 3, 7$/);
 });
 
 test('doctor checks each active tool, the routing table and the board; FAIL exits 1; --json is one object', async () => {

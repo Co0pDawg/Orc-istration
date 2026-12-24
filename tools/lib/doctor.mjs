@@ -266,6 +266,18 @@ export async function runDoctor({ repo, home, json, io, env = process.env, timeo
     });
   }
 
+  // Repeats in the anomaly log that were marked for promotion and never closed. A status ends the line, or fills the last
+  // column of a table-style entry, with an optional note in parentheses (orchestration/README.md, "Anomaly log").
+  const anomalies = path.join(orcHome(env), 'log', 'anomalies.md');
+  if (fs.existsSync(anomalies)) {
+    await guarded('anomalies', undefined, async () => {
+      const status = '(?:tooled|ruled|closed|memory|dropped)\\b';
+      const closed = new RegExp(`\\|\\s*${status}[^|]*$|\\b${status}\\s*(?:\\((?:[^()]|\\([^()]*\\))*\\))?[.\\s]*$`, 'i');
+      const due = readText(anomalies).split('\n').flatMap((l, i) => (/\bdue for\b/i.test(l) && !closed.test(l) ? [i + 1] : []));
+      if (due.length) add('WARN', 'anomalies', `${due.length} line(s) of ${anomalies} are due for promotion or a fix and not closed: ${due.join(', ')}`);
+    });
+  }
+
   // Retired board.local.md: warn whenever the file still exists in <home>/.claude/, even without config.json.
   const retiredBoard = path.join(home, '.claude', 'board.local.md');
   if (fs.existsSync(retiredBoard)) {

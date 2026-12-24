@@ -14,7 +14,8 @@ import { costlog, dispatchRows } from '../tools/lib/costlog.mjs';
 import { mergeHooks, formatLike, setAntigravityGuard, antigravityGuardScript, antigravityGuardEntry } from '../tools/lib/hooks.mjs';
 import { killTree, runDispatch } from '../tools/lib/dispatch.mjs';
 import { run as reminder } from '../tools/board-reminder.mjs';
-import { q } from './helpers.mjs';
+import { q, STUB_USAGE_BRANCH } from './helpers.mjs';
+import { HEADLESS_NOTE } from '../adapters/antigravity.mjs';
 
 // No test in this file can reach the real home folder: commands that default --home use this scratch one.
 isolateHome();
@@ -42,7 +43,7 @@ function agentFree(env, extra = {}) {
     for (const k of Object.keys(out)) if (k.toLowerCase() === key.toLowerCase()) delete out[k];
     out[key] = value;
   };
-  for (const k of Object.keys(out)) if (k.startsWith('ORC_TOOL_BIN_') || k === 'ORC_HEADLESS' || k.toUpperCase() === 'CLAUDECODE') delete out[k];
+  for (const k of Object.keys(out)) if (k.startsWith('ORC_TOOL_BIN_') || k === 'ORC_HEADLESS' || ['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CODEX_HOME'].includes(k.toUpperCase())) delete out[k];
   set('PATH', [tempDir('nopath'), ...(process.platform === 'win32' ? [path.join(process.env.SystemRoot ?? 'C:/Windows', 'System32')] : [])].join(path.delimiter));
   set('LOCALAPPDATA', tempDir('localappdata'));
   for (const [k, v] of Object.entries(extra)) set(k, v);
@@ -760,7 +761,7 @@ test('dispatch --dry-run prints the argv for antigravity and claude-code', () =>
   const agy = isolated(['dispatch', '--tool', 'antigravity', '--role', 'scout', '--brief', brief, '--dry-run']);
   assert.equal(agy.code, 0, agy.err);
   const slug = models.antigravity.headless.low;
-  assert.ok(agy.out.includes(` -p ${JSON.stringify(fs.readFileSync(brief, 'utf8'))} --agent scout --model ${slug} --output-format json --disable-slash-commands\n`), agy.out);
+  assert.ok(agy.out.includes(` -p ${JSON.stringify(fs.readFileSync(brief, 'utf8') + HEADLESS_NOTE)} --agent scout --model ${slug} --output-format json --disable-slash-commands --settings `), agy.out);
   assert.match(agy.out, /stdin: none/);
   const cc = isolated(['dispatch', '--tool', 'claude-code', '--role', 'builder', '--brief', brief, '--dry-run']);
   assert.equal(cc.code, 0, cc.err);
@@ -788,7 +789,7 @@ function stub(dir) {
   const file = path.join(dir, 'stub.mjs');
   fs.writeFileSync(file, `import fs from 'node:fs';
 import { spawn } from 'node:child_process';
-const dir = ${JSON.stringify(dir)};
+${STUB_USAGE_BRANCH}const dir = ${JSON.stringify(dir)};
 const stdin = process.stdin.isTTY ? '' : await new Promise((r) => { let s = ''; process.stdin.setEncoding('utf8'); process.stdin.on('data', (c) => (s += c)); process.stdin.on('end', () => r(s)); process.stdin.on('error', () => r(s)); });
 fs.writeFileSync(dir + '/argv.json', JSON.stringify(process.argv.slice(2)));
 fs.writeFileSync(dir + '/stdin.txt', stdin);
@@ -823,7 +824,7 @@ test('dispatch real run passes the brief byte-identical, with no shell, and retu
     const stdin = fs.readFileSync(path.join(dir, 'stdin.txt'), 'utf8');
     if (tool === 'antigravity') {
       assert.equal(argv[0], '-p');
-      assert.equal(argv[1], text, 'brief arrives byte-identical as one argument');
+      assert.equal(argv[1], text + HEADLESS_NOTE, 'brief arrives byte-identical, then the headless note, as one argument');
       assert.ok(argv.includes('--disable-slash-commands'), 'antigravity headless passes --disable-slash-commands');
       assert.equal(stdin, '');
     } else {
@@ -838,7 +839,7 @@ test('dispatch real run passes the brief byte-identical, with no shell, and retu
 function resultStub(dir) {
   const file = path.join(dir, 'result-stub.mjs');
   fs.writeFileSync(file, `import fs from 'node:fs';
-const pad = Number(process.env.STUB_PAD ?? 0);
+${STUB_USAGE_BRANCH}const pad = Number(process.env.STUB_PAD ?? 0);
 const line = 'x'.repeat(99) + '\\n';
 let out = line.repeat(Math.floor(pad / 100));
 if (process.env.STUB_STDOUT_FILE) out += fs.readFileSync(process.env.STUB_STDOUT_FILE, 'utf8');
@@ -868,23 +869,26 @@ test('dispatch antigravity: exit 1 with one stderr line, then the next: line, wh
 
   const denied = runWith(`${AGY_DENIED}\n`);
   assert.strictEqual(denied.code, 1);
-  assert.strictEqual(denied.err, `dispatch: antigravity ended with a denied permission and no report\n${NEXT_FAILED}`);
+  assert.strictEqual(denied.err, `dispatch: antigravity ended with a denied permission (command) and no report\n${NEXT_FAILED}`);
   assert.strictEqual(command(denied.out), `${AGY_DENIED}\n`, 'the output passes through unchanged');
 
   const error = runWith(AGY_ERROR);
   assert.strictEqual(error.code, 1);
   assert.strictEqual(error.err, `dispatch: antigravity reported ERROR: no response\n${NEXT_FAILED}`);
   assert.strictEqual(command(error.out), AGY_ERROR);
+  // An ERROR that also carries a denial names both, whatever the response says.
+  const both = runWith(JSON.stringify({ ...JSON.parse(AGY_ERROR), response: 'stopped early', denied_actions: [{ action: 'read_file' }, { action: 'command' }, { action: 'read_file' }] }));
+  assert.strictEqual(both.err, `dispatch: antigravity reported ERROR: stopped early; denied: read_file, command\n${NEXT_FAILED}`);
   // A pretty-printed ERROR object after other lines, with a reason in its response, and a non-zero tool exit.
   const pretty = runWith(`working...\n${JSON.stringify({ ...JSON.parse(AGY_ERROR), response: 'quota reached\nmore' }, null, 2)}\n`, { STUB_EXIT: '2' });
   assert.strictEqual(pretty.code, 1);
   assert.strictEqual(pretty.err, `dispatch: antigravity reported ERROR: quota reached\n${NEXT_FAILED}`);
 
-  // A denied permission with a report is not a failure: the agent worked around it and said so.
+  // A denied permission with a report is not a failure, but stderr still names what was denied.
   const deniedWithReport = JSON.stringify({ ...JSON.parse(AGY_DENIED), response: 'STATUS: DONE\nCHANGED: a.mjs' });
   const worked = runWith(`${deniedWithReport}\n`);
   assert.strictEqual(worked.code, 0, worked.err);
-  assert.strictEqual(worked.err, 'next: read the report\n');
+  assert.strictEqual(worked.err, 'dispatch: antigravity was denied command, which can end a run early: check that the report is complete\nnext: read the report\n');
 
   const ok = runWith(`${AGY_OK}\n`);
   assert.strictEqual(ok.code, 0, ok.err);
@@ -999,7 +1003,7 @@ test('dispatch antigravity: a tool that exits while a grandchild still holds std
   // The grandchild inherits the stub's stdout (the pipe orc reads) and outlives it, detached.
   fs.writeFileSync(file, `import fs from 'node:fs';
 import { spawn } from 'node:child_process';
-const g = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { detached: true, stdio: ['ignore', 'inherit', 'ignore'], windowsHide: true });
+${STUB_USAGE_BRANCH}const g = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { detached: true, stdio: ['ignore', 'inherit', 'ignore'], windowsHide: true });
 fs.writeFileSync(${JSON.stringify(pidFile)}, String(g.pid));
 g.unref();
 process.stdout.write(process.env.STUB_RESULT + '\\n', () => process.exit(Number(process.env.STUB_EXIT)));
@@ -1052,17 +1056,17 @@ test('dispatch antigravity: a reader that closes early stops the pass-through, n
 
 test('antigravity headlessResult reads the last result object; null when there is none', async () => {
   const agy = (await import('../adapters/antigravity.mjs')).default;
-  assert.deepStrictEqual(agy.headlessResult(`${AGY_DENIED}\n`), { ok: true, status: 'SUCCESS', response: '', denied: 1, tokens: 40019 });
-  assert.deepStrictEqual(agy.headlessResult(`log line\r\n${AGY_ERROR}\r\n`), { ok: false, status: 'ERROR', response: '', denied: 0, tokens: 349212 });
-  assert.deepStrictEqual(agy.headlessResult(`{"note":1}\n${JSON.stringify(JSON.parse(AGY_OK), null, 2)}`), { ok: true, status: 'SUCCESS', response: 'STATUS: DONE\nCHANGED: a.mjs', denied: 0, tokens: 900 });
+  assert.deepStrictEqual(agy.headlessResult(`${AGY_DENIED}\n`), { ok: true, status: 'SUCCESS', response: '', error: '', denied: ['command'], tokens: 40019 });
+  assert.deepStrictEqual(agy.headlessResult(`log line\r\n${AGY_ERROR}\r\n`), { ok: false, status: 'ERROR', response: '', error: '', denied: [], tokens: 349212 });
+  assert.deepStrictEqual(agy.headlessResult(`{"note":1}\n${JSON.stringify(JSON.parse(AGY_OK), null, 2)}`), { ok: true, status: 'SUCCESS', response: 'STATUS: DONE\nCHANGED: a.mjs', error: '', denied: [], tokens: 900 });
   // Lines after the result object are ignored; of two objects the last wins; an object written inside the response
   // text is part of that string, not a result.
-  assert.deepStrictEqual(agy.headlessResult(`${AGY_ERROR}\nshutdown noise\n`), { ok: false, status: 'ERROR', response: '', denied: 0, tokens: 349212 });
-  assert.deepStrictEqual(agy.headlessResult(`${AGY_ERROR}\n{"oops":1}\n{"status": cut`), { ok: false, status: 'ERROR', response: '', denied: 0, tokens: 349212 });
+  assert.deepStrictEqual(agy.headlessResult(`${AGY_ERROR}\nshutdown noise\n`), { ok: false, status: 'ERROR', response: '', error: '', denied: [], tokens: 349212 });
+  assert.deepStrictEqual(agy.headlessResult(`${AGY_ERROR}\n{"oops":1}\n{"status": cut`), { ok: false, status: 'ERROR', response: '', error: '', denied: [], tokens: 349212 });
   assert.deepStrictEqual(agy.headlessResult(`${AGY_OK}\n${AGY_ERROR}\n`).status, 'ERROR');
   assert.deepStrictEqual(agy.headlessResult(`${AGY_ERROR}\n${AGY_OK}\n`).status, 'SUCCESS');
   const nested = JSON.stringify({ status: 'SUCCESS', response: 'saw\n{"status":"ERROR","response":""}\nand {"status":"ERROR"} in a log', usage: { inner: { status: 'ERROR' } } }, null, 2);
-  assert.deepStrictEqual(agy.headlessResult(`${nested}\n`), { ok: true, status: 'SUCCESS', response: 'saw\n{"status":"ERROR","response":""}\nand {"status":"ERROR"} in a log', denied: 0, tokens: null });
+  assert.deepStrictEqual(agy.headlessResult(`${nested}\n`), { ok: true, status: 'SUCCESS', response: 'saw\n{"status":"ERROR","response":""}\nand {"status":"ERROR"} in a log', error: '', denied: [], tokens: null });
   for (const none of ['', 'plain text\n', '{"status": cut off', '[1,2]', '{"no_status":true}', AGY_ERROR.slice(10)]) {
     assert.strictEqual(agy.headlessResult(none), null, JSON.stringify(none));
   }
@@ -2185,7 +2189,7 @@ test('R1/R8: UTF-16 LE and UTF-8-BOM briefs reach the tool as the decoded UTF-8 
       const r = isolated(['dispatch', '--tool', tool, '--role', role, '--brief', brief], env);
       assert.equal(r.code, 0, `${name} ${tool}: ${r.err}`);
       const got = tool === 'antigravity'
-        ? JSON.parse(fs.readFileSync(path.join(dir, 'argv.json'), 'utf8'))[1]
+        ? JSON.parse(fs.readFileSync(path.join(dir, 'argv.json'), 'utf8'))[1].slice(0, -HEADLESS_NOTE.length)
         : fs.readFileSync(path.join(dir, 'stdin.txt'), 'utf8');
       assert.equal(got, text, `${name} ${tool}: decoded once, clean UTF-8`);
     }
