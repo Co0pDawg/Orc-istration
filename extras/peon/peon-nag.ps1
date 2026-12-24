@@ -49,8 +49,9 @@ if ($Mode -eq 'loop'){
   exit 0
 }
 
-# Hook modes. Headless runs (claude -p, the SDK) have nobody to nag.
-if ($env:CLAUDE_CODE_ENTRYPOINT -like 'sdk*') { exit 0 }
+# Hook modes. Headless runs have nobody to nag.
+. (Join-Path $PSScriptRoot 'headless.ps1')
+if (Test-Headless) { exit 0 }
 try { $ev = [Console]::In.ReadToEnd() | ConvertFrom-Json } catch { exit 0 }
 $sid = [string]$ev.session_id
 if (-not $sid) { exit 0 }
