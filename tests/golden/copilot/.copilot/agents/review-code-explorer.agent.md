@@ -28,7 +28,8 @@ Your prompt gives the setup checkout's path; the `review/` files below live ther
 
 Work in two stages, both written out in your output.
 
-1. **Angles first, as their own step.** Run each angle below (A–F and I; angles G and H belong to
+1. **Angles first, as their own step.** Skip this step when neither `code-reviewer` nor `architecture-reviewer` is
+   selected. Run each angle below (A–F and I; angles G and H belong to
    `review-failure-explorer`, and on a large diff where `review-design-explorer` runs, your prompt moves E, F and I to
    it; otherwise keep them) over the whole diff and write an
    `ANGLE <letter>:` block listing its candidates (up to about six per angle, one line each: file:line and the

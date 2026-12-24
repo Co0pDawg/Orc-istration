@@ -43,14 +43,14 @@ Run `ticket-coverage` whenever the run has a ticket brief, whatever the diff con
 
 `code-simplifier` and `type-design-analyzer` are **opt-in** and never auto-selected (unless the project's review rules
 add a trigger under [Project paths](#project-paths)). Run them with the `simplify` or `types` scope keyword; because
-scope keywords restrict the run to the lanes they name, passing `simplify` alone runs only `code-simplifier`. To add
+scope keywords restrict the run to the lanes they name, `simplify` alone runs only `code-simplifier`, without the bug-hunting angles. To add
 either lane to a normal review, run it as a second pass.
 
 `cold-read` is auto-selected only when the diff is **Large** (60 files or more, or 2000 changed lines or more, per
 `review/PROCEDURE.md` Step 2); the `cold` scope keyword runs it on any diff. When it is not selected, the report and
 run log say `Cold read: not run (diff not Large)`, or `not run (scope filter)` when scope filters left it out of a Large
-diff. It needs no ticket brief: the commit messages are an account to
-check. With no commits, PR description or brief (uncommitted work), the comparison is skipped and the report says
+diff. When it is selected it needs no ticket brief: the commit messages are an account to check. Selected
+with no commits, PR description or brief (uncommitted work), the comparison is skipped and the report says
 `Cold read: not run (no account)`.
 
 ## Step 2 — Run based on file patterns

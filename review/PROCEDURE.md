@@ -131,15 +131,18 @@ deletions = changed lines):
   `review-failure-explorer`.
 - Otherwise the table above applies as is, without `review-design-explorer`.
 
+Angles A–F and I belong to `code-reviewer` and `architecture-reviewer`. When neither lane is selected (`simplify`,
+`types` or `comments` alone), nobody runs them, on a diff of any size: tell the explorer to skip its angles.
+
 Say the size and grouping in one line.
 
 With a `BRIEF`, also select `ticket-coverage`; without one, drop it and say so in one line.
 
 If scope filter keywords were provided, restrict the selected lanes to the ones they name (branch-name tokens alone do
-not restrict anything) — for example, passing `simplify` alone runs only `code-simplifier`. `simplify`, `types`,
+not restrict anything) — for example, `simplify` alone runs only `code-simplifier`, without the angles. `simplify`, `types`,
 `cold`, `arch`, `secondary` and `tickets` select their lane even when the trigger tables or diff size did not
 (`tickets` still needs a `BRIEF`). To add an opt-in lane (`simplify` or `types`, or `cold` on a non-Large diff) on top
-of a normal review, run it as a second pass:
+of a normal review, run it as a second pass. The keywords:
 
 | Keyword | Lane |
 |---------|-------|
@@ -213,7 +216,8 @@ Each explorer's prompt holds:
 - For `review-checklist-explorer` with the `secondary-artifacts` lane: any list of likely-stale artifacts the caller
   passed (a plan's list), as candidates to judge
 - For `review-code-explorer` (and `review-design-explorer` when it runs) on a large diff: which of them runs angles E,
-  F and I (`review-design-explorer` when it runs; otherwise `review-code-explorer` keeps them)
+  F and I (`review-design-explorer` when it runs; otherwise `review-code-explorer` keeps them). On any diff where neither
+  `code-reviewer` nor `architecture-reviewer` is selected: to skip all its angles
 
 Note each explorer's agent id; lead routing resumes them.
 
@@ -378,7 +382,7 @@ rows (`<id>a`) the agents added. **Static** is `ticket-coverage`'s status. Omit 
 nothing. Omit **Runtime checks**, **Refuted by verification** and the `Verification:` line when they would be empty.
 `Cold read:` is the verifier's grade and counts (`dropped` is its count of differences that came from a wrong cold
 read), and the cold reader's `BLIND:` line; or `not run` with the reason (`diff not Large`,
-`scope filter` or `no account`), so a skipped cold read never reads as a clean one. With a grade of `C` or worse, add under the
+`scope filter`, `no account` or `<which agent>: <reason>`), so a skipped cold read never reads as a clean one. With a grade of `C` or worse, add under the
 Verdict block: "The description cannot stand in for the diff: rewrite it before opening the PR." With no PR
 description yet, say instead: "Cover these in the PR description." A cold read that was not blind keeps its grade,
 but say in one line that it may have missed what the leaked intent described.

@@ -21,7 +21,7 @@ Agents: <explorers run, each with its lanes — naming `on <tool>` for any route
 Leads: <N raised, N confirmed, N plausible, N refuted>
 Verification: <N checked, N confirmed, N plausible, N refuted>   <!-- only when finding verification ran -->
 Verdict: <verdict> — N issue / N warning / N suggestion / N nit / N question
-Cold read: <grade> — N omission / N contradiction / N unsupported, N dropped; blind | not blind (<what was seen>)   <!-- or `not run (<reason>)`: `diff not Large`, `scope filter` or `no account` -->
+Cold read: <grade> — N omission / N contradiction / N unsupported, N dropped; blind | not blind (<what was seen>)   <!-- or `not run (<reason>)`: `diff not Large`, `scope filter`, `no account` or `<which agent>: <reason>` -->
 Carried forward: N of M findings (from <previous log file>)   <!-- only when a previous run exists -->
 Searched: <secondary-artifacts' Searched: line, verbatim>   <!-- only when secondary-artifacts ran; its Not searched: lines go here too -->
 
@@ -56,10 +56,12 @@ Searched: <secondary-artifacts' Searched: line, verbatim>   <!-- only when secon
 
 | # | Lane | Defect (one line) | Where | Found by | Why missed |
 |---|------|-------------------|-------|----------|------------|
-| 1 | silent-failure-hunter | <one-line summary> | file:line | teammate | <what the lane did not check> |
+| 1 | silent-failure-hunter | <issue or warning>: <one-line summary> | file:line | teammate | <what the lane did not check> |
 ```
 
 - Record one when a defect in code the review covered is found by a later reviewer or check after the panel ran on the same change: the second reviewer (wrap-up), CI after the PR opened, a live run, a teammate or production. A defect the review panel itself caught after the loop's refuter accepted is a loop escape (cost log only), not a panel escape.
+- Append it to the normal review's log, never to that of a `simplify`, `types` or `cold` second pass, whose `Agents:` line names only that lane.
+- **Defect** starts with its severity by the lane's bands, `issue:` or `warning:` (older rows have none).
 - **Lane** is the lane whose checklist should have caught it (exact lane names, comma-separated when two should have), not the lane that happened to run.
 - **Found by** is who or what found it: `teammate`, `live run`, `production`, `second reviewer (<tool>)`, `CI`, or a short name for another source.
 - **Why missed** is the rule or angle the lane lacked, written as a general rule; it is the recall payload, as a false-positive reason is the precision payload.
