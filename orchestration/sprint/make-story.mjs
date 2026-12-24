@@ -8,9 +8,9 @@ import { fileURLToPath } from 'node:url';
 
 const USAGE = 'usage: node make-story.mjs --events <sprint-events.json> --meta <story-meta.json> [--template <path>] --out <docs/story.html>';
 const BLOCK = /(<script type="application\/json" id="sprint-events">)[\s\S]*?(<\/script>)/g;
-const KINDS = ['requirement', 'decision', 'build', 'review', 'correction', 'milestone'];
-const AC_STATUSES = ['met', 'not met'];
-const ISO_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
+export const KINDS = ['requirement', 'decision', 'build', 'review', 'correction', 'milestone'];
+export const AC_STATUSES = ['met', 'not met'];
+export const ISO_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 function fail(message) {
   process.stderr.write(`make-story: ${message}\n${USAGE}\n`);
@@ -47,13 +47,13 @@ function readJson(file, label) {
   }
 }
 
-const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-const isIso = (v) => typeof v === 'string' && ISO_WITH_OFFSET.test(v) && !Number.isNaN(Date.parse(v));
-const isCount = (v) => Number.isInteger(v) && v >= 0;
-const ISO_RULE = 'must be an ISO time with an offset (Z, +HH:MM or -HH:MM)';
+export const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+export const isIso = (v) => typeof v === 'string' && ISO_WITH_OFFSET.test(v) && !Number.isNaN(Date.parse(v));
+export const isCount = (v) => Number.isInteger(v) && v >= 0;
+export const ISO_RULE = 'must be an ISO time with an offset (Z, +HH:MM or -HH:MM)';
 
 // The first violation in the events, or null. Corrections missing caughtBy, fix or guard become warnings.
-function checkEvents(events, warnings) {
+export function checkEvents(events, warnings) {
   if (!Array.isArray(events)) return 'must hold a JSON array';
   for (const [i, e] of events.entries()) {
     const at = `events[${i}]`;
@@ -71,7 +71,7 @@ function checkEvents(events, warnings) {
 }
 
 // The first violation in the meta, or null.
-function checkMeta(meta) {
+export function checkMeta(meta) {
   if (!isObject(meta)) return 'must hold a JSON object';
   for (const key of ['start', 'deadline', 'coreComplete']) {
     if (meta[key] !== undefined && !isIso(meta[key])) return `meta.${key} ${ISO_RULE}`;

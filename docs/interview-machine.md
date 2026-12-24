@@ -89,7 +89,7 @@ Tell the user in one line that the sprint kit is installed and verified.
 
 ## 6. Start the sprint
 
-In the exercise folder, start the sprint with the minutes and the task, for example `/sprint 45` followed by the interviewer's task, or "start a 45-minute sprint: <task>". The skill reads `orchestration/sprint.md` from the clone (the rulebook's "Setup checkout (this machine)" line points at it) and runs the timebox. A pasted task is taken as a finished brief ("as given"), and Claude first asks up to 4 questions about its gaps, marking the ones to put to the interviewer; to show requirements gathering instead, say the interviewer is the client, and the sprint starts with Discover: you ask the questions and the agreed `REQUIREMENTS.md` is the first commit. When the task is to fix bugs in the interviewer's code, say "a bug hunt sprint". The bug-hunt procedure, the story-page template, `make-story.mjs` and the theme are also read from the clone (`orchestration/sprint/`), so delete the clone only after the sprint. There is no board on this machine; the rulebook says so, and sprint mode waives it anyway.
+In the exercise folder, start the sprint with the minutes and the task, for example `/sprint 45` followed by the interviewer's task, or "start a 45-minute sprint: <task>". The skill reads `orchestration/sprint.md` from the clone (the rulebook's "Setup checkout (this machine)" line points at it) and runs the timebox. A pasted task is taken as a finished brief ("as given"), and Claude first asks up to 4 questions about its gaps, marking the ones to put to the interviewer; to show requirements gathering instead, say the interviewer is the client, and the sprint starts with Discover: you ask the questions and the agreed `REQUIREMENTS.md` is the first commit. When the task is to fix bugs in the interviewer's code, say "a bug hunt sprint". The bug-hunt procedure, the sprint logger (`sprint-log.mjs`), the story-page template, `make-story.mjs` and the theme are also read from the clone (`orchestration/sprint/`), so delete the clone only after the sprint. There is no board on this machine, so `sprint-log.mjs` only writes the local record (`sprint-events.json` and `story-meta.json`), and exporting the story page (`make-story.mjs`) is the way to show the sprint. The record sits in the exercise folder, where the files are yours to keep or delete; a bug hunt keeps it in `<home>/.orc/sprints/` instead, out of the interviewer's repo, and step 7 removes it.
 
 ## 7. Clean up afterwards
 
@@ -105,6 +105,8 @@ node "<clone>/tools/orc.mjs" uninstall --tool claude-code --home "<home>" --appl
 - A `WARN` line means something could not be undone as planned (a backup gone, a file in the way); show it to the user.
 - The output ends with a `left: <path> (<why>)` line for every `.orc-backup-` file it leaves. Delete only the ones it calls a copy of a kit file (`safe to delete`), with the user's yes. Show every other one to the user as possibly theirs (`it may be the owner's`, the original of a kept file, the settings backup) and leave it unless they say otherwise.
 
+When a bug hunt was run, its record is in `<home>/.orc/sprints/`. Offer the user a copy of the story page or the record, then, with their yes, delete the folder this sprint made there, and `sprints` and `.orc` when that leaves them empty; anything else in `.orc` is the owner's.
+
 Then delete `<clone>`, from a shell whose folder is not inside it. The exercise folder and its commits belong to the interviewer; leave them.
 
 ## The no-Node path
@@ -113,6 +115,6 @@ Without Node 22 or later nothing is installed: there is no roster, no `/sprint`,
 
 1. Find `<home>` without Node: `$env:USERPROFILE` in PowerShell, `$HOME` in bash.
 2. Get the repository (step 2: `git clone`, or the zip, which extracts to `<home>/Orc-istration-main`) so `orchestration/sprint.md` is on disk.
-3. Read `<clone>/orchestration/sprint.md` and follow it for the sprint, with the built-in agents: `general-purpose` in the builder's place (brief: Goal, Scope, May change, Must verify, Do not) and a second `general-purpose` agent as the refuter, told to review the slice's commit adversarially and report must-fixes only.
+3. Read `<clone>/orchestration/sprint.md` and follow it for the sprint, with the built-in agents: `general-purpose` in the builder's place (brief: Goal, Scope, May change, Must verify, Do not) and a second `general-purpose` agent as the refuter, told to review the slice's commit adversarially and report must-fixes only. The sprint logger and the story page need Node, so skip both: keep the timeline, the requirements met and the catches in the sprint report by hand.
 4. With no guard hook, check the branch yourself before each commit: never commit to `main`, `develop` or `master`.
 5. Clean up by deleting `<clone>`; nothing else was written.
