@@ -97,7 +97,7 @@ function userSettings(home) {
   try {
     text = readText(file);
   } catch (e) {
-    if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return { settings: {}, rules: none, missing: true };
+    if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return { settings: {}, rules: none, missing: file };
     return { error: `${file} cannot be read (${e.code ?? 'error'}), so its permission rules would be lost` };
   }
   const bad = (why) => ({ error: `${file} ${why}, so its permission rules would be lost` });
@@ -291,7 +291,8 @@ function gitPaths(top, home, warn) {
   const dirs = [dotGit, ...(common ? [path.resolve(top, common)] : [])];
   const kept = [];
   const keep = (p, isConfig) => {
-    if (!kept.some((k) => inside(k.path, p))) kept.push({ path: p, isConfig });
+    // A folder that a setting names by mistake is refused, so it must not stand for a file in it that git needs.
+    if (!kept.some((k) => inside(k.path, p) && (!k.isConfig || inside(p, k.path)))) kept.push({ path: p, isConfig });
   };
   for (const p of dirs) keep(p, false);
   for (const p of configFiles(top, home, read)) keep(p, true);
@@ -421,7 +422,7 @@ function refusal(p, { top, home, places, maxChecked, write = false, git = [], na
     if (inGit || fs.existsSync(path.join(p, '.git')) || git.some((g) => inside(p, g) || inside(g, p))) return 'it reaches a .git folder or a git config file';
   }
   // Git reads what these settings name as files, so a folder is a mistake, and a grant would cover all that is in it.
-  if (isConfig && isFolder(p)) return 'a git setting names it as a file, but it is a folder';
+  if (isConfig && isFolder(p)) return 'a git setting names it as a file, but it is a folder, so the run may end at its first git command';
   if (isConfig && [p, realish(p)].some((at) => places.isPrivate('read', at))) return 'a git setting names it, but it is a place for credentials, so the run may end at its first git command';
   return named ? briefRefusal(p, { home, places, write, asFolder, maxChecked }) : null;
 }
@@ -538,7 +539,7 @@ export default {
         for (const w of [...reads.warnings, scratch.warning]) if (w) warn(w);
         const own = userSettings(home);
         if (own.error) return own;
-        if (own.missing && !first.missing) return { error: 'the Antigravity settings file was there when the run was planned and is gone now, so its permission rules would be lost' };
+        if (own.missing && !first.missing) return { error: `${own.missing} was there when the run was planned and is gone now, so its permission rules would be lost (put it back: a new run without it would not have them)` };
         const kept = Object.fromEntries(RULE_LISTS.map((k) => [k, own.rules[k].length]));
         const permissions = { ...own.settings.permissions, ...own.rules, allow: [...new Set([...own.rules.allow, ...grants])] };
         return { settings: { ...own.settings, permissions }, grants: [...grants], warnings, kept };

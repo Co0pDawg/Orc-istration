@@ -732,7 +732,7 @@ test('the user\'s own settings are read again for the run: a rule added since th
   write([]);
   assert.deepEqual(during.forRun(tempDir('plain')).settings.permissions.deny, ['command(c)']);
   fs.rmSync(file);
-  assert.match(plan.forRun(tempDir('plain')).error, /is gone now, so its permission rules would be lost$/);
+  assert.match(plan.forRun(tempDir('plain')).error, /settings\.json was there when the run was planned and is gone now, so its permission rules would be lost \(put it back: /);
   fs.writeFileSync(file, '{');
   assert.match(plan.forRun(tempDir('plain')).error, /settings\.json is .*, so its permission rules would be lost$/);
 });
@@ -795,11 +795,25 @@ test('antigravity grants: a sign-in file that a git setting names is refused, by
     git(main, 'config', setting, slash(named));
     const run = grantsFor(wt, 'none', home);
     assert.ok(!run.grants.some((g) => g.includes(slash(named))), run.grants.join('\n'));
-    assert.ok(run.warnings.includes(`antigravity: no read_file grant for ${path.resolve(named)}: a git setting names it as a file, but it is a folder`), run.warnings.join('\n'));
+    assert.ok(run.warnings.includes(`antigravity: no read_file grant for ${path.resolve(named)}: a git setting names it as a file, but it is a folder, so the run may end at its first git command`), run.warnings.join('\n'));
     git(main, 'config', '--unset', setting);
   };
   folderRefused('core.excludesFile', codexDir);
   folderRefused('core.attributesFile', codexDir);
+  // The refused folder does not hide a file in it that another setting names: that one is judged by itself.
+  const gitDir = path.join(home, 'gitfiles');
+  fs.mkdirSync(gitDir);
+  const attributes = path.join(gitDir, 'attributes');
+  const signIn = path.join(gitDir, 'auth.json');
+  for (const f of [attributes, signIn]) fs.writeFileSync(f, '');
+  git(main, 'config', 'core.excludesFile', slash(gitDir));
+  git(main, 'config', 'core.attributesFile', slash(attributes));
+  const both = grantsFor(wt, 'none', home);
+  assert.deepEqual(both.grants.filter((g) => g.includes(slash(gitDir))), [`read_file(${slash(attributes)})`]);
+  assert.ok(both.warnings.some((w) => w.startsWith(`antigravity: no read_file grant for ${gitDir}: `)), both.warnings.join('\n'));
+  git(main, 'config', 'core.attributesFile', slash(signIn));
+  assert.deepEqual(grantsFor(wt, 'none', home).grants.filter((g) => g.includes(slash(gitDir))), []);
+  git(main, 'config', '--unset', 'core.attributesFile');
   const link = path.join(home, 'keys');
   try {
     fs.symlinkSync(path.dirname(key), link, 'junction');
