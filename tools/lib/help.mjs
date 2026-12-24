@@ -166,7 +166,7 @@ export const HELP = {
     },
   },
   gate: {
-    summary: 'Rerun a test command fresh in a worktree and print one GATE PASS or GATE FAIL line; PASS needs exit 0 and a tree the run left unchanged (the builder role\'s status and change hashes)',
+    summary: 'Rerun a test command fresh in a worktree and print one GATE PASS or GATE FAIL line; PASS needs exit 0 and a tree the run left unchanged (the builder role\'s status and change hashes). Stderr names the file the command resolves to, with a WARN when PATH holds others of that name, or says that it cannot tell',
     synopsis: 'gate [--dir <dir>] [--out <file>] [--timeout <seconds>] (-- <command> [args...] | --shell "<command line>")',
     options: {
       '--dir <dir>': 'where the command runs; must be inside a git work tree, whose top folder is hashed (default the current folder)',
@@ -292,7 +292,7 @@ export const HELP = {
     summary: 'Run one role headlessly at its tier (Antigravity, Claude Code and Codex), or start a builder as an Orca worker (--via orca), on --tool or routed by ~/.orc/config.json',
     synopsis: 'dispatch [--tool <id> | --prefer <id>] --role <name> --brief <file> [--model <slug> | --tier <low|mid|high>] [--via orca [--new-worktree <name>] [--keep-open]] [--dry-run] [--timeout <seconds>] [--no-lint]',
     options: {
-      '--tool <id>': 'the tool to run, with no fallback (default: the role\'s routing entry, then fallback, in ~/.orc/config.json; the first available tool runs)',
+      '--tool <id>': 'the tool to run, with no fallback (default: the role\'s routing entry, then fallback, in ~/.orc/config.json; the first available tool with quota left runs, and a run that stops on its quota or a denied permission, or cannot start, may go on to the next)',
       '--prefer <id>': 'try this tool first, then the role\'s routing entry and fallback (e.g. a second reviewer on another tool); not with --tool',
       '--model <slug>': 'the model to pass to the tool instead of the tier\'s (effort unchanged); dropped when routing falls back to another tool',
       '--tier <tier>': 'run the role on this tier\'s model and effort instead of its own (low, mid or high); not with --model',
@@ -301,14 +301,23 @@ export const HELP = {
       '--keep-open': 'with --via orca only: pass --keep-open to worker-start',
       '--role <name>': 'the role to run (required; builder only with --via orca)',
       '--brief <file>': 'the brief (required; linted first)',
-      '--dry-run': 'print the command and exit',
+      '--dry-run': 'print the command (and, for Antigravity, the permissions it would grant) and exit',
       '--timeout <seconds>': "kill the process tree after this many seconds (1 to 86400; exit 124); refused with --via orca (stop the worker with Orca's orchestration worker-stop --dispatch <id>)",
       '--no-lint': 'skip the brief lint',
     },
   },
+  quota: {
+    repo: true,
+    summary: 'Print what is left of each dispatchable tool\'s usage quota, for its High-tier model: one line per tool, low under 20% of the 5-hour window or 5% of the weekly one (Antigravity through agy usage, Codex from its session files; others unknown)',
+    synopsis: 'quota [--tool <id>] [--json]',
+    options: {
+      '--tool <id>': 'this tool only; exit 3 when its quota is low',
+      '--json': 'print a JSON array of {tool, model, state: ok|low|unknown, windows: [{name, remainingPct, resetsAt}], reason}',
+    },
+  },
   doctor: {
     repo: true,
-    summary: 'Check ~/.orc/config.json and models.json, each active tool (install state; for antigravity its hooks.json orc-guard entry; for a tool with a headless recipe also its binary, --version, sign-in and headless models), the routing table, the board and a retired ~/.claude/board.local.md, without writing',
+    summary: 'Check ~/.orc/config.json and models.json, each active tool (install state; for antigravity its hooks.json orc-guard entry; for a tool with a headless recipe also its binary, --version, sign-in and headless models), the routing table, the board, a retired ~/.claude/board.local.md and anomaly-log lines due for promotion, without writing',
     synopsis: 'doctor [--home <dir>] [--json]',
     options: {
       '--home <dir>': 'the home folder the tools install into (default your home)',

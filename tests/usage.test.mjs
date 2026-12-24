@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { isolateHome } from './helpers.mjs';
+import { isolateHome, STUB_USAGE_BRANCH } from './helpers.mjs';
 import { main } from '../tools/orc.mjs';
 import { briefCard } from '../tools/lib/brief.mjs';
 import { cardTokens, checkCostLog, costlog, sessionWindow } from '../tools/lib/costlog.mjs';
@@ -208,7 +208,7 @@ function briefFile(text) {
 test('dispatch: --tier picks that tier\'s model; the run is recorded, and a dry run is not', async () => {
   const dir = tempDir('stub');
   const stub = path.join(dir, 'stub.mjs');
-  fs.writeFileSync(stub, 'process.stdout.write(JSON.stringify({ status: "SUCCESS", response: "ok", usage: { total_tokens: 4321 } }) + "\\n");');
+  fs.writeFileSync(stub, STUB_USAGE_BRANCH + 'process.stdout.write(JSON.stringify({ status: "SUCCESS", response: "ok", usage: { total_tokens: 4321 } }) + "\\n");');
   const models = JSON.parse(fs.readFileSync(path.join(REPO, 'models.json'), 'utf8')).antigravity.headless;
   const data = tempDir('dispatch-data');
   const brief = briefFile(FULL_BRIEF('src/a.js'));
@@ -224,18 +224,18 @@ test('dispatch: --tier picks that tier\'s model; the run is recorded, and a dry 
   const real = go('--tier', 'mid');
   assert.equal(real.status, 0, real.stderr);
   const e = JSON.parse(fs.readFileSync(ledger, 'utf8').trim());
-  assert.deepEqual(Object.keys(e), ['startedUtc', 'endedUtc', 'sessionId', 'card', 'role', 'tool', 'model', 'effort', 'tokens', 'exit', 'brief'], 'no prompt text');
+  assert.deepEqual(Object.keys(e), ['startedUtc', 'endedUtc', 'sessionId', 'card', 'role', 'tool', 'model', 'effort', 'tokens', 'exit', 'outcome', 'denied', 'brief'], 'no prompt text');
   assert.deepEqual([e.sessionId, e.card, e.role, e.tool, e.model, e.tokens, e.exit, e.brief], ['sess-9', 'c9', 'builder', 'antigravity', models.mid, 4321, 0, 'my-brief.md']);
   // A run that is killed at its timeout is recorded with its exit code; one that never started is not.
   const env = { ...process.env, ORC_DATA_DIR: data };
   const slow = path.join(dir, 'slow.mjs');
-  fs.writeFileSync(slow, 'setTimeout(() => {}, 60000);');
+  fs.writeFileSync(slow, STUB_USAGE_BRANCH + 'setTimeout(() => {}, 60000);');
   const bad = path.join(dir, 'bad.exe');
   fs.writeFileSync(bad, 'not a program');
   const other = (bin, ...extra) => spawnSync(process.execPath, [path.join(REPO, 'tools', 'orc.mjs'), 'dispatch', '--tool', 'antigravity', '--role', 'builder', '--brief', brief, ...extra], { encoding: 'utf8', env: { ...env, ORC_TOOL_BIN_ANTIGRAVITY: bin } });
   assert.equal(other(slow, '--timeout', '1').status, 124);
   const entries = () => fs.readFileSync(ledger, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-  assert.deepEqual(entries().map((x) => [x.exit, x.tokens]), [[0, 4321], [124, null]]);
+  assert.deepEqual(entries().map((x) => [x.exit, x.tokens, x.outcome, x.denied]), [[0, 4321, 'ok', []], [124, null, 'timeout', []]]);
   assert.notEqual(other(bad).status, 0);
   assert.equal(entries().length, 2);
   // A ledger that cannot be written is one WARN and never changes the exit code.

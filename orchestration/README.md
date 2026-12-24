@@ -85,7 +85,7 @@ Scope: something that went wrong or behaved oddly and that no existing rule cove
 
 `<date> | <project> | <what happened> | <what was expected> | <how it was caught> | <status>`
 
-Status is `open`, `ruled` (name the rule), `tooled` (name the guard, tool or skill), `memory` or `dropped`. Something an existing rule already covers is not an anomaly: it goes in the cost log's Spec misses or Escaped defects.
+Status is `open`, or a closed one: `ruled` (name the rule), `tooled` (name the guard, tool or skill), `memory`, `dropped` or `closed` (settled some other way). A repeat that is to be promoted or fixed says `due for <what>` in its line, and `orc doctor` warns about each such line until a closed status ends it, at the start of its last sentence, or last after a colon or in the last column, with an optional note in parentheses. Something an existing rule already covers is not an anomaly: it goes in the cost log's Spec misses or Escaped defects.
 
 Before adding a line, search the file for the same cause. A second occurrence is promoted, and what it becomes depends on what repeated. The one exception is a procedure: it becomes a skill on the third explanation, so a procedure explained twice stays `open`.
 

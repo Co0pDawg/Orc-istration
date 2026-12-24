@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { killTree } from './dispatch.mjs';
 
@@ -49,16 +50,72 @@ export function treeHashes(top) {
       batch.push(files[i]);
       len += files[i].length + 1;
     }
-    parts.push(git(top, ['hash-object', '--', ...batch]).stdout);
+    const hashed = git(top, ['hash-object', '--', ...batch]);
+    // git stops at the first file it cannot read, so the rest of the batch would go unseen.
+    if (hashed.status !== 0) throw new Error(`git hash-object failed: ${hashed.stderr.toString('utf8').trim()}`);
+    parts.push(hashed.stdout);
   }
   return { status: hashObject(top, status.stdout), change: hashObject(top, Buffer.concat(parts)) };
+}
+
+// Each changed or untracked file of the work tree, with its status letters and its content's hash.
+function changedFiles(top) {
+  const r = git(top, ['status', '--porcelain', '-z', '--untracked-files=all']);
+  if (r.status !== 0) throw new Error(`git status failed: ${r.stderr.toString('utf8').trim()}`);
+  const files = new Map();
+  const entries = r.stdout.toString('utf8').split('\0').filter(Boolean);
+  for (let i = 0; i < entries.length; i++) {
+    const letters = entries[i].slice(0, 2);
+    const name = entries[i].slice(3);
+    // A rename or copy is followed by its old name.
+    const from = /[RC]/.test(letters) ? entries[++i] : '';
+    let content = 'none';
+    try {
+      content = createHash('sha256').update(fs.readFileSync(path.join(top, name))).digest('hex');
+    } catch {
+      // deleted, or a folder (a submodule)
+    }
+    files.set(name, `${letters} ${from} ${content}`);
+  }
+  return files;
+}
+
+// The state of the work tree holding `dir`, to compare before and after a run; null when it is not in one or git
+// cannot read it. HEAD is part of it because a commit leaves both hashes as they were, and so are the branch and the
+// stash, because a switch at the same commit and work put away in the stash do too. Every worktree of a repo shares one
+// stash, so a stash made in another one counts as a change here.
+export function treeState(dir) {
+  try {
+    const top = gitTop(dir);
+    if (!top) return null;
+    const line = (...args) => git(top, args).stdout.toString('utf8').trim();
+    const refs = { HEAD: line('rev-parse', '--verify', '-q', 'HEAD'), 'the current branch': line('symbolic-ref', '-q', 'HEAD'), 'the stash': line('rev-parse', '--verify', '-q', 'refs/stash') };
+    return { top, refs, ...treeHashes(top), files: changedFiles(top) };
+  } catch {
+    return null;
+  }
+}
+
+// What changed between two states of one work tree: {changed, files, refs}, refs naming what moved without a file to show
+// for it. A state that could not be read counts as changed.
+export function treeChanges(before, after) {
+  if (!before || !after) return { changed: true, files: [], refs: [] };
+  const refs = Object.keys(after.refs).filter((r) => before.refs[r] !== after.refs[r]);
+  const names = new Set([...before.files.keys(), ...after.files.keys()].filter((f) => before.files.get(f) !== after.files.get(f)));
+  // The files are compared too: a change of line endings alone can leave both hashes as they were.
+  if (!refs.length && !names.size && before.status === after.status && before.change === after.change) return { changed: false, files: [], refs };
+  const [from, to] = [before.refs.HEAD, after.refs.HEAD];
+  const committed = from && to && from !== to ? git(after.top, ['diff', '--name-only', '-z', from, to]).stdout.toString('utf8').split('\0').filter(Boolean) : [];
+  committed.forEach((f) => names.add(f));
+  // The files of a commit say more than that HEAD moved.
+  return { changed: true, files: [...names].sort(), refs: refs.filter((r) => r !== 'HEAD' || !committed.length) };
 }
 
 const utcStamp = (d = new Date()) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
 
 // The deepest existing folder of `p`, resolved to its real path, with the rest appended (short names and links
 // resolved), lower-cased on Windows, for the inside-the-tree check.
-function realish(p) {
+export function realish(p) {
   let head = path.resolve(p);
   const rest = [];
   while (!fs.existsSync(head) && path.dirname(head) !== head) {
@@ -75,7 +132,10 @@ function realish(p) {
   return process.platform === 'win32' ? full.toLowerCase() : full;
 }
 
-function inside(top, p) {
+// Git Bash writes `C:/x` as `/c/x`, which no Windows program reads that way.
+export const nativePath = (p) => (process.platform === 'win32' ? p.replace(/^\/([A-Za-z])(?=\/)/, (_, drive) => `${drive.toUpperCase()}:`) : p);
+
+export function inside(top, p) {
   const rel = path.relative(realish(top), realish(p));
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
@@ -94,6 +154,63 @@ function logTail(file, n = 20) {
   const lines = buf.toString('utf8').split(/\r?\n/);
   if (lines.at(-1) === '') lines.pop();
   return lines.slice(-n).join('\n');
+}
+
+// Words the shell runs itself, whatever PATH holds.
+const SHELL_WORDS = new Set(['.', ':', '[', 'break', 'call', 'cd', 'copy', 'del', 'dir', 'echo', 'eval', 'exec', 'exit', 'export', 'false', 'for', 'if', 'printf', 'pwd', 'set', 'start', 'test', 'time', 'true', 'type', 'while']);
+
+// The file that starting `name` runs, and the same-named files in other PATH folders: {file, others}; `file` is null
+// when none is found. Without a shell on Windows, Node looks in `cwd` (unless NoDefaultCurrentDirectoryInExePath is
+// set) and then along PATH for the exact name when it has a dot, then .com, then .exe; cmd.exe (`shell`) also takes the
+// other PATHEXT types. Elsewhere it is the first executable file on PATH.
+export function resolveCommand(name, { cwd, env = process.env, platform = process.platform, shell = false }) {
+  const win = platform === 'win32';
+  const usable = (p) => {
+    try {
+      if (!fs.statSync(p).isFile()) return false;
+      if (!win) fs.accessSync(p, fs.constants.X_OK);
+      return true;
+    } catch (e) {
+      // A Microsoft Store alias (python.exe in WindowsApps) starts, but cannot be read.
+      return win && e.code === 'EACCES';
+    }
+  };
+  const started = shell ? (env.PATHEXT || '.COM;.EXE;.BAT;.CMD').toLowerCase().split(';').filter(Boolean) : ['.com', '.exe'];
+  const names = (exts) => (win ? [...(/\.[^.]+$/.test(name) ? [name] : []), ...exts.map((x) => name + x)] : [name]);
+  const find = (dir, exts) => names(exts).map((n) => path.resolve(cwd, dir, n)).find(usable) ?? null;
+  if (/[\\/]/.test(name) && (win || name.includes('/'))) return { file: find('', started), others: [] };
+  const dirs = (env.PATH ?? env.Path ?? '').split(win ? ';' : ':').map((d) => (win ? d.replace(/"/g, '') : d)).filter((d) => d || !win);
+  if (win && !env.NoDefaultCurrentDirectoryInExePath) dirs.unshift('');
+  let file = null;
+  const others = [];
+  const seen = new Set();
+  for (const dir of dirs) {
+    const runs = file === null ? find(dir, started) : null;
+    const hit = runs ?? find(dir, [...new Set([...started, '.bat', '.cmd'])]);
+    if (!hit) continue;
+    const folder = realish(path.dirname(hit));
+    const real = realish(hit);
+    if (seen.has(folder) || seen.has(real)) continue;
+    if (runs) file = runs;
+    else others.push(hit);
+    seen.add(folder).add(real);
+  }
+  return { file, others };
+}
+
+// Says which file the gate is about to run, and warns when another of that name is on PATH: a bare `lua` can be an old
+// interpreter that fails tests the right one passes. A shell line that starts with anything but a program found on PATH
+// (`cd`, `X=y`) gets a line saying that this is not known. It only informs, so it never fails the gate.
+function reportCommand({ command, shellLine, cwd, env, platform, err }) {
+  try {
+    const word = shellLine === null ? command : /^\s*(?:"([^"]+)"|'([^']+)'|([^\s"'&|<>;()]+))/.exec(shellLine)?.slice(1).find(Boolean);
+    const { file, others } = !word || (shellLine !== null && SHELL_WORDS.has(word.toLowerCase())) ? { file: null, others: [] } : resolveCommand(word, { cwd, env, platform, shell: shellLine !== null });
+    if (file) err(`gate: ${word} -> ${file}`);
+    else if (shellLine !== null) err(`gate: cannot tell which interpreter this line runs: it starts with ${word ? `"${word}", which the shell runs itself or PATH does not hold` : 'no program name'}`);
+    if (file && others.length) err(`WARN gate: PATH also holds ${others.join(', ')}; name the full path if ${word} should be another one`);
+  } catch {
+    // information only
+  }
 }
 
 const CODES = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129, SIGBREAK: 149 };
@@ -173,6 +290,7 @@ export async function runGate({ argv = null, shellLine = null, dir, out, timeout
       args = ['-c', shellLine];
     }
   } else [command, ...args] = argv;
+  reportCommand({ command, shellLine, cwd: dir, env, platform, err });
   fs.mkdirSync(path.dirname(log), { recursive: true });
   const before = treeHashes(top);
   const fd = fs.openSync(log, 'w');

@@ -14,7 +14,7 @@ import { resolveExecutable } from '../tools/lib/dispatch.mjs';
 import { orcaDisplayCommand, orcaOutcome, orcaPlan, resolveOrcaExecutable } from '../tools/lib/orca.mjs';
 import { knownTools } from '../tools/lib/models.mjs';
 import { parseMarchingOrders } from '../tools/lib/brief.mjs';
-import { q, esc } from './helpers.mjs';
+import { q, esc, STUB_USAGE_BRANCH } from './helpers.mjs';
 
 // No test in this file can reach the real home folder: commands that default --home use this scratch one.
 isolateHome();
@@ -36,7 +36,7 @@ setEnv(process.env, 'PATH', SAFE_PATH);
 setEnv(process.env, 'LOCALAPPDATA', tempDir('localappdata'));
 for (const k of Object.keys(process.env)) {
   const up = k.toUpperCase();
-  if (up.startsWith('ORC_TOOL_BIN_') || up === 'ORCA_CLI_COMMAND' || up === 'ORC_HEADLESS') delete process.env[k];
+  if (up.startsWith('ORC_TOOL_BIN_') || up === 'ORCA_CLI_COMMAND' || ['ORC_HEADLESS', 'CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'CODEX_HOME'].includes(up)) delete process.env[k];
 }
 
 const TOOLS = knownTools(REPO);
@@ -60,7 +60,9 @@ function cli(argv, data, extraEnv = {}, { fakeHome = null } = {}) {
     if (up.startsWith('ORC_TOOL_BIN_') || up === 'ORCA_CLI_COMMAND' || up === 'ORC_HEADLESS') delete env[k];
   }
   for (const [k, v] of Object.entries({ PATH: SAFE_PATH, HOME: home, USERPROFILE: home, ORC_DATA_DIR: data, ...extraEnv })) setEnv(env, k, v);
-  const r = spawnSync(process.execPath, [ORC, ...argv], { env, encoding: 'utf8', timeout: 60000 });
+  // PATH holds no git either, so a dispatch runs outside any repo: in one, it would warn that git cannot be read.
+  const cwd = argv[0] === 'dispatch' ? tempDir('cwd') : undefined;
+  const r = spawnSync(process.execPath, [ORC, ...argv], { env, cwd, encoding: 'utf8', timeout: 60000 });
   if (!fakeHome) assert.deepEqual(fs.readdirSync(home), [], 'scratch home stays empty');
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
@@ -93,7 +95,7 @@ function briefFile() {
     5: 'Do not edit files.',
     6: 'Paths only, cap 20 lines.',
     7: 'The board CLI is local/board.js.',
-    8: 'scratch/scout-board.md',
+    8: 'none',
     9: 'none: a tooling change with no ticket.',
     10: 'The real sessions collection.',
     11: 'BOARD: http://localhost:8377 card cards/c1 stage Build',
@@ -110,7 +112,7 @@ function briefFile() {
 function stub(dir, { auth = 0, hang = false, name = 'stub.mjs', version = 0 } = {}) {
   const file = path.join(dir, name);
   fs.writeFileSync(file, `import fs from 'node:fs';
-if (${hang}) setInterval(() => {}, 1000);
+${STUB_USAGE_BRANCH}if (${hang}) setInterval(() => {}, 1000);
 else if (process.argv[2] === '--version') { console.log('stub-tool 9.9.9'); process.exit(${version}); }
 else if (['auth', 'login'].includes(process.argv[2]) && process.argv[3] === 'status') { console.log('Logged in as someone@example.com'); process.exit(${auth}); }
 else {
@@ -1242,6 +1244,48 @@ test('doctor with no state home: exit 0, a WARN for config.json, and nothing cre
   assert.deepEqual(parsed.checks.map((c) => `${c.level} ${c.check}`), ['WARN config', 'OK models']);
 });
 
+test('doctor reads the tools\' own settings below --home, as the installed copies', () => {
+  const data = dataDir({ version: 1, binaries: { antigravity: stub(tempDir('stub')) }, routing: { builder: 'antigravity' } });
+  const home = tempDir('home');
+  const routing = () => cli(['doctor', '--home', home], data).out.split('\n').find((l) => / routing: builder: /.test(l));
+  assert.match(routing(), /^OK routing: builder: antigravity; runs antigravity \(quota not checked\)$/);
+  const settings = path.join(home, '.gemini', 'antigravity-cli', 'settings.json');
+  fs.mkdirSync(path.dirname(settings), { recursive: true });
+  fs.writeFileSync(settings, '{ nope');
+  assert.match(routing(), /^FAIL routing: builder: antigravity; none available: antigravity \(.*its permission rules would be lost\)$/);
+});
+
+test('doctor counts the anomaly lines due for promotion that no closed status ends', () => {
+  const data = dataDir({ version: 1 });
+  const warn = (text) => {
+    fs.mkdirSync(path.join(data, 'log'), { recursive: true });
+    fs.writeFileSync(path.join(data, 'log', 'anomalies.md'), text);
+    return cli(['doctor', '--home', tempDir('home')], data).out.split('\n').filter((l) => / anomalies: /.test(l));
+  };
+  assert.deepEqual(warn('# Log\n- odd thing. open\n'), []);
+  const lines = warn([
+    '# Log',
+    '- a: repeat, so due for a fix in x. open',
+    '- b: Due for promotion.',
+    '- c: due for a fix. tooled (PR 12, see (y))',
+    '2026-12-01 | p | due for promotion | x | y | ruled: the notes',
+    '- d: due for promotion. closed.',
+    '- e: tooled once (PR 3), due for a routing fix again',
+    '- f: no repeat. open',
+    '- g: due for a fix, not closed',
+    '- h: due for a fix. Not tooled.',
+    '- i: due for promotion: ruled (the notes)',
+    '2026-12-01 | p | due for a fix | x | y | not closed',
+    '- j: due for a fix. One more was dropped',
+    '- k: due for a fix. Closed by PR 1.7 on the 12th.',
+    '- l: due for a fix. Not closed by PR 12.',
+    '- m: odd thing. Dropped twice, so due for a fix',
+    '- n: due for a fix. Closed by hand. It came back',
+  ].join('\r\n'));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /^WARN anomalies: 10 line\(s\) of .*anomalies\.md are due for promotion or a fix and not closed: 2, 3, 7, 9, 10, 12, 13, 15, 16, 17$/);
+});
+
 test('doctor checks each active tool, the routing table and the board; FAIL exits 1; --json is one object', async () => {
   const dir = tempDir('stub');
   const home = tempDir('home');
@@ -1278,7 +1322,7 @@ test('doctor checks each active tool, the routing table and the board; FAIL exit
     has(/^OK antigravity install: clean in /);
     has(/^FAIL codex binary: .*not-here\.exe \(binaries\.codex in .*\) does not exist$/);
     has(/^WARN codex install: not installed in /);
-    has(/^OK routing: builder: codex > antigravity; runs antigravity; skips codex \(/);
+    has(/^OK routing: builder: codex > antigravity; runs antigravity \(quota not checked\); skips codex \(/);
     has(/^FAIL routing: refuter: codex; none available: codex \(/);
     has(/^WARN routing: scout: no route and no fallback; dispatch needs --tool$/);
     has(new RegExp(`^OK board: ${url.replace(/[.]/g, '\\.')} \\(health ok\\)$`));
@@ -1937,7 +1981,7 @@ test('doctor: a check that throws is that check\'s WARN and the others still pri
   assert.equal(thrown.code, 0, thrown.out);
   assert.match(thrown.out, /^WARN antigravity install: the check failed: EISDIR: illegal operation on a directory$/m);
   assert.match(thrown.out, /^OK antigravity binary: /m, 'the checks before it are kept');
-  assert.match(thrown.out, /^OK routing: builder: antigravity; runs antigravity$/m, 'the checks after it still run');
+  assert.match(thrown.out, /^OK routing: builder: antigravity; runs antigravity \(quota not checked\)$/m, 'the checks after it still run');
   assert.match(thrown.out, /^WARN board: not configured/m);
 
   // A codex install made with a shared models.json is clean only when the comparison reads that same models.json

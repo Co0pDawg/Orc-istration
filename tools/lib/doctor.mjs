@@ -243,14 +243,14 @@ export async function runDoctor({ repo, home, json, io, env = process.env, timeo
         const skipped = [];
         let first = null;
         for (const id of chain) {
-          const why = unavailable(dispatchPlan(adapters.find((a) => a.id === id), role, models, '', env, bins));
+          const why = unavailable(dispatchPlan(adapters.find((a) => a.id === id), role, models, '', env, { ...bins, home }));
           if (!why) {
             first = id;
             break;
           }
           skipped.push(`${id} (${why})`);
         }
-        if (first) add('OK', 'routing', `${head}; runs ${first}${skipped.length ? `; skips ${skipped.join(', ')}` : ''}`);
+        if (first) add('OK', 'routing', `${head}; runs ${first} (quota not checked)${skipped.length ? `; skips ${skipped.join(', ')}` : ''}`);
         else add('FAIL', 'routing', `${head}; none available: ${skipped.join(', ')}`);
       });
     }
@@ -263,6 +263,19 @@ export async function runDoctor({ repo, home, json, io, env = process.env, timeo
         const problem = await boardHealth(url, timeouts.boardMs);
         add(problem ? 'WARN' : 'OK', 'board', problem ? `${url} ${problem}` : `${url} (health ok)`);
       } else add('OK', 'board', `${url} (not fetched)`);
+    });
+  }
+
+  // Repeats in the anomaly log that were marked for promotion and never closed. A status ends the line as its own sentence
+  // or after a colon, with an optional note in parentheses, or starts the last sentence ("Closed by PR 12.") or the last
+  // column of a table-style entry (orchestration/README.md, "Anomaly log"). Anywhere else ("not closed") it is only a word.
+  const anomalies = path.join(orcHome(env), 'log', 'anomalies.md');
+  if (fs.existsSync(anomalies)) {
+    await guarded('anomalies', undefined, async () => {
+      const status = '(?:tooled|ruled|closed|memory|dropped)\\b';
+      const closed = new RegExp(`\\|\\s*${status}[^|]*$|[.:]\\s*${status}\\s*(?:\\((?:[^()]|\\([^()]*\\))*\\))?[.\\s]*$|\\.\\s+${status}(?:(?!\\.\\s+\\S|\\bdue for\\b).)*$`, 'i');
+      const due = readText(anomalies).split('\n').flatMap((l, i) => (/\bdue for\b/i.test(l) && !closed.test(l) ? [i + 1] : []));
+      if (due.length) add('WARN', 'anomalies', `${due.length} line(s) of ${anomalies} are due for promotion or a fix and not closed: ${due.join(', ')}`);
     });
   }
 
