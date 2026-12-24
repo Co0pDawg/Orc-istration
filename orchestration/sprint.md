@@ -104,7 +104,7 @@ For the default 45 minutes, discovery ends by about minute 8 (about a sixth of t
 | ~20 min | Slice 1 runs end to end and is committed |
 | Core done | The last slice is committed: note the time ("core complete at 32 min"), in practice mode reveal the hidden list and the score, then give the walkthrough and start the polish ladder |
 | T-10 | Feature freeze: no new slices or code rungs, only fixes to what exists |
-| T-5 | Walkthrough up to date, final diff read done, app run once, `finish` recorded, committed |
+| T-5 | Walkthrough up to date, final diff read done, app run once, change report shown, `finish` recorded, committed |
 
 If a slice is not done at its mark, cut its scope rather than move the mark. At T-10, an unfinished slice or rung is reverted or left behind a clear "not done" note, never shipped half-wired.
 
@@ -127,6 +127,8 @@ Then **check that it landed**, in the chat only. Offer it, and skip it when the 
 - Ask 3 questions, one at a time: a "what happens if" case with real values that has to be worked out, a "why is it built this way", and a "what does this not cover".
 - After each answer, say plainly what was right and what was missing, and point to the line that settles it. When the answer missed the point, explain it another way and ask again with different values.
 - A full answer has three parts: what it does, why, and what it does not cover.
+
+**Walkthrough or change report.** The walkthrough teaches how the finished code works, and is a file in the repo. The change report ("Finish" below) is for reviewing what changed: the risk of each change, its cause, the code before and after, its tests and what is open; it is not a file in the repo. So "Focus points" explains the code as it stands and gives no risk rating or old code, and "Catches" gives each bug one line: what it was and what caught it.
 
 `WALKTHROUGH.md` holds only what anyone reading the repo may see. Practice questions, answers and coaching stay in the chat.
 
@@ -195,6 +197,7 @@ Each of these is a standing rule that sprint mode turns off for this task only:
 - The orchestrator reads the final diff before calling it done.
 - The user gets the walkthrough, even when the core finishes late: cut polish rungs before cutting it. With under 10 minutes left, sections 1, 3 and 4 are enough.
 - The app is run once, for real, before the deadline.
+- The user gets the change report (`change-report.md`), checked and shown in full in the chat. When time is short, cut a polish rung, not the report.
 - No commits to `main` or `develop`; PRs open as drafts.
 - Confirm anything destructive or outward-facing.
 - No migrations against a non-local database.
@@ -202,11 +205,13 @@ Each of these is a standing rule that sprint mode turns off for this task only:
 
 ## Finish (T-5)
 
+**Change report.** Write, check and show it between the freeze and T-5, as [`change-report.md`](change-report.md) says, after the final diff read and the one real run of the app, whose result goes in `checked`, when no more code will be committed. Most of it exists by then: the `correction` events hold causes and guards, and the refuters' reports hold what is open. `--session` takes the `session` value in `story-meta.json`; `finish` and `sync` leave the report on the board. The commits that follow it (the walkthrough, the finished record) change no code, so it stays valid. A late code fix means redoing it.
+
 Normally, the sprint ends at T-5, not when the slices land; run `sprint-log.mjs finish --now "<summary>"` before the last commit, so the commit holds the finished record (the logger takes no more entries after it). When it says the board was not updated, run `sprint-log.mjs sync` after the report.
 
-When every rung of the polish ladder is done before T-5, the sprint may end then rather than idle, and the report says so. The T-5 gates still come first: the final diff read, the one real run of the app and the commit.
+When every rung of the polish ladder is done before T-5, the sprint may end then rather than idle, and the report says so. The T-5 gates still come first: the final diff read, the one real run of the app, the change report and the commit.
 
-Report in under 10 lines: what works (the demo steps), the ACs met out of the total, in practice mode the score revealed at core complete (hidden criteria found out of the total), the polish rungs done, what was cut, known defects (the should-fixes not fixed), the branch and the last commit, when the core was complete and the total elapsed time. Point to the package: the walkthrough and whichever of the README, the sprint report, the story page and a UI exist.
+Then give a summary in under 10 lines, beside the change report and not instead of it: what works (the demo steps), the ACs met out of the total, in practice mode the score revealed at core complete (hidden criteria found out of the total), the polish rungs done, what was cut, known defects (the should-fixes not fixed), the branch and the last commit, when the core was complete and the total elapsed time. Point to the package: the walkthrough and whichever of the README, the sprint report, the story page and a UI exist.
 
 ## Before the clock starts (optional prep)
 

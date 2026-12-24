@@ -28,7 +28,7 @@ The repo belongs to someone else. Follow its conventions for code, tests and com
 | a fifth | 9 | 12 | 18 | Baseline recorded, map written, bugs ranked |
 | 70% | 31 | 42 | 63 | Last bug fixed and committed; start no new bug after this |
 | five sixths | 37 | 50 | 75 | Every review back and its must-fixes in, every end-to-end test in, then a full run on that last commit. This is the freeze: it replaces T-10 |
-| T-5 | 40 | 55 | 85 | Final diff read, app run once, `NOTES.md` up to date, committed. The sprint is recorded as finished |
+| T-5 | 40 | 55 | 85 | Final diff read, app run once, change report shown, `NOTES.md` up to date, committed. The sprint is recorded as finished |
 
 The user goes over each fix as it lands, not only at the end. The walkthrough starts at the freeze, while the orchestrator does the T-5 work, and may use the last five minutes, when nothing is edited any more.
 
@@ -92,6 +92,8 @@ One page a maintainer would want to read:
 - what was noticed and left alone, with the risk of each;
 - what the reviews caught, how AI was used and who decided what.
 
+It is the repo's own short record: one table row per bug, with no risk rating and no code. Those are in the change report ("Report" below), which stays out of the repo.
+
 It takes the walkthrough's place as the file, not as the step. From the freeze, go through each fix with the user in the chat, riskiest first: what went wrong, why the change belongs there, and what it does not cover. When time is short, cover the riskiest one or two. Then offer the check that it landed, unless they are live with an interviewer.
 
 ## Time left over
@@ -106,4 +108,6 @@ A change to product code here is reviewed like a fix, so start one only when its
 
 ## Report
 
-In under 10 lines: bugs fixed, declined and parked; tests added at each level; the baseline against the final run; the riskiest thing left; the branch and last commit; the elapsed time.
+Give the change report as "Finish" in `sprint.md` says, after the app run and before T-5, with one item per fixed bug and its id in `ids`. A declined or parked bug has no code to show: it goes in the summary below.
+
+Then a summary in under 10 lines: bugs fixed, declined and parked; tests added at each level; the baseline against the final run; the riskiest thing left; the branch and last commit; the elapsed time.

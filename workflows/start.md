@@ -173,6 +173,8 @@ List what this run taught that should outlive it: reusable patterns, feedback th
 
 Capture metrics first when the tool supports it (`metrics capture --workflow start --mode <lite|full>`, `workflows/README.md`); it links the Step 12 review as a child run.
 
+Then, when the run changed code, write, check and show the change report for the branch's last commit that changes code (`orchestration/change-report.md`); `draft-pr` uses it again.
+
 Report:
 
 - The ticket (id, title, URL), `TARGET_ID` and whether it is the ticket or a child, and the branch with its start point and `BASE`. For a hotfix branch, repeat what the rulebook's hotfix flow says happens next (where it merges, what else must receive it).
