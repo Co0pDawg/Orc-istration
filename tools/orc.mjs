@@ -1001,7 +1001,12 @@ const gateNext = (r) => {
   if (/tree changed/.test(r.line)) return 'the test run itself changed the tree: find what wrote to it, and send that to the same builder before any refuter';
   return 'send this output to the same builder, not to a refuter';
 };
-const runFailure = (ended) => (ended.settingsFailed ? `could not start (its ${ended.settingsFailed === 'read' ? 'own settings could not be read' : 'run settings could not be written'})` : ended.startFailed ? 'could not start' : ended.outcome === 'quota' ? 'stopped on its quota' : `was denied ${ended.denied.join(', ')}`);
+const runFailure = ({ settingsFailed, startFailed, outcome, denied }) => {
+  if (settingsFailed === 'read') return 'could not start (its own settings could not be read)';
+  if (settingsFailed) return 'could not start (its run settings could not be written)';
+  if (startFailed) return 'could not start';
+  return outcome === 'quota' ? 'stopped on its quota' : `was denied ${denied.join(', ')}`;
+};
 // Only these failures leave the work for another tool to do: a timeout, a signal or any other failure may have a cause
 // that the next tool meets too, or an agent that still holds the tree.
 const canMoveOn = (ended) => ended.startFailed || ended.outcome === 'quota' || ended.outcome === 'denied';

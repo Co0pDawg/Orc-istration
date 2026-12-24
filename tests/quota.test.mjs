@@ -610,12 +610,14 @@ const OK = JSON.stringify({ status: 'SUCCESS', response: 'STATUS: DONE' });
 const QUOTA_ERR = 'agent error: Individual quota reached. Resets in 3h. (429)\n';
 const CODEX_ERR = 'ERROR: You\u2019ve hit your usage limit. Try again at 2:00 AM.\n';
 
-// A stub agent: notes its start (and its --settings file's content), runs `act`, prints and exits.
-function agent({ out = '', err = '', exit = 0, act = '' }) {
+// A stub agent: notes its start (and its --settings file's content), runs `act`, prints and exits. `onUsage` runs before it
+// answers a quota read.
+function agent({ out = '', err = '', exit = 0, act = '', onUsage = '' }) {
   const dir = tempDir('agent');
   const file = path.join(dir, 'agent.mjs');
   fs.writeFileSync(file, `import fs from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
+if (process.argv[2] === 'usage') { ${onUsage} }
 ${STUB_USAGE_BRANCH}const at = process.argv.indexOf('--settings');
 const settings = at < 0 ? null : { file: process.argv[at + 1], text: fs.readFileSync(process.argv[at + 1], 'utf8') };
 fs.appendFileSync(${JSON.stringify(path.join(dir, 'starts.txt'))}, JSON.stringify(settings) + '\\n');
@@ -721,7 +723,33 @@ test('the user\'s own settings are read again for the run: a rule added since th
   assert.match(plan.forRun(tempDir('plain')).error, /settings\.json is .*, so its permission rules would be lost$/);
 });
 
-test('dispatch: settings that break after the choice start nothing, and the `next:` line names that cause', async () => {
+test('dispatch: the user\'s settings change while the quota is read: a new deny rule reaches the run, a broken file starts nothing', () => {
+  const dispatched = (text, others = {}, ...argv) => {
+    const home = withUserSettings('{}');
+    const file = path.join(home, '.gemini', 'antigravity-cli', 'settings.json');
+    const agyStub = agent({ out: OK, onUsage: `fs.writeFileSync(${JSON.stringify(file)}, ${JSON.stringify(text)});` });
+    const s = setup({ tools: { antigravity: agyStub, ...others }, home });
+    return { r: s.dispatch('builder', ...argv), starts: agyStub.starts() };
+  };
+  const added = dispatched('{"permissions":{"deny":["command(rm)"]}}');
+  assert.equal(added.r.code, 0, added.r.err);
+  assert.deepEqual(JSON.parse(added.starts[0].text).permissions.deny, ['command(rm)']);
+  const alone = dispatched('{');
+  assert.equal(alone.r.code, 127, alone.r.err);
+  assert.equal(alone.starts.length, 0);
+  assert.match(alone.r.err, /^dispatch: .*settings\.json is .*, so its permission rules would be lost, so antigravity was not started$/m);
+  assert.equal(nextLine(alone.r.err), "next: the tool's own settings could not be read, so nothing started: fix the file named above, then dispatch again");
+  const dry = dispatched('{', {}, '--dry-run').r;
+  assert.notEqual(dry.code, 0);
+  assert.match(dry.err, /cannot run antigravity: .*settings\.json is .*, so its permission rules would be lost$/m);
+  const other = agent({ out: 'STATUS: DONE' });
+  const chain = dispatched('{', { codex: other });
+  assert.equal(chain.r.code, 0, chain.r.err);
+  assert.match(chain.r.err, /^dispatch: antigravity could not start \(its own settings could not be read\); going on to codex$/m);
+  assert.deepEqual([chain.starts.length, other.starts().length], [0, 1]);
+});
+
+test('runDispatch: settings that cannot be read for the run start nothing', async () => {
   const dir = path.join(tempDir('late'), 'run');
   const plan = { toolId: 'antigravity', stdin: null, exe: { command: process.execPath }, argv: ['-e', ''], settings: { file: path.join(dir, 'settings.json'), forRun: () => ({ error: 'X is not a JSON object' }) } };
   const said = [];
