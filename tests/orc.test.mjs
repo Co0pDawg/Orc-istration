@@ -553,8 +553,8 @@ test('no tracked text file holds a denylisted name or term', () => {
 
 test('claude-code agent frontmatter matches the roster', () => {
   const want = {
-    scout: { model: 'haiku', tools: 'Glob, Grep, Read, Bash' },
-    researcher: { model: 'sonnet', effort: 'high', tools: 'Glob, Grep, Read, Bash, WebFetch, WebSearch' },
+    scout: { model: 'haiku', omitClaudeMd: true, tools: 'Glob, Grep, Read, Bash' },
+    researcher: { model: 'sonnet', effort: 'high', omitClaudeMd: true, tools: 'Glob, Grep, Read, Bash, WebFetch, WebSearch' },
     builder: { model: 'opus', effort: 'high' },
     refuter: { model: 'opus', effort: 'high', tools: 'Glob, Grep, Read, Bash' },
     debugger: { model: 'opus', effort: 'high' },

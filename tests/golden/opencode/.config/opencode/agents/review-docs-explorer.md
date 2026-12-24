@@ -1,7 +1,7 @@
 ---
 description: Review panel only (review/PROCEDURE.md). Runs the comment-analyzer lane over a branch diff - comment and doc-comment accuracy, <file>.md annotation files, area documentation co-change and internal doc accuracy. Read-only; reports findings, leads and questions per review/contract.md.
 mode: subagent
-model: anthropic/claude-sonnet-5-5#high
+model: anthropic/claude-sonnet-5-6#high
 permissions:
   - action: edit
     resource: "*"

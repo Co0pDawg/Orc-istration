@@ -18,9 +18,9 @@ export default {
   gaps: [
     'No per-agent tool allowlist, sandbox or approval setting in agents/*.toml: read-only rests on the role body. `orc.mjs dispatch` adds `--sandbox read-only` only for scout and researcher; every other role runs `workspace-write`, because the refuter runs tests and builds a throwaway worktree and the review-* roles write at most an overflow scratch report.',
     'A headless scout or researcher runs in the read-only sandbox, which cannot write a scratch file: its report must be inline.',
-    'Headless runs (`codex exec`) have no web tool, and network access depends on your Codex sandbox configuration, so web lookups are best routed to another tool.',
+    'Web search in a headless run (`codex exec`) follows the `web_search` setting in your Codex config and is untested here, so web lookups are best routed to another tool.',
     'No imports in AGENTS.md: the whole rulebook is one file (32 KiB default cap).',
-    'No hook system in the research: the board update after an agent report is a build-loop step.',
+    'Orc installs no Codex hooks, so the git guard is absent and the board update after an agent report is a build-loop step.',
     'Native Windows workspace-write passed with MXC on standalone Codex CLI 0.172.0. See docs/example-prompts.md for the tested configuration and earlier bundled and legacy sandbox errors.',
   ],
   renderAgent(role, tierModel) {

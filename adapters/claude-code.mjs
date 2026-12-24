@@ -90,6 +90,10 @@ function renderProcedure(p) {
   return { path: `.claude/commands/${p.name}.md`, content: serialize(fm, body) };
 }
 
+// Lookup roles work from their brief alone, so as subagents they start without the CLAUDE.md files: the rulebook is written
+// for the orchestrator. Claude Code ignores this for `--agent` runs, and versions before 2.1.271 do not know it.
+const NO_RULEBOOK = new Set(['scout', 'researcher']);
+
 export default {
   id: 'claude-code',
   title: 'Claude Code',
@@ -116,6 +120,7 @@ export default {
     const fm = { name: role.name, description: role.description, model: tierModel.model };
     const effort = role.effort ?? tierModel.effort;
     if (effort) fm.effort = effort;
+    if (NO_RULEBOOK.has(role.name)) fm.omitClaudeMd = true;
     const full = ALL_CAPABILITIES.every((c) => role.capabilities.includes(c));
     if (!full) {
       const caps = ALL_CAPABILITIES.filter(
@@ -125,9 +130,11 @@ export default {
     }
     return { path: `.claude/agents/${role.name}.md`, content: serialize(fm, role.body) };
   },
-  // Headless run: `claude -p --agent <name> --model <model>` with the brief on stdin (no effort flag is documented).
+  // Headless run: `claude -p --agent <name> --model <model>` with the brief on stdin, and `--effort` when the tier names one.
   headless(role, tierModel, briefText) {
-    return { command: 'claude', args: ['-p', '--agent', role.name, '--model', tierModel.model], stdin: briefText };
+    const args = ['-p', '--agent', role.name, '--model', tierModel.model];
+    if (tierModel.effort) args.push('--effort', tierModel.effort);
+    return { command: 'claude', args, stdin: briefText };
   },
   // `orc doctor`: a non-interactive command that exits 0 when signed in (its output is never printed).
   authProbe: { args: ['auth', 'status'] },

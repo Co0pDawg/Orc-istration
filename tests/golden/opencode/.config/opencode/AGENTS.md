@@ -126,12 +126,12 @@ Each tool's specifics (dispatch, model mapping, hooks, what it cannot do) are in
 # OpenCode
 
 - **Dispatch:** agents live in `~/.config/opencode/agents/<name>.md` with `mode: subagent`; ask for one by name. Read-only roles carry a `permissions` rule denying `edit`. Pass `--from opencode` to `brief lint`.
-- **Tiers:** models are `provider/model#variant`; only `anthropic/claude-sonnet-5-5#high` is documented, so set others in `models.local.json`.
+- **Tiers:** models are `provider/model#variant`; every tier uses `anthropic/claude-sonnet-5-6#high` (the documented example names Sonnet 5.5), so set others in `models.local.json`.
 - **Board:** local backend only; `install` adds this machine's Board line from `--board <address> --board-repo <path>`, else `board` in `~/.orc/config.json`.
 - **Review panel:** no slash command here: follow `review/PROCEDURE.md` in the setup checkout, dispatching the `review-*` agents by name. `metrics capture` reads Claude Code transcripts only, so it is unsupported here.
 
 What OpenCode cannot do (generated from the adapter's gaps):
-- Only one model id is documented (`anthropic/claude-sonnet-5-5#high`): every tier uses it until you set ids in `models.local.json`.
+- Every tier uses one model id (`anthropic/claude-sonnet-5-6#high`) until you set ids in `models.local.json`; the documented example names Sonnet 5.5.
 - Low, Mid and High are the same model in the shipped `models.json`, so a per-dispatch tier override changes nothing.
 - Read-only roles deny `edit` only; `shell` stays allowed so scouts and refuters can run commands, and the role body forbids edits.
 - No shell-command hooks (TypeScript plugins only): the board update after an agent report is a build-loop step.

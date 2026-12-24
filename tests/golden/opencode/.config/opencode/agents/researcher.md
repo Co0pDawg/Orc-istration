@@ -1,7 +1,7 @@
 ---
 description: Reads docs, source, specs, or web pages and reports back facts. Every claim is either backed by a citation (path:line or URL) or marked UNVERIFIED. Use for "how does X work", "what does the doc say", library/API questions.
 mode: subagent
-model: anthropic/claude-sonnet-5-5#high
+model: anthropic/claude-sonnet-5-6#high
 permissions:
   - action: edit
     resource: "*"

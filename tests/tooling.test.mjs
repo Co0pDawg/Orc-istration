@@ -767,7 +767,7 @@ test('dispatch --dry-run prints the argv for antigravity and claude-code', () =>
   assert.match(agy.out, /stdin: none/);
   const cc = isolated(['dispatch', '--tool', 'claude-code', '--role', 'builder', '--brief', brief, '--dry-run']);
   assert.equal(cc.code, 0, cc.err);
-  assert.match(cc.out, new RegExp(` -p --agent builder --model ${models['claude-code'].high.model}\\n`));
+  assert.match(cc.out, new RegExp(` -p --agent builder --model ${models['claude-code'].high.model} --effort ${models['claude-code'].high.effort}\\n`));
   assert.match(cc.out, /stdin: \d+ bytes \(the brief\)\n/);
 });
 

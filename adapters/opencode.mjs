@@ -8,7 +8,7 @@ export default {
   capabilityTools: null,
   limits: {},
   gaps: [
-    'Only one model id is documented (`anthropic/claude-sonnet-5-5#high`): every tier uses it until you set ids in `models.local.json`.',
+    'Every tier uses one model id (`anthropic/claude-sonnet-5-6#high`) until you set ids in `models.local.json`; the documented example names Sonnet 5.5.',
     'Low, Mid and High are the same model in the shipped `models.json`, so a per-dispatch tier override changes nothing.',
     'Read-only roles deny `edit` only; `shell` stays allowed so scouts and refuters can run commands, and the role body forbids edits.',
     'No shell-command hooks (TypeScript plugins only): the board update after an agent report is a build-loop step.',

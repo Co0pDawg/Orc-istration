@@ -506,7 +506,7 @@ test('dispatch routes to the first available tool, falls back before starting, a
   const dry = cli(['dispatch', '--role', 'builder', '--brief', briefFile(), '--dry-run'], data);
   assert.equal(dry.code, 0, dry.err);
   assert.equal(dry.err.trim(), `dispatch: antigravity unavailable (${gone} (binaries.antigravity in ${file}) does not exist); falling back to claude-code`);
-  assert.ok(dry.out.split('\n').includes(`${stubCommand(sf)} -p --agent builder --model opus`), dry.out);
+  assert.ok(dry.out.split('\n').includes(`${stubCommand(sf)} -p --agent builder --model opus --effort high`), dry.out);
   assert.deepEqual(starts(dir), [], 'a dry run starts nothing');
 
   // The first member is used when available: no fallback line.
@@ -576,7 +576,7 @@ test('dispatch --model replaces the first tool\'s model, keeps the effort, and i
   const f = cli(['dispatch', '--role', 'builder', '--brief', briefFile(), '--dry-run', '--model', 'gpt-6.4-astra'], fallback);
   assert.equal(f.code, 0, f.err);
   assert.match(f.err, /^dispatch: --model gpt-6\.4-astra dropped \(it was for codex\); claude-code runs its high model$/m);
-  assert.match(f.out, /--agent builder --model opus$/m);
+  assert.match(f.out, /--agent builder --model opus --effort high$/m);
   assert.match(cli(['status', '--tool', 'codex', '--model', 'x'], fallback).err, /--model applies to dispatch and queue only/);
 });
 
@@ -1591,7 +1591,7 @@ test('dispatch: a tool with no model for the role\'s tier is unavailable, and ro
   const r = cli(['dispatch', '--role', 'builder', '--brief', briefFile(), '--dry-run'], data);
   assert.equal(r.code, 0, r.err);
   assert.equal(r.err.trim(), 'dispatch: codex unavailable (no high model for codex in the models files (models.json, ~/.orc/models.json, models.local.json)); falling back to claude-code');
-  assert.match(r.out, /--agent builder --model opus$/m);
+  assert.match(r.out, /--agent builder --model opus --effort high$/m);
 });
 
 test('dispatch --prefer puts a tool first and keeps the chain behind it; not with --tool; works with no config', () => {
@@ -1599,7 +1599,7 @@ test('dispatch --prefer puts a tool first and keeps the chain behind it; not wit
   const sf = stub(dir);
   const data = dataDir({ version: 1, binaries: { codex: sf, 'claude-code': sf }, fallback: 'claude-code', routing: { refuter: 'claude-code' } });
   const routed = cli(['dispatch', '--role', 'refuter', '--brief', briefFile(), '--dry-run'], data);
-  assert.match(routed.out, /--agent refuter --model opus$/m, 'the routed reviewer runs Claude Code');
+  assert.match(routed.out, /--agent refuter --model opus --effort high$/m, 'the routed reviewer runs Claude Code');
   const second = cli(['dispatch', '--role', 'refuter', '--brief', briefFile(), '--dry-run', '--prefer', 'codex', '--model', 'gpt-6.4-astra'], data);
   assert.equal(second.code, 0, second.err);
   assert.equal(second.err, '');
@@ -1610,7 +1610,7 @@ test('dispatch --prefer puts a tool first and keeps the chain behind it; not wit
   assert.equal(f.code, 0, f.err);
   assert.match(f.err, /^dispatch: codex unavailable \(.*does not exist\); falling back to claude-code$/m);
   assert.equal(f.err.trim().split('\n').length, 1);
-  assert.match(f.out, /--agent refuter --model opus$/m);
+  assert.match(f.out, /--agent refuter --model opus --effort high$/m);
   // A preferred tool already in the chain is listed once, first.
   const both = dataDir({ version: 1, binaries: { codex: missingPath(), 'claude-code': missingPath() }, fallback: 'claude-code', routing: { refuter: ['claude-code', 'codex'] } });
   const dead = cli(['dispatch', '--role', 'refuter', '--brief', briefFile(), '--dry-run', '--prefer', 'codex'], both);

@@ -1,7 +1,7 @@
 ---
 description: Review panel only (review/PROCEDURE.md), large diffs. Runs the design lanes the code explorer hands off on a large diff - architecture-reviewer, type-design-analyzer, code-simplifier - so the code explorer can spend its pass on correctness and security. It also runs the cross-file angles E, F and I when code-reviewer or architecture-reviewer is selected. Read-only; reports findings, leads and questions per review/contract.md.
 mode: subagent
-model: anthropic/claude-sonnet-5-5#high
+model: anthropic/claude-sonnet-5-6#high
 permissions:
   - action: edit
     resource: "*"

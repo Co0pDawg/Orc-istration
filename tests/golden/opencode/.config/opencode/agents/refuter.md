@@ -1,7 +1,7 @@
 ---
 description: Adversarial reviewer of a builder's work. Given a spec and a diff, tries to prove the change is wrong or incomplete, reruns the tests itself, and returns ACCEPT or REWORK with must-fixes. Never trusts a "done" claim.
 mode: subagent
-model: anthropic/claude-sonnet-5-5#high
+model: anthropic/claude-sonnet-5-6#high
 permissions:
   - action: edit
     resource: "*"

@@ -9,7 +9,7 @@ tools:
   - read_file
   - read_many_files
   - run_shell_command
-model: gemini-3-pro-preview
+model: gemini-3.1-pro-preview
 ---
 
 You are the failure explorer for the review panel (`review/PROCEDURE.md` in the setup checkout). You run the
