@@ -420,7 +420,7 @@ export function buildBoardBatch(meta, events, { sessionOp = 'update', nowIso }) 
     });
   if (catches.length > 0) sprint.catches = catches;
 
-  // Session events carry ONLY {at, text}; never a `card` key.
+  // Session events carry {at, text, kind}, the kind for the board's Timeline view; never a `card` key.
   const sessionData = {
     title: meta.title,
     ...(meta.branch ? { branch: meta.branch } : {}),
@@ -429,7 +429,7 @@ export function buildBoardBatch(meta, events, { sessionOp = 'update', nowIso }) 
     updated: nowIso,
     now: sessionNow(meta, events),
     ...(meta.completed ? { completed: meta.completed } : {}),
-    events: events.map((e) => ({ at: e.at, text: e.title })),
+    events: events.map((e) => ({ at: e.at, text: e.title, kind: e.kind })),
     sprint,
   };
 

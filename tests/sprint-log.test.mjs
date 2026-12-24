@@ -398,7 +398,7 @@ test('sprint-log board mirror: no card key on events, no hidden before core, set
     const sess = call.body.writes[0].data;
     for (const ev of sess.events) {
       assert.strictEqual(Object.hasOwn(ev, 'card'), false, `call ${i}: session event must never have card key`);
-      assert.deepStrictEqual(Object.keys(ev).sort(), ['at', 'text']);
+      assert.deepStrictEqual(Object.keys(ev).sort(), ['at', 'kind', 'text']);
     }
     if (!sess.sprint.coreComplete) {
       assert.strictEqual(sess.sprint.hidden, undefined, `call ${i}: no hidden before core`);
