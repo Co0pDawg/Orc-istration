@@ -228,7 +228,7 @@ Each explorer's prompt holds:
 
 Note each explorer's agent id; lead routing resumes them.
 
-With `cold-read` selected, launch `review-cold-reader` in the same parallel batch. Its prompt holds **only**
+With `cold-read` selected and an account to compare ("Cold-read comparison" below), launch `review-cold-reader` in the same parallel batch. Its prompt holds **only**
 `CHECKOUT`, the diff command with `<TARGET>` replaced by its commit id (`git rev-parse <TARGET>`) and the changed-file
 list: no branch name (it often says what the change is for), commit messages, PR description, ticket brief, plan or
 area doc. Its reading is worth something only while it is blind. Some tools add context of their own to every agent
@@ -263,7 +263,7 @@ When `cold-read` was not selected, skip this step and give the reason in both th
 
 **The account** is what the change says about itself: the commit messages, the PR description when you hold one,
 and the `BRIEF`. With none of them (uncommitted work, per `review/selection.md`), there is nothing to compare: report
-`Cold read: not run (no account)` and skip this step; the cold reader's report is not used.
+`Cold read: not run (no account)`, launch no cold reader and skip this step.
 
 Otherwise, when `review-cold-reader` returned a cold read, launch one `review-verifier` in **cold-read mode**, in
 parallel with lead routing: the cold read verbatim, the commit messages, the PR description or "no PR description

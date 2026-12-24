@@ -60,7 +60,7 @@ Searched: <secondary-artifacts' Searched: line, verbatim>   <!-- only when secon
 ```
 
 - Record one when a defect in code the review covered is found by a later reviewer or check after the panel ran on the same change: the second reviewer (wrap-up), CI after the PR opened, a live run, a teammate or production. A defect the review panel itself caught after the loop's refuter accepted is a loop escape (cost log only), not a panel escape.
-- **Defect** starts with its severity by the lane's bands, `issue:` or `warning:` (older rows have none).
+- **Defect** starts with the severity it would have ended up with in the report (the lane's bands, then the severity review), `issue:` or `warning:` (older rows have none).
 - **Lane** is the lane whose checklist should have caught it (exact lane names, comma-separated when two should have), not the lane that happened to run.
 - **Found by** is who or what found it: `teammate`, `live run`, `production`, `second reviewer (<tool>)`, `CI`, or a short name for another source.
 - **Why missed** is the rule or angle the lane lacked, written as a general rule; it is the recall payload, as a false-positive reason is the precision payload.
@@ -87,7 +87,7 @@ Each finding resolves to exactly one of four values:
 - A `false-positive` or `wont-fix` needs a reason. Write it as the rule you wish the lane had known, not a paraphrase of the finding. If the developer gave none, ask before writing.
 - Anything else in the cell is non-canonical. `calibration` counts it as unverdicted and lists it under "Non-canonical verdicts" until someone normalizes it.
 
-**Verdict source.** A verdict may end with who gave it: `(developer)` or `(agent)`. Write it at the end; `calibration` reads `(agent)` anywhere in the cell as the agent's, so a note added after it does not turn it into the developer's. `(agent)` marks a verdict the orchestrator or a verifier reached without the developer saying so: a fix a workflow applied on its own or under a blanket instruction (`confirmed — fixed in session (agent)`; see In-session capture), or a verifier refutation (`false-positive — refuted by verifier: <evidence> (agent)`). A verdict with no suffix is the developer's, so older logs read unchanged. `calibration` counts a `confirmed`, `false-positive` or `wont-fix` verdict carrying `(agent)` under Agent verdicts (and a lone lane's `confirmed` also under Sole): it is left out of precision, recall and the triaged count the trigger uses. When the developer confirms or overrules an agent verdict, replace it with theirs.
+**Verdict source.** A verdict may end with who gave it: `(developer)` or `(agent)`. Write it at the end; `calibration` reads `(agent)` anywhere in the cell as the agent's, so a note added after it does not turn it into the developer's. `(agent)` marks a verdict the orchestrator or a verifier reached without the developer saying so: a fix a workflow applied on its own or under a blanket instruction (`confirmed — fixed in session (agent)`; see In-session capture), or a verifier refutation (`false-positive — refuted by verifier: <evidence> (agent)`). A verdict with no suffix is the developer's, so older logs read unchanged. `calibration` counts a `confirmed`, `false-positive` or `wont-fix` verdict carrying `(agent)` under Agent verdicts (and a lone lane's `confirmed` `issue` or `warning` also under Sole): it is left out of precision, recall and the triaged count the trigger uses. When the developer confirms or overrules an agent verdict, replace it with theirs.
 
 ### In-session capture
 
