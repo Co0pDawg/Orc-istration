@@ -527,7 +527,7 @@ function commit(dir, change) {
 }
 
 test('review-tier on real git repositories', async () => {
-  const start = { 'src/app.js': 'x\n', 'tests/a.test.js': 'a\n', 'README.md': 'r\n', 'docs/guide.txt': 'g\n' };
+  const start = { 'src/auth.js': 'x\n', 'tests/a.test.js': 'a\n', 'README.md': 'r\n', 'docs/guide.txt': 'g\n' };
   const tier = async (dir) => run(['review-tier', '--base', 'base', '--repo-dir', dir]);
 
   const tests = repoWith(start);
@@ -551,23 +551,23 @@ test('review-tier on real git repositories', async () => {
   const mixed = repoWith(start);
   commit(mixed, (d) => {
     fs.writeFileSync(path.join(d, 'tests/a.test.js'), 'b\n');
-    fs.writeFileSync(path.join(d, 'src/app.js'), 'y\n');
+    fs.writeFileSync(path.join(d, 'src/auth.js'), 'y\n');
   });
   r = await tier(mixed);
-  assert.match(r.out, /^Full: not tests or docs: src\/app\.js$/m);
+  assert.match(r.out, /^Full: not tests or docs: src\/auth\.js \(sensitive path src\/auth\.js\)$/m);
   assert.doesNotMatch(r.out, /ACCEPT/);
   assert.match(r.err, /^next: run the review panel \(review\/PROCEDURE\.md in the setup checkout\), staged 3\+3, then the second reviewer/m);
 
   const deleted = repoWith(start);
-  commit(deleted, (d) => fs.rmSync(path.join(d, 'src/app.js')));
-  assert.match((await tier(deleted)).out, /^Full: not tests or docs: src\/app\.js/);
+  commit(deleted, (d) => fs.rmSync(path.join(d, 'src/auth.js')));
+  assert.match((await tier(deleted)).out, /^Full: not tests or docs: src\/auth\.js/);
 
   const renamed = repoWith(start);
   commit(renamed, (d) => {
     fs.mkdirSync(path.join(d, 'tests/moved'), { recursive: true });
-    fs.renameSync(path.join(d, 'src/app.js'), path.join(d, 'tests/moved/app.js'));
+    fs.renameSync(path.join(d, 'src/auth.js'), path.join(d, 'tests/moved/auth.js'));
   });
-  assert.match((await tier(renamed)).out, /^Full: not tests or docs: src\/app\.js/, 'a rename counts its old path');
+  assert.match((await tier(renamed)).out, /^Full: not tests or docs: src\/auth\.js/, 'a rename counts its old path');
 
   assert.match(classify(['a', 'b', 'c', 'd', 'e']).reason, /a, b, c and 2 more/);
   assert.equal((await run(['review-tier', '--base', 'nope', '--repo-dir', tests])).code, 1);
@@ -1052,17 +1052,17 @@ test('dispatch antigravity: a reader that closes early stops the pass-through, n
 
 test('antigravity headlessResult reads the last result object; null when there is none', async () => {
   const agy = (await import('../adapters/antigravity.mjs')).default;
-  assert.deepStrictEqual(agy.headlessResult(`${AGY_DENIED}\n`), { ok: true, status: 'SUCCESS', response: '', denied: 1 });
-  assert.deepStrictEqual(agy.headlessResult(`log line\r\n${AGY_ERROR}\r\n`), { ok: false, status: 'ERROR', response: '', denied: 0 });
-  assert.deepStrictEqual(agy.headlessResult(`{"note":1}\n${JSON.stringify(JSON.parse(AGY_OK), null, 2)}`), { ok: true, status: 'SUCCESS', response: 'STATUS: DONE\nCHANGED: a.mjs', denied: 0 });
+  assert.deepStrictEqual(agy.headlessResult(`${AGY_DENIED}\n`), { ok: true, status: 'SUCCESS', response: '', denied: 1, tokens: 40019 });
+  assert.deepStrictEqual(agy.headlessResult(`log line\r\n${AGY_ERROR}\r\n`), { ok: false, status: 'ERROR', response: '', denied: 0, tokens: 349212 });
+  assert.deepStrictEqual(agy.headlessResult(`{"note":1}\n${JSON.stringify(JSON.parse(AGY_OK), null, 2)}`), { ok: true, status: 'SUCCESS', response: 'STATUS: DONE\nCHANGED: a.mjs', denied: 0, tokens: 900 });
   // Lines after the result object are ignored; of two objects the last wins; an object written inside the response
   // text is part of that string, not a result.
-  assert.deepStrictEqual(agy.headlessResult(`${AGY_ERROR}\nshutdown noise\n`), { ok: false, status: 'ERROR', response: '', denied: 0 });
-  assert.deepStrictEqual(agy.headlessResult(`${AGY_ERROR}\n{"oops":1}\n{"status": cut`), { ok: false, status: 'ERROR', response: '', denied: 0 });
+  assert.deepStrictEqual(agy.headlessResult(`${AGY_ERROR}\nshutdown noise\n`), { ok: false, status: 'ERROR', response: '', denied: 0, tokens: 349212 });
+  assert.deepStrictEqual(agy.headlessResult(`${AGY_ERROR}\n{"oops":1}\n{"status": cut`), { ok: false, status: 'ERROR', response: '', denied: 0, tokens: 349212 });
   assert.deepStrictEqual(agy.headlessResult(`${AGY_OK}\n${AGY_ERROR}\n`).status, 'ERROR');
   assert.deepStrictEqual(agy.headlessResult(`${AGY_ERROR}\n${AGY_OK}\n`).status, 'SUCCESS');
   const nested = JSON.stringify({ status: 'SUCCESS', response: 'saw\n{"status":"ERROR","response":""}\nand {"status":"ERROR"} in a log', usage: { inner: { status: 'ERROR' } } }, null, 2);
-  assert.deepStrictEqual(agy.headlessResult(`${nested}\n`), { ok: true, status: 'SUCCESS', response: 'saw\n{"status":"ERROR","response":""}\nand {"status":"ERROR"} in a log', denied: 0 });
+  assert.deepStrictEqual(agy.headlessResult(`${nested}\n`), { ok: true, status: 'SUCCESS', response: 'saw\n{"status":"ERROR","response":""}\nand {"status":"ERROR"} in a log', denied: 0, tokens: null });
   for (const none of ['', 'plain text\n', '{"status": cut off', '[1,2]', '{"no_status":true}', AGY_ERROR.slice(10)]) {
     assert.strictEqual(agy.headlessResult(none), null, JSON.stringify(none));
   }

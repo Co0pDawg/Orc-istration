@@ -106,11 +106,12 @@ export const HELP = {
     },
   },
   'review-tier': {
-    summary: 'Say whether a branch diff is Light-eligible (tests and docs only) or Full',
-    synopsis: 'review-tier [--base <ref>] [--repo-dir <dir>]',
+    summary: 'Say whether a branch diff is Light-eligible (tests and docs only), Small-eligible (little product code, nothing sensitive) or Full',
+    synopsis: 'review-tier [--base <ref>] [--repo-dir <dir>] [--sensitive <regex>]',
     options: {
       '--base <ref>': 'the base to diff against (default origin/main)',
       '--repo-dir <dir>': 'the git repo to read (default the current folder)',
+      '--sensitive <regex>': 'more paths that rule out Small (JavaScript regular expression, case-insensitive), as for pr-size',
     },
   },
   automerge: {
@@ -181,10 +182,11 @@ export const HELP = {
     options: {},
   },
   costlog: {
-    summary: 'Draft a cost log for one board session',
-    synopsis: 'costlog --session <id> (--board-export <file> | --board <http://localhost:port> --board-repo <dir>) [--out <file>] [--force]',
+    summary: 'Draft a cost log for one board session, with usage from the Claude Code transcript and the dispatch ledger; or check a finished one',
+    synopsis: 'costlog --session <id> (--board-export <file> | --board <http://localhost:port> --board-repo <dir>) [--transcript <file>] [--out <file>] [--force] | costlog check <file>',
     options: {
       '--session <id>': 'the board session (required)',
+      '--transcript <file>': 'the Claude Code session .jsonl that ran the task (default: the session running this command)',
       '--board-export <file>': 'read a board export file',
       '--board <address>': 'read a local board (with --board-repo)',
       '--board-repo <dir>': 'the Orc-Dashboard checkout (with --board)',
@@ -288,11 +290,12 @@ export const HELP = {
   dispatch: {
     repo: true,
     summary: 'Run one role headlessly at its tier (Antigravity, Claude Code and Codex), or start a builder as an Orca worker (--via orca), on --tool or routed by ~/.orc/config.json',
-    synopsis: 'dispatch [--tool <id> | --prefer <id>] --role <name> --brief <file> [--model <slug>] [--via orca [--new-worktree <name>] [--keep-open]] [--dry-run] [--timeout <seconds>] [--no-lint]',
+    synopsis: 'dispatch [--tool <id> | --prefer <id>] --role <name> --brief <file> [--model <slug> | --tier <low|mid|high>] [--via orca [--new-worktree <name>] [--keep-open]] [--dry-run] [--timeout <seconds>] [--no-lint]',
     options: {
       '--tool <id>': 'the tool to run, with no fallback (default: the role\'s routing entry, then fallback, in ~/.orc/config.json; the first available tool runs)',
       '--prefer <id>': 'try this tool first, then the role\'s routing entry and fallback (e.g. a second reviewer on another tool); not with --tool',
       '--model <slug>': 'the model to pass to the tool instead of the tier\'s (effort unchanged); dropped when routing falls back to another tool',
+      '--tier <tier>': 'run the role on this tier\'s model and effort instead of its own (low, mid or high); not with --model',
       '--via <backend>': 'backend: orca starts a supervised Orca worker (builder role only; must be run from an agent session inside Orca) and returns once started so Orca wakes the calling agent with worker_done; Orca executable from ORC_TOOL_BIN_ORCA, else ORCA_CLI_COMMAND, else PATH (orca-ide on Linux, orca elsewhere; config.json binaries is not read); routing and --prefer skip tools whose agent CLI does not resolve (with explicit --tool, a missing agent CLI warns and goes on so Orca decides whether it can start it)',
       '--new-worktree <name>': 'with --via orca only: start the worker in a new child worktree (--worktree new-child --name <name>; default is --worktree current)',
       '--keep-open': 'with --via orca only: pass --keep-open to worker-start',

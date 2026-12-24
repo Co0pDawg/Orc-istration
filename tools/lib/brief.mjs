@@ -134,3 +134,13 @@ export function lintBrief(text, items, role) {
   }
   return problems;
 }
+
+// The card on the brief's own BOARD line (`cards/x` gives `x`), or null. The line may follow the item's own
+// label, a bullet or a backtick, as the rulebook's template shows it; a mention of a card in prose is not one.
+export function briefCard(text) {
+  for (const l of ownLines(text.replace(/\r\n?/g, '\n').split('\n'))) {
+    const m = /^\s*(?:(?:[-*]|\d+\.)\s+)?(?:\*{0,2}Board:?\*{0,2}(?:\s*\([^)]*\))?:?\s*)?`?BOARD:\s.*?\bcard cards\/([\w.:@+~-]+)/.exec(l);
+    if (m) return m[1];
+  }
+  return null;
+}

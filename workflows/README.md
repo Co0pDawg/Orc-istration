@@ -35,7 +35,7 @@ Generated files (ticket dumps, descriptions, comment bodies, downloads) go in th
 
 The rulebook (`core/AGENTS.md` in this checkout) governs every dispatch: marching orders, the build loop, the rate-limit guard, test runs, the pre-PR review tiers and the board. Dispatch agents by roster name, or with `orc dispatch` when the brief lint's `next:` line names it. Ask the developer through the tool's question prompt (see your tool notes), never only in prose.
 
-**Lite mode** saves usage on a tight plan: `--lite`, or the line `Orc orchestration: lite` in the developer's rulebook (`--full` overrides it). Each workflow says what it changes. A change in an extra-scrutiny area the target repo's rulebook or review rules name always runs full.
+**Lite mode** saves usage on a tight plan: `--lite`, or the line `Orc orchestration: lite` in the developer's rulebook (`--full` overrides it). Each workflow says what it changes; outside a workflow it applies to the plain build loop (`orchestration/brief.md`, "Lite mode"). A change in an extra-scrutiny area the target repo's rulebook or review rules name always runs full.
 
 **Metrics** (Claude Code only): `node <checkout>/tools/orc.mjs metrics capture --workflow <name> [--mode lite|full]` writes a report under the main checkout's `.orc/metrics/` (`review/metrics.md`). Outside Claude Code it prints `metrics: skipped` and exits 0, and the run goes on. A capture that exits 1 is noted in the summary and never stops the run.
 

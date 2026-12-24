@@ -85,14 +85,14 @@ export function dispatchPlan(adapter, role, models, briefText, env = process.env
     : spec.stdin.startsWith(role.body) && spec.stdin.endsWith(briefText) ? 'the role body, then the brief'
     : 'not the brief alone';
   const reader = typeof adapter.headlessResult === 'function' ? { headlessResult: adapter.headlessResult } : {};
-  return { ...spec, toolId: adapter.id, exe, argv: [...exe.pre, ...spec.args], stdinHolds, ...reader };
+  return { ...spec, toolId: adapter.id, model: tierModel.model, effort: tierModel.effort ?? null, exe, argv: [...exe.pre, ...spec.args], stdinHolds, ...reader };
 }
 
 // How much of stdout runDispatch keeps for an adapter's headlessResult: the result object comes last.
 export const RESULT_TAIL_BYTES = 256 * 1024;
 
 // Why a finished headless run did no work, from the adapter's reading of its result object, or null. The adapter
-// returns null when there is no result object, else {ok, status, response, denied}.
+// returns null when there is no result object, else {ok, status, response, denied, tokens} (tokens: a number or null).
 export function headlessFailure(toolId, result) {
   if (!result) return null;
   if (!result.ok) {
@@ -154,25 +154,27 @@ export function killTree(child, { platform = process.platform, runSync = spawnSy
 // When the adapter can read its result object (headlessResult), stdout is passed through `out` unchanged while its
 // last RESULT_TAIL_BYTES are kept; a run that ends with a result object saying it did no work exits 1 with one stderr
 // line. A timeout or signal code always wins, and output with no result object keeps the process exit code.
-// `ended`, when given, is filled with how the run ended ({timedOut, signalled, startFailed}), so a caller can tell a
-// tool's own exit code from orc's 124, 127 and 128+signal.
+// `ended`, when given, is filled with how the run ended ({timedOut, signalled, startFailed}, and `result`, the
+// adapter's reading of the result object when it has one), so a caller can tell a tool's own exit code from orc's 124,
+// 127 and 128+signal.
 export async function runDispatch(plan, { timeoutSec, err = console.error, env = process.env, out = process.stdout, ended = null } = {}) {
   const reads = typeof plan.headlessResult === 'function';
   const tee = { out, bytes: RESULT_TAIL_BYTES, broken: false };
   const r = await runTool(plan, { timeoutSec, err, env: { ...env, ORC_HEADLESS: '1' }, ...(reads ? { tee } : {}) });
   if (ended) Object.assign(ended, { timedOut: Boolean(r.timedOut), signalled: r.signalled ?? null, startFailed: Boolean(r.startFailed) });
   if (!reads) return r.code;
-  // isMain exits as soon as this resolves: let the passed-through output drain first (not once its reader is gone).
-  if (!tee.broken) await new Promise((resolve) => out.write('', () => resolve()));
-  // A broken reader keeps the handler, so a late error cannot end orc with a stack trace.
-  if (!tee.broken && tee.onError) out.off('error', tee.onError);
-  if (r.timedOut || r.signalled || r.code === 127) return r.code;
   let result = null;
   try {
     result = plan.headlessResult(r.tail);
   } catch {
     result = null;
   }
+  if (ended) ended.result = result;
+  // isMain exits as soon as this resolves: let the passed-through output drain first (not once its reader is gone).
+  if (!tee.broken) await new Promise((resolve) => out.write('', () => resolve()));
+  // A broken reader keeps the handler, so a late error cannot end orc with a stack trace.
+  if (!tee.broken && tee.onError) out.off('error', tee.onError);
+  if (r.timedOut || r.signalled || r.code === 127) return r.code;
   const failure = headlessFailure(plan.toolId, result);
   if (!failure) return r.code;
   err(failure);

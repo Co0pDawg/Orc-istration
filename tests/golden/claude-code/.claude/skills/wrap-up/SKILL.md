@@ -8,4 +8,4 @@ description: Finish an orchestrated task (full test projects once, the diff read
 # Wrap-up
 
 1. Find the Orc-istration checkout: the "Setup checkout (this machine)" line in the rulebook's tool notes, else `setupCheckout` in `config.json` (under `ORC_DATA_DIR` when set, else under `~/.orc/`), else ask the user. Call it CHECKOUT and confirm `CHECKOUT/orchestration/wrap-up.md` exists there; if it does not, stop and say so.
-2. Read `CHECKOUT/orchestration/wrap-up.md` and follow it. On Claude Code, the Full review tier is `/pre-pr-review`, and the orchestrator's context size for the cost log comes from the status line or `/context`.
+2. Read `CHECKOUT/orchestration/wrap-up.md` and follow it. On Claude Code, the Full review tier is `/pre-pr-review`, and `costlog` reads the orchestrator's usage for the cost log from this session's transcript.

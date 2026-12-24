@@ -57,6 +57,7 @@ Reports may be committed and read by anyone with repository access.
 | `tokensByModel` | The same counters split by model, which pricing uses |
 | `ownTokens` | `tokens` minus agents tagged with a child run |
 | `initialContextTokens` | The first turn's context: system prompt, tools, rulebook and dispatch prompt. The cost of starting the agent at all |
+| `finalContextTokens` | The last turn's context plus its output: the token figure Claude Code shows when an agent finishes. A turn that called the advisor is several requests: its last one counts here. Reports written before this field lack it |
 | `peakContextTokens` | The largest single-turn context, against the model's window |
 | `runtimeSeconds` | An agent's first to last activity |
 | `turns` | API messages, one model response each |

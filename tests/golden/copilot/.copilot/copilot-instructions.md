@@ -57,12 +57,13 @@ Every orchestrated task (any task that dispatches a builder, refuter or debugger
 
 ## Build loop
 Spec → builder → refuter → orchestrator reads the diff.
-- REWORK: resume the same builder with the must-fixes, then send a fresh refuter. After 2 rounds, read the diff yourself and decide.
+- REWORK: resume the same builder with the must-fixes, then send a fresh refuter. Scope it to the fix (`orchestration/brief.md`). After 2 rounds, read the diff yourself and decide.
   - When the must-fixes are only tests plus one small guard, you may accept inline instead: rerun the tests after the builder's last edit and every mutant the refuter saw survive, and record that the orchestrator accepted.
   - Read the evidence for any must-fix the builder says did not reproduce before dropping it; if it does not convince you, re-send the must-fix with your own repro. A builder BLOCKED on a fix to its own earlier fix, or on machinery the spec does not name, gets a new spec, not another round.
   - Any SPEC VS INTENT entry makes the refuter's verdict REWORK addressed to your spec, not the builder (its MUST-FIX may be none): fix the spec, then re-dispatch. An ACCEPT never stands with one open.
 - Read-only agents may run in parallel; each file has one writer at a time. Parallel builders each get their own worktree, split by file ownership; `git apply` the smaller diff onto the main worktree.
 - At most 3 high-tier agents in flight; stage fan-outs 3+3, with the mandatory agent first. After a builder that used >300k tokens, refute inline, use a Mid-tier refuter, or wait.
+- `Orc orchestration: lite` covers this loop too (`orchestration/brief.md`).
 - Fresh evidence only: a green test run older than the last edit doesn't count.
 - Work that runs tests and then commits stays on the high tier, or the brief says to wait for the run, since a Mid-tier builder can hand back mid-run.
 - Batch related fixes into one builder, so large files are read once. Stop agents that drift off their orders.
@@ -95,17 +96,18 @@ Spec → builder → refuter → orchestrator reads the diff.
 
 ## Pre-PR review tiers
 - **Light**, when all three hold: (1) diff is tests/docs only (attribute-only hook edits count); (2) refuter ACCEPT after mutation checks; (3) refuter's brief used the repo's test conventions as its checklist. Run only a docs/comment review, plus your own full diff read.
-- **Full**: anything else (product code, schema/SQL, config, money or security paths, no ACCEPT). Run the review panel, `review/PROCEDURE.md` in the setup checkout (its `review-*` agents install with the roster), staged 3+3.
+- **Small**: `review-tier` prints `Small-eligible`, (2) holds, and you know of no money, security or schema effect. Run only the panel's `code errors comments` lanes; read the full diff and check each acceptance criterion yourself.
+- **Full**: anything else (schema/SQL, config, money or security paths, no ACCEPT). Run the review panel, `review/PROCEDURE.md` in the setup checkout, staged 3+3.
 - **Second reviewer (Full):** run a routed second-tool refuter after panel fixes (`orchestration/wrap-up.md`).
-- **Escalate** to Full if Light finds anything beyond doc wording.
-- `node tools/orc.mjs review-tier` checks condition (1) against the base branch.
+- **Escalate** to Full if Light finds anything beyond doc wording, or fixes outgrow Small.
+- `node tools/orc.mjs review-tier` checks paths and size against the base branch.
 - Fix nits inline only when cheap and in a file already in the diff; otherwise log `not-actioned`. A builder round needs at least one must-fix beyond nits.
 
 ## Cost log
-Every orchestrated task writes `~/.orc/log/<date>-<project>-<slug>.md` (`ORC_DATA_DIR` when set) before reporting done, using `orchestration/log/TEMPLATE.md` in the setup checkout. Target: orchestrator share under 20% of tokens. Its Loop signal is the evidence the tier rules are tuned on. `node tools/orc.mjs costlog --session <id>` drafts it from the board.
+Every orchestrated task writes `~/.orc/log/<date>-<project>-<slug>.md` (`ORC_DATA_DIR` when set) before reporting done, using `orchestration/log/TEMPLATE.md` in the setup checkout. Target: orchestrator share under 20% of cost. `node tools/orc.mjs costlog --session <id>` drafts it, usage included; `costlog check <file>` must pass.
 
 ## Anomaly log
-Something odd that no rule covers, in any session, goes on one line in `~/.orc/log/anomalies.md` beside the cost logs (format and promotion: `orchestration/README.md` in the setup checkout), not straight into a rule. A repeat is promoted, enforcement first: a constraint the tool can enforce becomes a deny rule, hook or CI check, and only one it cannot becomes a written rule; a scriptable check becomes a guard or tool; a multi-step procedure explained a third time becomes a skill.
+Something odd that no rule covers, in any session, goes on one line in `~/.orc/log/anomalies.md` beside the cost logs (format and promotion: `orchestration/README.md` in the setup checkout), not straight into a rule. A repeat is promoted, enforcement first: a constraint the tool can enforce becomes a deny rule, hook or CI check, else a written rule; a scriptable check becomes a guard or tool; a multi-step procedure explained a third time becomes a skill.
 
 ## Standing preferences (the owner's; edit to taste)
 - Concise replies; clock times in 12-hour AM/PM.

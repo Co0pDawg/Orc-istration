@@ -144,7 +144,7 @@ Once every task is committed, run each affected `Test, full` command **once**, i
 
 ## Step 12 - Pre-PR review
 
-Pick the tier by the rulebook's "Pre-PR review tiers" (`node <checkout>/tools/orc.mjs review-tier --base origin/<BASE>` checks the diff condition) and run the review panel, `review/PROCEDURE.md` (your tool notes name its command): `<BRANCH> <BASE> comments` for Light, `<BRANCH> <BASE>` for Full, plus `lite` in lite mode. Give it the plan's list of likely-stale artifacts from Step 4 as intent. Read the full diff yourself as well.
+Pick the tier by the rulebook's "Pre-PR review tiers" (`node <checkout>/tools/orc.mjs review-tier --base origin/<BASE>` checks the diff condition; add `--sensitive '<regex>'` when the repo's review rules have a `Sensitive paths:` line) and run the review panel, `review/PROCEDURE.md` (your tool notes name its command): `<BRANCH> <BASE> comments` for Light, `<BRANCH> <BASE> code errors comments` for Small (check the acceptance criteria against the diff yourself), `<BRANCH> <BASE>` for Full, plus `lite` in lite mode. Give it the plan's list of likely-stale artifacts from Step 4 as intent. Read the full diff yourself as well.
 
 ## Step 13 - Resolve findings
 

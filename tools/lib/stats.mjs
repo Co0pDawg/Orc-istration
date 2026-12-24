@@ -84,7 +84,8 @@ const ENGINES = [
 // A note in the Model cell about a tool that did not run (`opus (in-session; Neon out of quota)`) is not the engine.
 const NOT_RUN_NOTE = /\([^)]*\b(?:out of|down|fallback|unavailable|quota|usage limit|failed|instead of)\b[^)]*\)?/gi;
 export function engineOf(model = '', agent = '') {
-  const s = `${model.replace(NOT_RUN_NOTE, ' ')} ${agent}`;
+  // `costlog` writes a headless run as `<model> (<tool>, routed)`: there the tool decides, and Claude Code's by its model.
+  const s = `${model.replace(NOT_RUN_NOTE, ' ').replace(/\(([\w-]+), routed\)/g, '($1)')} ${agent}`;
   return ENGINES.find(([re]) => re.test(s))?.[1] ?? 'unspecified';
 }
 
@@ -108,13 +109,11 @@ const ROW_NUMBER = /^\W*\d/; // `3`, `2b`, `**2**`
 // table split by a blank or prose line goes on without repeating its header: a block that opens with a numbered row
 // uses the last dispatch header. A row with another number of cells than its header is counted as `unparsed`, since its
 // columns may have shifted.
-function dispatchRows(lines) {
-  const rows = [];
-  let unparsed = 0;
+export function* dispatchTable(lines) {
   let cols = null;
   let last = null;
   let inTable = false;
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
     if (!/^\s*\|/.test(line)) {
       cols = null;
       inTable = false;
@@ -131,7 +130,15 @@ function dispatchRows(lines) {
       cols = last;
       continue;
     }
-    if (!cols || !ROW_NUMBER.test(c[0])) continue;
+    if (cols && !c.every((x) => RULE.test(x))) yield { index, c, cols };
+  }
+}
+
+function dispatchRows(lines) {
+  const rows = [];
+  let unparsed = 0;
+  for (const { c, cols } of dispatchTable(lines)) {
+    if (!ROW_NUMBER.test(c[0])) continue;
     if (c.length !== cols.width) {
       unparsed++;
       continue;

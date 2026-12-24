@@ -183,7 +183,7 @@ Each of these is a standing rule that sprint mode turns off for this task only:
 - scouts and researchers: the orchestrator greps and reads docs inline;
 - the inline threshold: ~10 tool calls instead of ~5;
 - marching-orders items 6 to 11 in a brief (a headless `orc dispatch` then needs `--no-lint`), so `routing` is never used to pick who runs (Start only reads it to tell the user): sprint roles run in-session, except a refuter set by `sprint.reviewer` or named by the user;
-- the Light/Full pre-PR review (the review panel, `review/PROCEDURE.md`): replaced by the per-slice refuter and the orchestrator's diff read; run the review panel after the clock if the work will ship, or as the ladder's last rung;
+- the pre-PR review (the review panel, `review/PROCEDURE.md`): replaced by the per-slice refuter and the orchestrator's diff read; run the review panel after the clock if the work will ship, or as the ladder's last rung;
 - the 2-round REWORK limit: it is 1;
 - the end-of-task full suite when it takes 2 minutes or more;
 - live-app verification by its own builder, worktree and DB copy: the orchestrator runs the app once itself, on a local or throwaway database;
