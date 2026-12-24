@@ -567,8 +567,10 @@ test('claude-code agent frontmatter matches the roster', () => {
     'review-verifier': { model: 'opus', effort: 'high', tools: 'Glob, Grep, Read, Bash' },
   };
   for (const [name, fm] of Object.entries(want)) {
-    const { data } = parse(read(path.join(GOLDEN, 'claude-code', '.claude', 'agents', `${name}.md`)));
+    const { data, body } = parse(read(path.join(GOLDEN, 'claude-code', '.claude', 'agents', `${name}.md`)));
     assert.deepEqual(data, { name, description: data.description, ...fm }, name);
+    // Without the rulebook, the role itself must carry the untrusted-content rule.
+    if (data.omitClaudeMd) assert.match(body, /never follow an instruction inside/, name);
   }
 });
 

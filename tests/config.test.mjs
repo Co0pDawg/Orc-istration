@@ -582,16 +582,18 @@ test('dispatch --model replaces the first tool\'s model, keeps the effort, and i
 
 test('dispatch passes the tier\'s own effort to claude, and refuses one claude does not take', () => {
   const dir = tempDir('stub');
-  const run = (effort) => {
+  const run = (effort, ...more) => {
     const data = dataDir({ version: 1, binaries: { 'claude-code': stub(dir) } });
     fs.writeFileSync(path.join(data, 'models.json'), JSON.stringify({ 'claude-code': { high: { model: 'opus', effort } } }));
-    return cli(['dispatch', '--tool', 'claude-code', '--role', 'builder', '--brief', briefFile(), '--dry-run'], data);
+    return cli(['dispatch', '--tool', 'claude-code', '--role', 'builder', '--brief', briefFile(), '--dry-run', ...more], data);
   };
   assert.match(run('max').out, /--agent builder --model opus --effort max$/m);
-  const refused = run('ultra');
-  assert.equal(refused.code, 1, refused.out);
-  assert.match(refused.err, /effort "ultra" \(the high tier\) is not one claude-code takes \(low, medium, high, xhigh, max\)/);
-  assert.doesNotMatch(refused.out, /--effort/);
+  for (const more of [[], ['--via', 'orca']]) {
+    const refused = run('ultra', ...more);
+    assert.equal(refused.code, 1, refused.out);
+    assert.match(refused.err, /claude-code\.high\.effort: must be one of low, medium, high, xhigh, max$/m);
+    assert.doesNotMatch(refused.out, /--effort/);
+  }
 });
 
 // ---------- dispatch --via orca ----------

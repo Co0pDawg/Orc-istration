@@ -112,7 +112,6 @@ export function dispatchPlan(adapter, role, models, briefText, env = process.env
   const tierModel = tierSettings(models, adapter.id, role.tier, role.effort);
   if (model) tierModel.model = model;
   if (!tierModel.model) return { error: `no ${role.tier} model for ${adapter.id} in the models files (models.json, ~/.orc/models.json, models.local.json)` };
-  if (tierModel.effort && adapter.headlessEfforts && !adapter.headlessEfforts.includes(tierModel.effort)) return { error: `effort "${tierModel.effort}" (the ${role.tier} tier) is not one ${adapter.id} takes (${adapter.headlessEfforts.join(', ')})` };
   const own = typeof adapter.headlessSettings === 'function' ? adapter.headlessSettings(briefText, home, { env }) : null;
   const settings = own && !own.error ? { file: path.join(os.tmpdir(), `orc-${adapter.id}-${randomBytes(6).toString('hex')}`, 'settings.json'), forRun: own.forRun } : null;
   const spec = adapter.headless(role, tierModel, briefText, ...(settings ? [{ settingsFile: settings.file }] : []));
