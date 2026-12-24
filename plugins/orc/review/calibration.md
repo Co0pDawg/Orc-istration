@@ -16,11 +16,12 @@ In a linked worktree, run `git -C "<the first path git worktree list prints>" re
 # Review Log: <TARGET> → <BASE>
 
 Date: <YYYY-MM-DD>
+Procedure: <version>
 Agents: <explorers run, each with its lanes — naming `on <tool>` for any routed agent, e.g. review-code-explorer (code-reviewer), review-failure-explorer on codex (silent-failure-hunter), review-verifier; append `<role> ran in-session: <tool> failed (<reason>)` for any routed fallback>
 Leads: <N raised, N confirmed, N plausible, N refuted>
 Verification: <N checked, N confirmed, N plausible, N refuted>   <!-- only when finding verification ran -->
 Verdict: <verdict> — N issue / N warning / N suggestion / N nit / N question
-Cold read: <grade> — N omission / N contradiction / N unsupported, N dropped; blind | not blind (<what was seen>)   <!-- or `not run (<reason>)` -->
+Cold read: <grade> — N omission / N contradiction / N unsupported, N dropped; blind | not blind (<what was seen>)   <!-- or `not run (<reason>)`: `diff not Large`, `scope filter`, `no account` or `<which agent>: <reason>` -->
 Carried forward: N of M findings (from <previous log file>)   <!-- only when a previous run exists -->
 Searched: <secondary-artifacts' Searched: line, verbatim>   <!-- only when secondary-artifacts ran; its Not searched: lines go here too -->
 
@@ -36,6 +37,7 @@ Searched: <secondary-artifacts' Searched: line, verbatim>   <!-- only when secon
 | 1 | <what is checked, with the finding's number> | <what to do; what a defect would show> | _not run_ |
 ```
 
+- **`Procedure:`** records the `Version:` line of `review/PROCEDURE.md` (e.g. `1.7.0`). Existing logs without it still parse with no warning.
 - One row per finding in the report, numbered from 1, then one row per finding the verifier refuted in finding verification (the report's **Refuted by verification**), with its verdict already set as above.
 - **Severity** is one of `issue`, `warning`, `suggestion`, `nit`, `question`.
 - **Agent** holds exact lane names, never an explorer name: `code-reviewer`, `architecture-reviewer`, `type-design-analyzer`, `code-simplifier`, `silent-failure-hunter`, `comment-analyzer`, `pr-test-analyzer`, `ticket-coverage`, `secondary-artifacts`, `ui-test-reviewer`, `cold-read`. A merged finding lists its lanes comma-separated (`code-reviewer, silent-failure-hunter`), with no other format, so per-lane keys stay stable. Use the lane tag on each finding.
@@ -54,10 +56,11 @@ Searched: <secondary-artifacts' Searched: line, verbatim>   <!-- only when secon
 
 | # | Lane | Defect (one line) | Where | Found by | Why missed |
 |---|------|-------------------|-------|----------|------------|
-| 1 | silent-failure-hunter | <one-line summary> | file:line | teammate | <what the lane did not check> |
+| 1 | silent-failure-hunter | <issue or warning>: <one-line summary> | file:line | teammate | <what the lane did not check> |
 ```
 
 - Record one when a defect in code the review covered is found by a later reviewer or check after the panel ran on the same change: the second reviewer (wrap-up), CI after the PR opened, a live run, a teammate or production. A defect the review panel itself caught after the loop's refuter accepted is a loop escape (cost log only), not a panel escape.
+- **Defect** starts with the severity it would have ended up with in the report (the lane's bands, then the severity review), `issue:` or `warning:` (older rows have none).
 - **Lane** is the lane whose checklist should have caught it (exact lane names, comma-separated when two should have), not the lane that happened to run.
 - **Found by** is who or what found it: `teammate`, `live run`, `production`, `second reviewer (<tool>)`, `CI`, or a short name for another source.
 - **Why missed** is the rule or angle the lane lacked, written as a general rule; it is the recall payload, as a false-positive reason is the precision payload.
@@ -84,7 +87,7 @@ Each finding resolves to exactly one of four values:
 - A `false-positive` or `wont-fix` needs a reason. Write it as the rule you wish the lane had known, not a paraphrase of the finding. If the developer gave none, ask before writing.
 - Anything else in the cell is non-canonical. `calibration` counts it as unverdicted and lists it under "Non-canonical verdicts" until someone normalizes it.
 
-**Verdict source.** A verdict may end with who gave it: `(developer)` or `(agent)`. Write it at the end; `calibration` reads `(agent)` anywhere in the cell as the agent's, so a note added after it does not turn it into the developer's. `(agent)` marks a verdict the orchestrator or a verifier reached without the developer saying so: a fix a workflow applied on its own or under a blanket instruction (`confirmed — fixed in session (agent)`; see In-session capture), or a verifier refutation (`false-positive — refuted by verifier: <evidence> (agent)`). A verdict with no suffix is the developer's, so older logs read unchanged. `calibration` counts a `confirmed`, `false-positive` or `wont-fix` verdict carrying `(agent)` only under Agent verdicts: it is left out of precision, recall and the triaged count the trigger uses. When the developer confirms or overrules an agent verdict, replace it with theirs.
+**Verdict source.** A verdict may end with who gave it: `(developer)` or `(agent)`. Write it at the end; `calibration` reads `(agent)` anywhere in the cell as the agent's, so a note added after it does not turn it into the developer's. `(agent)` marks a verdict the orchestrator or a verifier reached without the developer saying so: a fix a workflow applied on its own or under a blanket instruction (`confirmed — fixed in session (agent)`; see In-session capture), or a verifier refutation (`false-positive — refuted by verifier: <evidence> (agent)`). A verdict with no suffix is the developer's, so older logs read unchanged. `calibration` counts a `confirmed`, `false-positive` or `wont-fix` verdict carrying `(agent)` under Agent verdicts (and a lone lane's `confirmed` `issue` or `warning` also under Sole): it is left out of precision, recall and the triaged count the trigger uses. When the developer confirms or overrules an agent verdict, replace it with theirs.
 
 ### In-session capture
 
@@ -125,8 +128,8 @@ node <orc checkout>/tools/orc.mjs calibration [--logs <dir>] [--min-precision <0
 `--logs` defaults to that same `.orc/reviews/` folder ("Location" above). The command counts; never hand-count table rows. It prints:
 
 - a summary line: logs parsed and skipped, findings, the triaged-verdict count the trigger uses (developer verdicts only), agent verdicts and escaped defects;
-- a **Lanes** table: findings, confirmed, false positive, wont fix, not actioned, unverdicted (pending plus non-canonical), precision, flag, agent verdicts, escaped and recall. Confirmed, false positive and wont fix hold developer verdicts only, so the verdict columns add up to findings. Precision is `confirmed / (confirmed + false-positive)` and shows only from 5 such verdicts. Recall is `confirmed / (confirmed + escaped)` and shows only when the lane has at least one escaped defect and 5 or more such rows; with no escape recorded it is `n/a`, since nobody has yet looked for what the lane missed. A lane is flagged when its precision is below `--min-precision` (default 0.6), when it has 3 or more false positives, or when it has 2 or more escaped defects;
-- a **Severities** table with the same verdict counts and agent verdicts (escaped defects have no severity);
+- a **Lanes** table: findings, confirmed, false positive, wont fix, not actioned, unverdicted (pending plus non-canonical), precision, flag, agent verdicts, escaped, recall and sole. Confirmed, false positive and wont fix hold developer verdicts only, so the verdict columns add up to findings. Precision is `confirmed / (confirmed + false-positive)` and shows only from 5 such verdicts. Recall is `confirmed / (confirmed + escaped)` and shows only when the lane has at least one escaped defect and 5 or more such rows; with no escape recorded it is `n/a`, since nobody has yet looked for what the lane missed. Sole is the count of findings of severity `issue` or `warning` with verdict `confirmed` (developer or agent) whose Agent cell names exactly one distinct lane. A lane is flagged when its precision is below `--min-precision` (default 0.6), when it has 3 or more false positives, or when it has 2 or more escaped defects;
+- a **Severities** table with the same verdict counts and agent verdicts (escaped defects are not counted here);
 - the non-canonical verdicts, and the files it skipped with the reason.
 
 A file without the `# Review Log` heading and without a finding table is skipped. A missing folder exits 1 with a named error.

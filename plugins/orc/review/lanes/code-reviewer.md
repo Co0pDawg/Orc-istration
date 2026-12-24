@@ -25,6 +25,13 @@ Flag defects that will affect runtime behavior, independent of any style rule:
 
 A bug the change introduces or moves carries the full severity bands below. For `code-reviewer` and `silent-failure-hunter`, the capped `suggestion:` path in **Diff scope** does not apply. A pre-existing defect from the **Diff scope** security/data-integrity list, in code the diff touches, is a numbered `warning:` tagged `(pre-existing)`. Every other pre-existing defect in touched code, and any pre-existing defect in a file the diff does not change, goes in one trailing `Out of scope, worth a ticket:` line. List security/data-integrity items first, labelled. The trailing line does not affect the verdict. Whoever triages the review decides per item whether to file a ticket. This is not a licence to audit untouched files. Note only what the review came across while tracing the diff.
 
+### State, paths and targets
+Apply the confidence bands below to each defect these checks surface:
+1. **Stored state outlives its reading.** Beyond Angle I (write/read key and scope agreement), for each value the change stores and uses later (a cached count, a flag computed for one object, a pending confirmation, a selection), name what can change between the read and the use: the object replaced, the feature switched off, the view closed, another record active, a refresh. The use must repeat every test the read made, and clean-up must cover every stored key, not only the active one.
+2. **The same rule on every path.** Extend Angle E (sibling surfaces) to each guard, veto or classification the change adds or edits: list every entry point that reaches the same action and every other function that classifies the same input, and compare them. One that lacks the rule, or answers differently for the same input, is a finding.
+3. **Proof before destroying.** For each delete, overwrite, move or forced checkout, name what proves the target is the tool's own: more than a name prefix, checked on the resolved path (links and junctions), and compared with files this same run creates.
+4. **Inputs by family, strings by source.** Try a pattern or list on the whole family: other extensions and casings, relative and absolute forms, spaces, non-ASCII. Check an identifier, tag or format owned by another system against that system's source or real output, never against a test fixture that repeats the code's own string.
+
 ### Security
 - Hardcoded secrets, credentials, or connection strings in code or config
 - SQL injection risk — parameterized ORM queries are safe; raw SQL built by string concatenation or interpolation is not

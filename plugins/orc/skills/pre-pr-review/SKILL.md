@@ -1,7 +1,7 @@
 ---
 name: pre-pr-review
-description: "Run the multi-lane pre-PR review panel on the current branch diff: parallel read-only explorers, a blind cold read, and a verifier that settles leads and checks findings before producing one consolidated report. Use when changes are ready to review before opening a pull request."
-argument-hint: "[branch] [base] [code|errors|comments|types|tests|simplify|ui|arch|secondary|tickets|cold] [lite|full] [ticket brief path]"
+description: "Run the multi-lane pre-PR review panel on the current branch diff: parallel read-only explorers, a blind cold read on large diffs (or with cold), and a verifier that settles leads and checks findings before producing one consolidated report. Use when changes are ready to review before opening a pull request."
+argument-hint: "[branch] [base] [code|errors|comments|types|tests|simplify|ui|arch|secondary|tickets|cold] [+simplify|+types|+cold] [lite|full] [ticket brief path]"
 allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**)
 ---
 

@@ -20,7 +20,7 @@ const BUILD_LOOP_DESCRIPTION =
   'Run the spec-first builder/refuter build loop on a coding task: write the eleven-item marching orders, dispatch orc:builder, attack the diff with orc:refuter, and read the final diff yourself. Use for any non-trivial change instead of editing inline; skip for a one-line fix or quick lookup.';
 
 const PRE_PR_REVIEW_DESCRIPTION =
-  'Run the multi-lane pre-PR review panel on the current branch diff: parallel read-only explorers, a blind cold read, and a verifier that settles leads and checks findings before producing one consolidated report. Use when changes are ready to review before opening a pull request.';
+  'Run the multi-lane pre-PR review panel on the current branch diff: parallel read-only explorers, a blind cold read on large diffs (or with cold), and a verifier that settles leads and checks findings before producing one consolidated report. Use when changes are ready to review before opening a pull request.';
 
 export function isPluginRole(role) {
   return role.name === 'builder' || role.name === 'refuter' || role.name.startsWith('review-');

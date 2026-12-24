@@ -1,0 +1,25 @@
+diff --git a/src/notifications/mailer.js b/src/notifications/mailer.js
+new file mode 100644
+--- /dev/null
++++ b/src/notifications/mailer.js
+@@ -0,0 +1,20 @@
++import { transport } from '../infra/transport.js';
++
++export async function sendReceipt(account, receipt) {
++  if (account.emailMuted) return { sent: false };
++  await transport.send({
++    to: account.email,
++    subject: `Receipt #${receipt.id}`,
++    body: receipt.summary,
++  });
++  return { sent: true };
++}
++
++export async function sendReminder(account, invoice) {
++  await transport.send({
++    to: account.email,
++    subject: `Reminder for invoice #${invoice.id}`,
++    body: invoice.summary,
++  });
++  return { sent: true };
++}

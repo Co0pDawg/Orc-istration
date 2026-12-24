@@ -1,0 +1,24 @@
+diff --git a/src/orders/batchCancel.js b/src/orders/batchCancel.js
+new file mode 100644
+--- /dev/null
++++ b/src/orders/batchCancel.js
+@@ -0,0 +1,19 @@
++import { cancelOrder } from './orderStore.js';
++
++let pending = null;
++
++export function openCancelPrompt(orders) {
++  const eligible = orders.filter((o) => o.status === 'draft');
++  pending = { count: eligible.length, openedAt: Date.now() };
++  return `Cancel ${pending.count} draft order(s)?`;
++}
++
++export async function confirmCancel(orders) {
++  if (!pending) return 0;
++  pending = null;
++  const targets = orders.filter((o) => o.status === 'draft');
++  for (const order of targets) {
++    await cancelOrder(order.id);
++  }
++  return targets.length;
++}
