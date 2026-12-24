@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import antigravity, { scratchPath } from '../adapters/antigravity.mjs';
 import { parseMarchingOrders } from '../tools/lib/brief.mjs';
-import { dispatchPlan, listProcesses, runDispatch, runOutcome, stillRunning } from '../tools/lib/dispatch.mjs';
+import { dispatchPlan, listProcesses, markedProcesses, runDispatch, runOutcome, stillRunning } from '../tools/lib/dispatch.mjs';
 import { treeChanges, treeHashes, treeState } from '../tools/lib/gate.mjs';
 import { clock, quotaLine, readQuota } from '../tools/lib/quota.mjs';
 
@@ -696,6 +696,82 @@ test('run settings that cannot be written start nothing, and the next: line says
   assert.deepEqual([agyStub.starts().length, other.starts().length], [0, 1]);
 });
 
+test('runDispatch: a settings folder that exists already is not used, and not removed', async () => {
+  const dir = tempDir('taken');
+  fs.writeFileSync(path.join(dir, 'theirs.txt'), 'x');
+  const plan = { toolId: 'antigravity', stdin: null, exe: { command: process.execPath }, argv: ['-e', ''], settings: { file: path.join(dir, 'settings.json'), forRun: () => ({ settings: {}, warnings: [] }) } };
+  const said = [];
+  const ended = {};
+  assert.equal(await runDispatch(plan, { err: (m) => said.push(m), ended }), 127);
+  assert.match(said.join('\n'), /^dispatch: cannot write the run settings .* \(EEXIST\), so antigravity was not started$/);
+  assert.deepEqual([ended.settingsFailed, ended.proc, fs.readdirSync(dir)], ['written', null, ['theirs.txt']]);
+});
+
+test('the user\'s own settings are read again for the run: a rule added since the plan is kept, a broken file stops it', () => {
+  const home = tempDir('home');
+  const file = path.join(home, '.gemini', 'antigravity-cli', 'settings.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const write = (deny) => fs.writeFileSync(file, JSON.stringify({ permissions: { deny } }));
+  write(['command(a)']);
+  const plan = antigravity.headlessSettings(scratchBrief('none'), home);
+  write(['command(a)', 'command(b)']);
+  const run = plan.forRun(tempDir('plain'));
+  assert.deepEqual([run.settings.permissions.deny, run.kept.deny], [['command(a)', 'command(b)'], 2]);
+  fs.writeFileSync(file, '{');
+  assert.match(plan.forRun(tempDir('plain')).error, /settings\.json is .*, so its permission rules would be lost$/);
+});
+
+test('dispatch: settings that break after the choice start nothing, and the `next:` line names that cause', async () => {
+  const dir = path.join(tempDir('late'), 'run');
+  const plan = { toolId: 'antigravity', stdin: null, exe: { command: process.execPath }, argv: ['-e', ''], settings: { file: path.join(dir, 'settings.json'), forRun: () => ({ error: 'X is not a JSON object' }) } };
+  const said = [];
+  const ended = {};
+  assert.equal(await runDispatch(plan, { err: (m) => said.push(m), ended }), 127);
+  assert.deepEqual(said, ['dispatch: X is not a JSON object, so antigravity was not started']);
+  assert.deepEqual([ended.settingsFailed, ended.startFailed, ended.proc, fs.existsSync(dir)], ['read', true, null, false]);
+});
+
+test('antigravity grants: a sign-in file that a git setting names is refused, by its name or by where it leads', (t) => {
+  const { main, wt } = linkedWorktree();
+  const home = tempDir('home');
+  const key = path.join(home, '.ssh', 'id_demo');
+  fs.mkdirSync(path.dirname(key));
+  fs.writeFileSync(key, 'x');
+  const refused = (named) => {
+    git(main, 'config', 'core.excludesFile', slash(named));
+    const run = grantsFor(wt, 'none', home);
+    assert.ok(run.grants.includes(`read_file(${slash(path.join(wt, '.git'))})`), 'the tree\'s own git files keep their grant');
+    assert.ok(!run.grants.some((g) => g.includes(slash(named))), run.grants.join('\n'));
+    assert.equal(run.warnings.filter((w) => w === `antigravity: no read_file grant for ${path.resolve(named)}: a git setting names it, but it is a place for credentials, so the run may end at its first git command`).length, 1, run.warnings.join('\n'));
+  };
+  refused(key);
+  const link = path.join(home, 'keys');
+  try {
+    fs.symlinkSync(path.dirname(key), link, 'junction');
+  } catch (e) {
+    return t.skip(`no links here (${e.code})`);
+  }
+  fs.writeFileSync(path.join(home, '.ssh', 'ignore'), 'x');
+  refused(path.join(link, 'ignore'));
+  // The other way round: a name in a sign-in folder that leads to an ordinary one.
+  const plainDir = path.join(home, 'plain');
+  fs.mkdirSync(plainDir);
+  fs.writeFileSync(path.join(plainDir, 'ignore'), 'x');
+  fs.symlinkSync(plainDir, path.join(home, '.aws'), 'junction');
+  refused(path.join(home, '.aws', 'ignore'));
+});
+
+test('a repo below a folder with a sign-in name keeps its git grants', () => {
+  const repo = path.join(tempDir('named'), 'tokens', 'repo');
+  fs.mkdirSync(repo, { recursive: true });
+  git(repo, 'init', '-q');
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'base');
+  const wt = path.join(path.dirname(repo), 'wt');
+  git(repo, 'worktree', 'add', '-q', wt, '-b', 'work');
+  const { grants } = grantsFor(wt, 'none');
+  for (const p of [path.join(wt, '.git'), path.join(repo, '.git')]) assert.ok(grants.includes(`read_file(${slash(p)})`), grants.join('\n'));
+});
+
 test('runDispatch removes the run settings after a signal, on every platform', async () => {
   const file = path.join(tempDir('sig'), 'run', 'settings.json');
   const ready = path.join(tempDir('sig'), 'ready');
@@ -1010,15 +1086,63 @@ test('stillRunning on Windows: the run\'s own processes by parent pid and start 
   for (const list of [() => null, () => [], () => [shell]]) assert.match(stillRunning(proc, { platform: 'win32', list }), /^orc cannot tell .*\(they could not be listed\)$/);
 });
 
-test('stillRunning elsewhere: the run\'s process group, and "cannot tell" for any other answer', () => {
-  const check = (code) => stillRunning({ pid: 50 }, { platform: 'linux', killProcess: (pid, signal) => {
+test('stillRunning elsewhere: the run\'s process group, then its marker, and "cannot tell" for any other answer', () => {
+  const check = (code, { platform = 'linux', marked = () => [], marker = 'm1' } = {}) => stillRunning({ pid: 50, marker }, { platform, marked, killProcess: (pid, signal) => {
     assert.deepEqual([pid, signal], [-50, 0], 'it only asks');
     if (code) throw Object.assign(new Error(code), { code });
   } });
+  const left = 'orc cannot tell whether its processes have ended (one may have left its process group)';
+  assert.equal(check('ESRCH', { marked: (m) => (m === 'm1' ? [61, 62] : []) }), 'processes it started are still running (pid 61, 62)');
+  assert.equal(check('ESRCH', { marked: () => null }), left);
+  assert.equal(check('ESRCH', { marker: null }), left);
+  assert.equal(check('ESRCH', { platform: 'darwin' }), left, 'macOS shows no environments');
   assert.equal(check('ESRCH'), null);
   assert.equal(check(null), 'processes it started are still running (process group 50)');
   assert.equal(check('EPERM'), check(null));
   assert.equal(check('EINVAL'), 'orc cannot tell whether its processes have ended (EINVAL)');
+});
+
+test('markedProcesses finds the run\'s id in the environment a process started with, and says when it cannot look', () => {
+  const procDir = tempDir('proc');
+  const add = (pid, environ) => {
+    fs.mkdirSync(path.join(procDir, String(pid)));
+    if (environ !== null) fs.writeFileSync(path.join(procDir, String(pid), 'environ'), environ.join('\0'));
+  };
+  add(71, ['A=1', 'ORC_RUN=m1', '']);
+  assert.equal(markedProcesses('m1', { procDir }), null, 'not a /proc that shows orc itself');
+  add(process.pid, ['A=1']);
+  add(72, ['ORC_RUN=m0:m1:m2']);
+  add(73, ['ORC_RUN=m10', 'X=m1', 'NOT_ORC_RUN=m1']);
+  add(74, null);
+  fs.mkdirSync(path.join(procDir, 'sys'));
+  assert.deepEqual(markedProcesses('m1', { procDir }).sort(), [71, 72]);
+  assert.equal(markedProcesses('m1', { procDir: path.join(procDir, 'gone') }), null);
+});
+
+test('a run\'s processes carry its marker after those of the runs around it', async () => {
+  const chunks = [];
+  const out = { write: (c, done) => (chunks.push(c), done?.(), true), on() {}, off() {}, once() {} };
+  const plan = { toolId: 'codex', stdin: null, exe: { command: process.execPath }, argv: ['-e', 'process.stdout.write(process.env.ORC_RUN)'] };
+  const ended = {};
+  assert.equal(await runDispatch(plan, { err: () => {}, ended, out, env: { ...process.env, ORC_RUN: 'outer' } }), 0);
+  assert.match(ended.proc.marker, /^[0-9a-f]{16}$/);
+  assert.equal(chunks.join(''), `outer:${ended.proc.marker}`);
+});
+
+test('on Linux a detached process of the run is found after it left the process group', { skip: process.platform !== 'linux' && 'Linux only' }, async () => {
+  const note = path.join(tempDir('detached'), 'pid.txt');
+  const plan = {
+    toolId: 'codex', stdin: null, exe: { command: process.execPath },
+    argv: ['-e', 'const c = require("child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { detached: true, stdio: "ignore" }); c.unref(); require("fs").writeFileSync(process.argv[1], String(c.pid))', note],
+  };
+  const ended = {};
+  assert.equal(await runDispatch(plan, { err: () => {}, ended }), 0);
+  const pid = Number(fs.readFileSync(note, 'utf8'));
+  try {
+    assert.equal(stillRunning(ended.proc), `processes it started are still running (pid ${pid})`);
+  } finally {
+    process.kill(pid);
+  }
 });
 
 test('the Windows process list holds this process with its parent and start time', { skip: !WIN && 'Windows only' }, () => {

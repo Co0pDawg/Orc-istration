@@ -278,7 +278,8 @@ function configFiles(top, home, read) {
 
 // The git files a command in `top` reads outside the files being worked on: the tree's own .git, the common dir a linked
 // worktree points at, and every config file git opens. One path never covers another twice. `warn` hears of a git read that
-// fails, because the run then ends at a file nobody granted.
+// fails, because the run then ends at a file nobody granted. `isConfig` marks a file that a git setting chose, which can be
+// any file at all.
 function gitPaths(top, home, warn) {
   const read = (args) => {
     const { out, problem } = gitRead(top, args);
@@ -289,7 +290,11 @@ function gitPaths(top, home, warn) {
   const common = read(['rev-parse', '--git-common-dir'])?.replace(/\r?\n$/, '');
   const dirs = [dotGit, ...(common ? [path.resolve(top, common)] : [])];
   const kept = [];
-  for (const p of [...dirs, ...configFiles(top, home, read)]) if (!kept.some((k) => inside(k, p))) kept.push(p);
+  const keep = (p, isConfig) => {
+    if (!kept.some((k) => inside(k.path, p))) kept.push({ path: p, isConfig });
+  };
+  for (const p of dirs) keep(p, false);
+  for (const p of configFiles(top, home, read)) keep(p, true);
   return kept;
 }
 
@@ -400,8 +405,9 @@ function briefRefusal(p, { home, places, write, asFolder, maxChecked }) {
 }
 
 // Why a path must not be granted, or null. `git` holds the git paths that a write may neither reach nor contain; `named`
-// says that the brief names the path, not git; `asFolder` that it names it as a folder. `places` is placesOf the user.
-function refusal(p, { top, home, places, maxChecked, write = false, git = [], named = true, asFolder = false }) {
+// says that the brief names the path, not git; `isConfig` that a git setting does; `asFolder` that the brief names it as a
+// folder. `places` is placesOf the user.
+function refusal(p, { top, home, places, maxChecked, write = false, git = [], named = true, isConfig = false, asFolder = false }) {
   // Before anything else touches the path: looking up a network name can send this user's sign-in to it.
   if (named && isUnc(p)) return 'it is a network or device path';
   // A rule is matched as a pattern in parentheses, so such a path would not be an exact one. Windows can read a name with
@@ -414,6 +420,7 @@ function refusal(p, { top, home, places, maxChecked, write = false, git = [], na
     const inGit = realish(p).split(/[\\/]/).some((s) => /^\.git[. ]*$/i.test(s));
     if (inGit || fs.existsSync(path.join(p, '.git')) || git.some((g) => inside(p, g) || inside(g, p))) return 'it reaches a .git folder or a git config file';
   }
+  if (isConfig && [p, realish(p)].some((at) => places.isPrivate('read', at))) return 'a git setting names it, but it is a place for credentials, so the run may end at its first git command';
   return named ? briefRefusal(p, { home, places, write, asFolder, maxChecked }) : null;
 }
 
@@ -484,12 +491,13 @@ export default {
     return { command: 'agy', args, stdin: null };
   },
   // The per-run settings of a headless run: {error} when the user's own settings cannot be read, else {forRun}, which
-  // builds the file's content for the folder the run starts in: {settings, grants, warnings, kept}. Grants are exact
+  // builds the file's content for the folder the run starts in: {settings, grants, warnings, kept}. It reads the user's
+  // settings again as its last step, so a rule added since is kept, and gives {error} when it cannot. Grants are exact
   // paths outside the work folder that a run needs: reading what git reads, what the brief's Scope and Known name and the
   // path its Intent starts with, and writing the brief's scratch path. `env` holds the variables that move a tool's folder.
   headlessSettings(briefText, home = os.homedir(), { env = process.env, maxChecked = MAX_CHECKED } = {}) {
-    const own = userSettings(home);
-    if (own.error) return own;
+    const first = userSettings(home);
+    if (first.error) return first;
     return {
       forRun(cwd) {
         const top = gitTop(cwd);
@@ -511,7 +519,7 @@ export default {
         const resolved = (named) => path.resolve(named.replace(/^~(?=[\\/])/, () => home));
         const git = top ? gitPaths(top, home, warn) : [];
         if (!top && belowDotGit(cwd)) warn(`there is a .git at or above ${work}, but git finds no work tree (${gitRead(cwd, ['rev-parse', '--show-toplevel']).problem}), so no git file has a grant`);
-        for (const p of git) grant('read_file', p, { named: false });
+        for (const g of git) grant('read_file', g.path, { named: false, isConfig: g.isConfig });
         // A network path is refused, not looked up.
         const exists = (named) => isUnc(resolved(named)) || fs.existsSync(resolved(named));
         const reads = namedReads(briefText, exists);
@@ -524,8 +532,10 @@ export default {
         const covered = [...grants].map((g) => /^read_file\((.*)\)$/.exec(g)?.[1]).filter(Boolean);
         for (const [p, n] of new Map(reads.mentioned.map((m) => [resolved(m.path), m.n]))) if (!asked.has(p) && !isUnc(p) && !inside(work, p) && !covered.some((g) => inside(g, p))) warn(`no read_file grant for ${p}: only ${n === 4 ? 'item 4' : 'the text of item 9'} names it; if the run must read it, name it under Known too`);
         const scratch = scratchPath(briefText);
-        if (scratch.path) grant('write_file', resolved(scratch.path), { write: true, git, asFolder: /[\\/]$/.test(scratch.path) });
+        if (scratch.path) grant('write_file', resolved(scratch.path), { write: true, git: git.map((g) => g.path), asFolder: /[\\/]$/.test(scratch.path) });
         for (const w of [...reads.warnings, scratch.warning]) if (w) warn(w);
+        const own = userSettings(home);
+        if (own.error) return own;
         const kept = Object.fromEntries(RULE_LISTS.map((k) => [k, own.rules[k].length]));
         const permissions = { ...own.settings.permissions, ...own.rules, allow: [...new Set([...own.rules.allow, ...grants])] };
         return { settings: { ...own.settings, permissions }, grants: [...grants], warnings, kept };

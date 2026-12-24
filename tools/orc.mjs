@@ -1001,7 +1001,7 @@ const gateNext = (r) => {
   if (/tree changed/.test(r.line)) return 'the test run itself changed the tree: find what wrote to it, and send that to the same builder before any refuter';
   return 'send this output to the same builder, not to a refuter';
 };
-const runFailure = (ended) => (ended.settingsFailed ? 'could not start (its run settings could not be written)' : ended.startFailed ? 'could not start' : ended.outcome === 'quota' ? 'stopped on its quota' : `was denied ${ended.denied.join(', ')}`);
+const runFailure = (ended) => (ended.settingsFailed ? `could not start (its ${ended.settingsFailed === 'read' ? 'own settings could not be read' : 'run settings could not be written'})` : ended.startFailed ? 'could not start' : ended.outcome === 'quota' ? 'stopped on its quota' : `was denied ${ended.denied.join(', ')}`);
 // Only these failures leave the work for another tool to do: a timeout, a signal or any other failure may have a cause
 // that the next tool meets too, or an agent that still holds the tree.
 const canMoveOn = (ended) => ended.startFailed || ended.outcome === 'quota' || ended.outcome === 'denied';
@@ -1035,7 +1035,7 @@ function wrongFolder(briefText, cwd) {
 // The loop's own dispatches retry only once the cause changed (rulebook, Test runs). Two procedures never retry: a
 // routed review-* agent falls back in-session (review/PROCEDURE.md), and the second reviewer is recorded as not run
 // (orchestration/wrap-up.md). A refuter dispatch may be the loop's refuter or the second reviewer, so its lines name both.
-const dispatchNext = (code, role, { timedOut = false, signalled = null, startFailed = false, settingsFailed = false, binVar = 'ORC_TOOL_BIN_<TOOL>' } = {}) => {
+const dispatchNext = (code, role, { timedOut = false, signalled = null, startFailed = false, settingsFailed = null, binVar = 'ORC_TOOL_BIN_<TOOL>' } = {}) => {
   const isReview = /^review-/.test(role ?? '');
   const noRetry = isReview
     ? 'do not retry: run this role in-session and note `<role> ran in-session: <tool> failed (<reason>)` (review/PROCEDURE.md)'
@@ -1049,6 +1049,7 @@ const dispatchNext = (code, role, { timedOut = false, signalled = null, startFai
   }
   if (noRetry) return `the run ${timedOut ? 'timed out' : startFailed ? 'could not start' : signalled ? 'was stopped by a signal' : 'failed'}: ${noRetry}`;
   if (timedOut) return `the run timed out: it may have left changes or may still hold the tree, so check the tree before dispatching again; retry only once the cause changed (rulebook, Test runs)${secondReview}`;
+  if (settingsFailed === 'read') return `the tool's own settings could not be read, so nothing started: fix the file named above, then dispatch again${secondReview}`;
   if (settingsFailed) return `the run settings could not be written, so nothing started: make the temp folder (TEMP or TMPDIR) writable, then dispatch again${secondReview}`;
   if (startFailed) return `the tool could not start: fix its executable (${binVar}, or binaries in config.json) before retrying${secondReview}`;
   if (signalled) return `the run was stopped by ${signalled}: it may still hold the tree, so prove it stopped and check the tree before dispatching again${secondReview}`;
@@ -2569,6 +2570,7 @@ export async function main(argv, io = { out: console.log, err: console.error, st
       io.out(formatCommand(plan));
       if (opt['dry-run']) {
         const run = plan.settings?.forRun(cwd);
+        if (run?.error) return fail(`cannot run ${plan.toolId}: ${run.error}`);
         run?.warnings.forEach((w) => io.err(`WARN ${w}`));
         if (run) io.out(formatSettings(plan, run));
         return 0;

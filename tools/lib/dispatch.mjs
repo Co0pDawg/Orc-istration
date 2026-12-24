@@ -229,21 +229,46 @@ export function listProcesses({ runSync = spawnSync, env = process.env } = {}) {
 // Process start times and orc's own clock readings differ by a few milliseconds.
 const CLOCK_SLACK_MS = 100;
 
-// What may still be running of a finished run (`proc`: {pid, began, exited}, times in ms), as text for a `next:` line, or
+// Linux: the pids of the processes that carry `marker` in the environment they started with, or null when /proc cannot be
+// read. One that belongs to another user, or hides its environment, cannot be told from a process of another program.
+export function markedProcesses(marker, { procDir = '/proc' } = {}) {
+  let names;
+  try {
+    names = fs.readdirSync(procDir).filter((n) => /^\d+$/.test(n));
+    // Orc's own entry shows that this is a working /proc.
+    fs.readFileSync(path.join(procDir, String(process.pid), 'environ'));
+  } catch {
+    return null;
+  }
+  return names.filter((n) => {
+    try {
+      const vars = fs.readFileSync(path.join(procDir, n, 'environ'), 'utf8').split('\0');
+      return vars.some((v) => v.startsWith(`${RUN_VAR}=`) && v.slice(RUN_VAR.length + 1).split(':').includes(marker));
+    } catch {
+      return false;
+    }
+  }).map(Number);
+}
+
+// What may still be running of a finished run (`proc`: {pid, began, exited, marker}, times in ms), as text for a `next:` line, or
 // null when nothing is. Nothing is killed: a process found here may be one the user needs.
 // On Windows a child keeps its dead parent's pid, so one listing gives the tree below the run. A pid is reused, so a
 // parent must also be older than its child, and the run's own children must have started while it ran. A process that
 // started since then and whose parent is gone may come from a shell the run started: that is "cannot tell". Elsewhere the
-// run is its own process group, which a process that started a group of its own has left.
-export function stillRunning(proc, { platform = process.platform, list = listProcesses, killProcess = process.kill } = {}) {
+// run is its own process group, and a process that started a group of its own is found by the run's marker, which every
+// child inherits. Only Linux shows other processes' environments, so elsewhere an empty group is "cannot tell" too.
+export function stillRunning(proc, { platform = process.platform, list = listProcesses, marked = markedProcesses, killProcess = process.kill } = {}) {
   if (platform !== 'win32') {
     try {
       killProcess(-proc.pid, 0);
+      return `processes it started are still running (process group ${proc.pid})`;
     } catch (e) {
-      if (e.code === 'ESRCH') return null;
-      if (e.code !== 'EPERM') return `orc cannot tell whether its processes have ended (${e.code ?? e.message})`;
+      if (e.code === 'EPERM') return `processes it started are still running (process group ${proc.pid})`;
+      if (e.code !== 'ESRCH') return `orc cannot tell whether its processes have ended (${e.code ?? e.message})`;
     }
-    return `processes it started are still running (process group ${proc.pid})`;
+    const left = platform === 'linux' && proc.marker ? marked(proc.marker) : null;
+    if (!left) return 'orc cannot tell whether its processes have ended (one may have left its process group)';
+    return left.length ? `processes it started are still running (pid ${left.join(', ')})` : null;
   }
   const all = list();
   // A listing without orc itself is not a full one.
@@ -271,6 +296,9 @@ export function stillRunning(proc, { platform = process.platform, list = listPro
   return unknown ? `orc cannot tell whether its processes have ended (started during the run by a process that is gone: ${unknown})` : null;
 }
 
+// Marks every process of a run: the ids of this run and of the runs it was started in, joined by `:`.
+const RUN_VAR = 'ORC_RUN';
+
 // Streams the tool's output through; resolves to its exit code, or 124 after a timeout kill.
 // ORC_HEADLESS=1 tells a hook the tool runs (the git guard) that nobody can answer a prompt in this run.
 // Both streams are passed through unchanged while their last RESULT_TAIL_BYTES are kept. When the adapter can read its
@@ -278,29 +306,39 @@ export function stillRunning(proc, { platform = process.platform, list = listPro
 // or signal code always wins, and output with no result object keeps the process exit code.
 // `ended`, when given, is filled with how the run ended ({timedOut, signalled, startFailed, settingsFailed, outcome, denied,
 // proc}, and `result`, the adapter's reading of the result object when it has one; `proc` is for stillRunning;
-// `settingsFailed` says that the run settings could not be written, so nothing started), so a caller can tell a tool's own
-// exit code from orc's 124, 127 and 128+signal.
+// `settingsFailed` is 'read' when the user's own settings could not be read for the run and 'written' when the run settings
+// could not be written, so nothing started), so a caller can tell a tool's own exit code from orc's 124, 127 and 128+signal.
 export async function runDispatch(plan, { timeoutSec, err = console.error, env = process.env, out = process.stdout, errOut = process.stderr, ended = null, cwd = process.cwd() } = {}) {
   const tee = { out, bytes: RESULT_TAIL_BYTES, broken: false };
   const teeErr = { out: errOut, bytes: RESULT_TAIL_BYTES, broken: false };
   const dir = plan.settings ? path.dirname(plan.settings.file) : null;
+  const marker = randomBytes(8).toString('hex');
+  // Only a folder this run made is removed.
+  let made = false;
   let r;
   try {
     if (dir) {
       const run = plan.settings.forRun(cwd);
-      run.warnings.forEach((w) => err(`WARN ${w}`));
-      try {
-        // A new private folder: it must not exist yet, so nothing planted in the temp folder is used.
-        fs.mkdirSync(dir, { mode: 0o700 });
-        fs.writeFileSync(plan.settings.file, JSON.stringify(run.settings, null, 2), { mode: 0o600, flag: 'wx' });
-      } catch (e) {
-        err(`dispatch: cannot write the run settings ${plan.settings.file} (${e.code ?? e.message}), so ${plan.toolId} was not started`);
-        r = { code: 127, startFailed: true, settingsFailed: true };
+      if (run.error) {
+        err(`dispatch: ${run.error}, so ${plan.toolId} was not started`);
+        r = { code: 127, startFailed: true, settingsFailed: 'read' };
+      } else {
+        run.warnings.forEach((w) => err(`WARN ${w}`));
+        try {
+          // A new private folder: it must not exist yet, so nothing planted in the temp folder is used.
+          fs.mkdirSync(dir, { mode: 0o700 });
+          made = true;
+          fs.writeFileSync(plan.settings.file, JSON.stringify(run.settings, null, 2), { mode: 0o600, flag: 'wx' });
+        } catch (e) {
+          err(`dispatch: cannot write the run settings ${plan.settings.file} (${e.code ?? e.message}), so ${plan.toolId} was not started`);
+          r = { code: 127, startFailed: true, settingsFailed: 'written' };
+        }
       }
     }
-    r ??= await runTool(plan, { timeoutSec, err, env: { ...env, ORC_HEADLESS: '1' }, tee, teeErr });
+    const runs = [env[RUN_VAR], marker].filter(Boolean).join(':');
+    r ??= await runTool(plan, { timeoutSec, err, env: { ...env, ORC_HEADLESS: '1', [RUN_VAR]: runs }, tee, teeErr });
   } finally {
-    if (dir) {
+    if (made) {
       try {
         fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
       } catch (e) {
@@ -327,7 +365,7 @@ export async function runDispatch(plan, { timeoutSec, err = console.error, env =
   const denied = result?.denied ?? [];
   if (ended) {
     const outcome = runOutcome({ code, timedOut: r.timedOut, signalled: r.signalled, result, hasResult: reads, stdoutTail: r.tail, stderrTail: r.errTail });
-    Object.assign(ended, { timedOut: Boolean(r.timedOut), signalled: r.signalled ?? null, startFailed: Boolean(r.startFailed), settingsFailed: Boolean(r.settingsFailed), outcome, denied, proc: r.proc ?? null, ...(reads ? { result } : {}) });
+    Object.assign(ended, { timedOut: Boolean(r.timedOut), signalled: r.signalled ?? null, startFailed: Boolean(r.startFailed), settingsFailed: r.settingsFailed ?? null, outcome, denied, proc: r.proc ? { ...r.proc, marker } : null, ...(reads ? { result } : {}) });
   }
   if (failure) err(failure);
   else if (denied.length && !r.timedOut && !r.signalled) err(`dispatch: ${plan.toolId} was denied ${denied.join(', ')}, which can end a run early: check that the report is complete`);
