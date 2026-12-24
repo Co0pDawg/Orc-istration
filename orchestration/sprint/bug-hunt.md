@@ -108,6 +108,6 @@ A change to product code here is reviewed like a fix, so start one only when its
 
 ## Report
 
-Give the change report as "Finish" in `sprint.md` says, after the app run and before T-5, with one item per fixed bug and its id in `ids`. A declined or parked bug has no code to show: it goes in the summary below.
+Give the change report as "Finish" in `sprint.md` says, after the app run and before T-5, with one item per fixed bug and its id in `ids`. A declined or parked bug has no code to show: it goes in the summary below. A hunt that changed no code has no change report.
 
 Then a summary in under 10 lines: bugs fixed, declined and parked; tests added at each level; the baseline against the final run; the riskiest thing left; the branch and last commit; the elapsed time.
