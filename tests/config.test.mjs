@@ -93,7 +93,7 @@ function briefFile() {
     5: 'Do not edit files.',
     6: 'Paths only, cap 20 lines.',
     7: 'The board CLI is local/board.js.',
-    8: 'scratch/scout-board.md',
+    8: 'none',
     9: 'none: a tooling change with no ticket.',
     10: 'The real sessions collection.',
     11: 'BOARD: http://localhost:8377 card cards/c1 stage Build',

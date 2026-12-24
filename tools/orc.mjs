@@ -26,7 +26,7 @@ import { listCases, scoreReport } from './lib/corpus.mjs';
 import { listBenchCases, runBench, loadBenchResults, benchReport, BENCH_USAGE } from './lib/bench.mjs';
 import { runQueue, QUEUE_USAGE } from './lib/queue.mjs';
 import { capture, loadRuns, metricsReport, orcDir, findTranscript, DEFAULT_PRICES } from './lib/metrics.mjs';
-import { dispatchPlan, runDispatch, formatCommand, formatSettings, argvProblem, binEnv, chooseTool, unavailable } from './lib/dispatch.mjs';
+import { dispatchPlan, runDispatch, formatCommand, formatSettings, argvProblem, binEnv, chooseTool, unavailable, stillRunning } from './lib/dispatch.mjs';
 import { orcaDisplayCommand, resolveOrcaExecutable, orcaPlan, startOrcaWorker } from './lib/orca.mjs';
 import { mergeHooks, formatLike, readSettings, writeSettings, ANTIGRAVITY_GUARD_KEY, antigravityGuardPath, antigravityGuardScript, setAntigravityGuard, removeAntigravityGuard } from './lib/hooks.mjs';
 import { KIT_HOOK_SCRIPTS, KIT_PROCEDURES, KIT_NOTES, KNOWN_STACKS, presetRules, detectStacks, kitHookExample, planKitSettings, removeKitSettings, kitRecordProblem, guardStatus } from './lib/sprintkit.mjs';
@@ -1008,10 +1008,15 @@ const runFailure = (ended) => (ended.startFailed ? 'could not start' : ended.out
 // that the next tool meets too, or an agent that still holds the tree.
 const canMoveOn = (ended) => ended.startFailed || ended.outcome === 'quota' || ended.outcome === 'denied';
 const NAMED_FILES = 20;
-const sameTreeNext = (toolId, ended, files) => {
-  const names = `${files.slice(0, NAMED_FILES).join(', ')}${files.length > NAMED_FILES ? ` and ${files.length - NAMED_FILES} more` : ''}`;
-  return `${toolId} ${runFailure(ended)} after ${files.length ? `changing ${names}` : 'it may have changed files (the tree could not be compared)'}: do not start over; write a verify-and-finish brief (check what is there, then finish it) and dispatch it on this same tree`;
+const changedText = ({ files, refs }) => {
+  const names = [...files.slice(0, NAMED_FILES), ...(files.length > NAMED_FILES ? [`${files.length - NAMED_FILES} more files`] : []), ...refs];
+  return names.length ? `changing ${names.join(', ')}` : 'it may have changed files (the tree could not be compared)';
 };
+const sameTreeNext = (toolId, ended, tree) =>
+  `${toolId} ${runFailure(ended)} after ${changedText(tree)}: do not start over; write a verify-and-finish brief (check what is there, then finish it) and dispatch it on this same tree`;
+// Two writers in one tree lose work, so a process of the first run that is alive, or may be, stops the chain.
+const stillRunningNext = (toolId, ended, running, tree) =>
+  `${toolId} ${runFailure(ended)}${tree.changed ? ` after ${changedText(tree)}` : ''}, but ${running}: start nothing in this tree until you have proved they are not its processes or have ended; then check the tree, and ${tree.changed ? 'dispatch a verify-and-finish brief on it' : 'dispatch the same brief again'}`;
 // The loop's own dispatches retry only once the cause changed (rulebook, Test runs). Two procedures never retry: a
 // routed review-* agent falls back in-session (review/PROCEDURE.md), and the second reviewer is recorded as not run
 // (orchestration/wrap-up.md). A refuter dispatch may be the loop's refuter or the second reviewer, so its lines name both.
@@ -1036,8 +1041,8 @@ const dispatchNext = (code, role, { timedOut = false, signalled = null, startFai
 const releaseNext = (version) =>
   `commit package.json and CHANGELOG.md on a branch and open a draft pull request titled "Release v${version}"; merging it to main makes the release workflow create the tag and the GitHub Release`;
 
-// `ctx` is internal to --all: {configBoard} (the board default from config.json) and {preflight} (a dry run that
-// counts files in the way as a refusal).
+// `ctx` is internal. For --all: {configBoard} (the board default from config.json) and {preflight} (a dry run that
+// counts files in the way as a refusal). For tests of dispatch: {listProcesses}.
 export async function main(argv, io = { out: console.log, err: console.error, stdin: () => fs.readFileSync(0) }, ctx = {}) {
   const fail = (msg) => {
     io.err(msg);
@@ -2579,13 +2584,22 @@ export async function main(argv, io = { out: console.log, err: console.error, st
         }
       }
       if (canMoveOn(ended)) {
-        // A run that never started changed nothing; any other may have left a writer's work half done.
-        const tree = writes && !ended.startFailed ? treeChanges(before, treeState(cwd)) : { changed: false, files: [] };
-        if (tree.changed) {
-          io.err(`next: ${sameTreeNext(plan.toolId, ended, tree.files)}`);
-          return code;
-        }
         rest = opt.tool ? [] : chain.slice(chain.indexOf(plan.toolId) + 1);
+        // A run that never started changed nothing; any other may have left a writer's work half done, or a process that
+        // is still at it.
+        if (writes && !ended.startFailed) {
+          const compare = () => treeChanges(before, treeState(cwd));
+          let tree = compare();
+          if (tree.changed || rest.length) {
+            const running = stillRunning(ended.proc, { list: ctx.listProcesses });
+            // Again, for what was written up to the moment nothing was left to write.
+            tree = compare();
+            if (running || tree.changed) {
+              io.err(`next: ${running ? stillRunningNext(plan.toolId, ended, running, tree) : sameTreeNext(plan.toolId, ended, tree)}`);
+              return code;
+            }
+          }
+        }
         if (rest.length) {
           last = { toolId: plan.toolId, ended, code };
           continue;

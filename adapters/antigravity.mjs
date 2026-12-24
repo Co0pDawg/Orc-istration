@@ -9,6 +9,14 @@ import { checkoutLookup, readStep } from '../core/procedures.mjs';
 import { gitTop, inside, realish } from '../tools/lib/gate.mjs';
 import { jsonProblem } from '../tools/lib/config.mjs';
 import { readText } from '../tools/lib/text.mjs';
+import claudeCode from './claude-code.mjs';
+import codex from './codex.mjs';
+import copilot from './copilot.mjs';
+import cursor from './cursor.mjs';
+import geminiCli from './gemini-cli.mjs';
+import opencode from './opencode.mjs';
+
+const HOME = { root: '.gemini', rulebook: '.gemini/AGENTS.md', agentsDir: '.gemini/config/agents' };
 
 // Tool names come from agy 1.5.16 itself (its deprecation log and the roles' own tool report), not from the docs
 // pages above. list, search and web-fetch have no tool.
@@ -111,32 +119,80 @@ function userRules(home) {
   return rules;
 }
 
-// The path the brief's own Scratch path item names, as written, or null: the first absolute (or `~/`) path in it that is
-// not a `<placeholder>`. Lines quoted with `>` or inside a code fence belong to a carried report, and two such items name
-// no one path.
-export function scratchPath(briefText) {
+const absolutePath = process.platform === 'win32' ? /^(?:[A-Za-z]:[\\/]|~[\\/]|\\\\)/ : /^~?\//;
+// What a sentence puts after a path written without quotes.
+const trimEnd = (p) => p.replace(/[.,;:)]+$/, '');
+const noLine = (p) => p.replace(/:\d+(?:[-:]\d+)*$/, '');
+
+// The brief's own numbered items, {n, text}. Lines quoted with `>` or inside a code fence belong to a carried report.
+function briefItems(briefText) {
   const items = [];
   let fenced = false;
-  let current = null;
   for (const l of briefText.replace(/\r\n?/g, '\n').split('\n')) {
     if (/^\s*```/.test(l)) fenced = !fenced;
     else if (!fenced && !/^\s*>/.test(l)) {
-      const item = /^\d+\.\s+(.*)$/.exec(l);
-      if (item) {
-        current = /^\**scratch path\b/i.test(item[1]) ? [] : null;
-        if (current) items.push(current);
-      }
-      current?.push(item ? item[1] : l);
+      const item = /^(\d+)\.\s+(.*)$/.exec(l);
+      if (item) items.push({ n: Number(item[1]), text: item[2] });
+      else if (items.length) items.at(-1).text += `\n${l}`;
     }
   }
-  if (items.length !== 1) return null;
-  const text = items[0].join('\n').replace(/`[^`\n]*<[^`\n]*`/g, ' ').replace(/<[^>\n]*>\S*/g, ' ');
-  const absolute = process.platform === 'win32' ? /^(?:[A-Za-z]:[\\/]|~[\\/]|\\\\)/ : /^(?:~?\/)/;
-  for (const m of text.matchAll(/`([^`\n]+)`|"([^"\n]+)"|(?<![\w:.~/\\>-])((?:[A-Za-z]:|~)?[\\/][^\s`"'<>|]*)/g)) {
-    const p = (m[1] ?? m[2] ?? m[3].replace(/[.,;:)]+$/, '')).trim();
-    if (absolute.test(p)) return p;
+  return items;
+}
+
+// Every absolute (or `~/`) path in `text`, as written, without a `:25` line number. A code span or a double-quoted text
+// that is a path is taken whole, spaces included, when `exists` says so; any other is searched like the rest. A path that
+// runs into a `<placeholder>` is not one.
+function pathsIn(text, exists = () => true) {
+  const found = [];
+  const search = (t) => {
+    for (const m of t.matchAll(/(?<![\w:.~/\\>-])(?:[A-Za-z]:|~)?[\\/][^\s`"'<>|]*/g)) {
+      const p = noLine(trimEnd(m[0]).replace(/\*\*$/, ''));
+      // A slash alone is punctuation between two words.
+      if (t[m.index + m[0].length] !== '<' && p !== '/' && absolutePath.test(p)) found.push(p);
+    }
+  };
+  search(text.replace(/`([^`\n]+)`|"([^"\n]+)"/g, (_, code, quoted) => {
+    const span = noLine((code ?? quoted).trim());
+    if (absolutePath.test(span) && !span.includes('<') && exists(span)) found.push(span);
+    else search(span);
+    return ' ';
+  }));
+  return found;
+}
+
+// The path the brief's Scratch path item gives, {path, warning}: the first thing in the item after its label, in a code
+// span or quotes or bare. A line that starts with a `<placeholder>` is the template's own. An item that names something
+// else first gives no path and a warning, so a path it only mentions ("never write to ...") is never taken; `none` and
+// `n/a` give neither. Two such items name no one path.
+export function scratchPath(briefText) {
+  const label = /^\**scratch path\b(?:\s*\([^)\n]*\))?[\s:*]*/i;
+  const items = briefItems(briefText).filter((i) => label.test(i.text));
+  if (items.length > 1) return { path: null, warning: 'no write_file grant: the brief has two Scratch path items' };
+  const text = (items[0]?.text ?? '').replace(label, '');
+  const value = text.replace(/^(?:\s*`?<[^\n]*(?:\n|$))+/, '').trim();
+  const m = /^(?:`([^`\n]+)`|"([^"\n]+)"|'([^'\n]+)'|([^\s`"'<>|]+))/.exec(value);
+  const named = (m?.[1] ?? m?.[2] ?? m?.[3] ?? trimEnd(m?.[4] ?? '')).trim();
+  // Text that goes straight on after the match means only a part of the name was read.
+  if (absolutePath.test(named) && !/[<>]/.test(named) && !/^[^\s.,;:)]/.test(value.slice(m[0].length))) return { path: named, warning: null };
+  if ((!value || /^(?:none|n\/a)\b/i.test(value)) && !pathsIn(text).length) return { path: null, warning: null };
+  return { path: null, warning: 'no write_file grant: the Scratch path item does not start with an absolute path' };
+}
+
+// The items whose outside paths a run may read. A path in any other item (May change / must not change, Do not) can be one
+// the agent is told to leave alone.
+const READ_ITEMS = [[2, /^\**scope\b/i], [7, /^\**known\b/i], [9, /^\**intent\b/i]];
+
+// The paths in those items, as written, that `exists` accepts: {paths, warnings}.
+function namedReads(briefText, exists) {
+  const items = briefItems(briefText);
+  const paths = [];
+  const warnings = [];
+  for (const [n, label] of READ_ITEMS) {
+    const found = items.filter((i) => i.n === n && label.test(i.text));
+    if (found.length > 1) warnings.push(`no read_file grant for the paths in item ${n}: the brief has two such items`);
+    else if (found.length) paths.push(...pathsIn(found[0].text, exists).filter(exists));
   }
-  return null;
+  return { paths, warnings };
 }
 
 const gitOut = (cwd, args) => {
@@ -144,31 +200,126 @@ const gitOut = (cwd, args) => {
   return r.error || r.status !== 0 ? null : r.stdout;
 };
 
+// Every config file git opens for a command in `top`. `git config --list` names the ones that hold a setting it applied.
+// Git also opens each `includeIf "hasconfig:remote.*.url:..."` target, matched or not, to look for remotes in it, and dies
+// when it may not read one, so those targets are followed too, with whatever git includes from them.
+function configFiles(top, home) {
+  // With -z each setting is two fields: its origin, then the key and value on two lines.
+  const settings = (args) => {
+    const fields = (gitOut(top, ['config', ...args, '--list', '--show-origin', '-z']) ?? '').split('\0');
+    return fields.flatMap((f, i) => (i % 2 === 0 && f.startsWith('file:') ? [{ file: path.resolve(top, f.slice(5)), setting: fields[i + 1] ?? '' }] : []));
+  };
+  const files = new Set();
+  const add = (found) => {
+    found.forEach((s) => files.add(s.file));
+    for (const { file, setting } of found) {
+      // A plain include is listed only when its file holds a setting, but git opens it either way.
+      const named = /^include(?:if\.hasconfig:[^\n]*)?\.path\n(.+)$/.exec(setting)?.[1];
+      const target = named && path.resolve(path.dirname(file), named.replace(/^~(?=[\\/])/, () => home));
+      if (!target || files.has(target) || !fs.existsSync(target)) continue;
+      files.add(target);
+      add(settings(['--file', target, '--includes']));
+    }
+  };
+  add(settings([]));
+  return [...files];
+}
+
 // The git files a command in `top` reads outside the files being worked on: the tree's own .git, the common dir a linked
-// worktree points at, and every config file git names for it. One path never covers another twice.
-function gitPaths(top) {
+// worktree points at, and every config file git opens. One path never covers another twice.
+function gitPaths(top, home) {
   const dotGit = path.join(top, '.git');
   const common = gitOut(top, ['rev-parse', '--git-common-dir'])?.replace(/\r?\n$/, '');
   const dirs = [dotGit, ...(common ? [path.resolve(top, common)] : [])];
-  const entries = (gitOut(top, ['config', '--list', '--show-origin', '-z']) ?? '').split('\0');
-  // With -z each setting is two fields: its origin, then the key and value.
-  const files = entries.filter((_, i) => i % 2 === 0).filter((o) => o.startsWith('file:')).map((o) => path.resolve(top, o.slice(5)));
   const kept = [];
-  for (const p of [...dirs, ...files]) if (!kept.some((k) => inside(k, p))) kept.push(p);
+  for (const p of [...dirs, ...configFiles(top, home)]) if (!kept.some((k) => inside(k, p))) kept.push(p);
   return kept;
 }
 
-// Why a path must not be granted, or null. `git` holds the git paths that a write may neither reach nor contain.
-function refusal(p, { top, home, write = false, git = [] }) {
-  // A rule is matched as a pattern in parentheses, so such a path would not be an exact one.
-  if (/[*?()\r\n]/.test(p)) return 'its name holds a character a permission rule cannot take literally';
+// A path as the patterns below take it.
+const plain = (p) => p.replace(/\\/g, '/').toLowerCase();
+const LOGIN_FOLDER = /\/\.(?:ssh|gnupg|aws|azure)(?:\/|$)/;
+const CREDENTIAL = /\/(?:\.config\/gh|\.env[^/]*)(?:\/|$)|\/(?:\.codex\/auth\.json|\.claude\/\.credentials\.json|\.npmrc|[._]netrc|\.git-credentials|id_[^/]*|[^/]*\.(?:pem|key|pfx|p12|ppk))$|\/\.gemini\/(?:.*\/)?[^/]*(?:oauth|cred|token|account|secret)[^/]*$/;
+const SHELL_STARTUP = /\/(?:\.(?:bash(?:rc|_profile|_login|_logout|_aliases)|profile|z(?:shrc|shenv|profile|login|logout)|(?:k|c|tc)shrc|login|logout|inputrc)|(?:[^/]*_)?profile\.ps1)$|\/(?:\.config\/(?:fish|powershell)|documents\/(?:windows)?powershell)(?:\/|$)/;
+const PRIVATE = {
+  read: (p) => LOGIN_FOLDER.test(plain(p)) || CREDENTIAL.test(plain(p)),
+  write: (p) => LOGIN_FOLDER.test(plain(p)) || SHELL_STARTUP.test(plain(p)) || /\/\.git$/.test(plain(p)),
+};
+// Folders under home that no run may write in, whether or not they exist yet: each tool's own settings and agents, and
+// what PowerShell loads.
+const SETTINGS_FOLDERS = [...[claudeCode, codex, copilot, cursor, geminiCli, opencode].map((a) => a.home.root), HOME.root, 'Documents/PowerShell', 'Documents/WindowsPowerShell'];
+// A network name can lead back to this machine under many names, and `\\?\` is another way to write a local path.
+const isUnc = (p) => /^[\\/]{2}/.test(p);
+const MAX_CHECKED = 50000;
+
+// True when the part of `p` that exists ends in a link that leads nowhere, so where the rest would land is unknown.
+function deadLink(p) {
+  for (let at = p; ; at = path.dirname(at)) {
+    if (fs.lstatSync(at, { throwIfNoEntry: false })) {
+      try {
+        fs.realpathSync.native(at);
+        return false;
+      } catch {
+        return true;
+      }
+    }
+    if (path.dirname(at) === at) return true;
+  }
+}
+
+// Why a grant for folder `p`, which covers all that is in it, would reach a private place, or null. Links are followed, and
+// names are judged by their real path, because some private files are known by their folder's name. `isWide` judges where a
+// link leads.
+function reaches(p, isPrivate, isWide) {
+  const queue = [fs.realpathSync.native(p)];
+  const seen = new Set();
+  let checked = 0;
+  while (queue.length) {
+    const dir = queue.pop();
+    if (seen.has(dir)) continue;
+    seen.add(dir);
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (++checked > MAX_CHECKED) return `it holds more than ${MAX_CHECKED} files, too many to check`;
+      const full = path.join(dir, e.name);
+      const target = e.isSymbolicLink() ? realish(full) : full;
+      if (isPrivate(full) || isPrivate(target) || (e.isSymbolicLink() && isWide(target))) return `it holds ${full}`;
+      if (e.isDirectory() || (e.isSymbolicLink() && fs.statSync(full, { throwIfNoEntry: false })?.isDirectory())) queue.push(target);
+    }
+  }
+  return null;
+}
+
+// Why a path the brief names must not be granted, or null, on top of what no grant may cover (refusal).
+function briefRefusal(p, { home, write, asFolder }) {
+  if (deadLink(p)) return 'it cannot be resolved to a real path';
+  const real = realish(p);
+  if (isUnc(real)) return 'it leads to a network path';
+  const isPrivate = write ? PRIVATE.write : PRIVATE.read;
+  const why = write ? 'it is a place for sign-ins or shell startup files' : 'it is a place for credentials';
+  if (isPrivate(p) || isPrivate(real)) return why;
+  const inSettings = (at) => write && SETTINGS_FOLDERS.map((f) => path.join(home, f)).some((f) => inside(f, at) || inside(at, f));
+  if (inSettings(p)) return "it reaches a tool's or PowerShell's settings folder";
+  if (!fs.statSync(p, { throwIfNoEntry: false })?.isDirectory()) return null;
+  // A rule for a folder covers what is in it, so a write takes one only when the brief writes it as a folder.
+  return write && !asFolder ? 'it is a folder; end it with / in the brief to grant it' : reaches(p, isPrivate, (at) => inside(at, home) || inSettings(at));
+}
+
+// Why a path must not be granted, or null. `git` holds the git paths that a write may neither reach nor contain; `named`
+// says that the brief names the path, not git; `asFolder` that it names it as a folder.
+function refusal(p, { top, home, write = false, git = [], named = true, asFolder = false }) {
+  // Before anything else touches the path: looking up a network name can send this user's sign-in to it.
+  if (named && isUnc(p)) return 'it is a network or device path';
+  // A rule is matched as a pattern in parentheses, so such a path would not be an exact one. Windows can read a name with
+  // a stream, or one that ends in a dot or a space, as another name.
+  if (/[*?()\r\n]/.test(p) || (process.platform === 'win32' && /^..[^:]*:|[. ](?:\\|$)/.test(p))) return 'its name holds a character a permission rule cannot take literally';
   if (path.dirname(p) === p) return 'it is a drive root';
   if (inside(p, home)) return 'it is the home folder or holds it';
   if (inside(p, top)) return 'it is the work folder or holds it';
-  if (!write) return null;
-  const inGit = realish(p).split(/[\\/]/).some((s) => /^\.git[. ]*$/i.test(s));
-  if (inGit || fs.existsSync(path.join(p, '.git')) || git.some((g) => inside(p, g) || inside(g, p))) return 'it reaches a .git folder or a git config file';
-  return null;
+  if (write) {
+    const inGit = realish(p).split(/[\\/]/).some((s) => /^\.git[. ]*$/i.test(s));
+    if (inGit || fs.existsSync(path.join(p, '.git')) || git.some((g) => inside(p, g) || inside(g, p))) return 'it reaches a .git folder or a git config file';
+  }
+  return named ? briefRefusal(p, { home, write, asFolder }) : null;
 }
 
 function renderProcedure(p) {
@@ -184,7 +335,7 @@ export default {
   id: 'antigravity',
   title: 'Antigravity CLI',
   orcaAgent: 'antigravity',
-  home: { root: '.gemini', rulebook: '.gemini/AGENTS.md', agentsDir: '.gemini/config/agents' },
+  home: HOME,
   capabilityTools,
   // Script wired by `orc hooks --tool antigravity`; install copies it to <root>/tools/guard.mjs.
   hookScripts: ['tools/guard.mjs'],
@@ -239,7 +390,8 @@ export default {
   },
   // The per-run settings of a headless run: {error} when the user's own rules cannot be read, else {forRun}, which
   // builds the file's content for the folder the run starts in: {settings, grants, warnings, kept}. Grants are exact
-  // paths outside the work folder that a run needs: reading what git reads, and writing the brief's scratch path.
+  // paths outside the work folder that a run needs: reading what git reads and what the brief's Scope, Known and Intent
+  // name, and writing the brief's scratch path.
   headlessSettings(briefText, home = os.homedir()) {
     const own = userRules(home);
     if (own.error) return own;
@@ -247,25 +399,31 @@ export default {
       forRun(cwd) {
         const top = gitTop(cwd);
         const work = top ?? path.resolve(cwd);
-        const grants = [];
+        const grants = new Set();
         const warnings = [];
         const grant = (kind, p, opts) => {
-          const why = refusal(p, { top: work, home, ...opts });
+          let why;
+          try {
+            why = refusal(p, { top: work, home, ...opts });
+          } catch (e) {
+            why = `it could not be checked (${e.code ?? e.message})`;
+          }
           if (why) warnings.push(`antigravity: no ${kind} grant for ${p}: ${why}`);
-          else grants.push(`${kind}(${p.replace(/\\/g, '/')})`);
+          else grants.add(`${kind}(${p.replace(/\\/g, '/')})`);
         };
-        const git = top ? gitPaths(top) : [];
-        for (const p of git) grant('read_file', p);
-        const named = scratchPath(briefText);
-        if (named) {
-          const full = path.resolve(named.replace(/^~(?=[\\/])/, () => home));
-          // A rule for a folder covers what is in it, so only a path written as a folder may name one.
-          if (!/[\\/]$/.test(named) && fs.existsSync(full) && fs.statSync(full).isDirectory()) warnings.push(`antigravity: no write_file grant for ${full}: it is a folder; end it with / in the brief to grant it`);
-          else grant('write_file', full, { write: true, git });
-        }
+        const resolved = (named) => path.resolve(named.replace(/^~(?=[\\/])/, () => home));
+        const git = top ? gitPaths(top, home) : [];
+        for (const p of git) grant('read_file', p, { named: false });
+        // A network path is refused, not looked up.
+        const exists = (named) => isUnc(resolved(named)) || fs.existsSync(resolved(named));
+        const reads = namedReads(briefText, exists);
+        for (const p of new Set(reads.paths.map(resolved))) if ((isUnc(p) && !isUnc(work)) || !inside(work, p)) grant('read_file', p);
+        const scratch = scratchPath(briefText);
+        if (scratch.path) grant('write_file', resolved(scratch.path), { write: true, git, asFolder: /[\\/]$/.test(scratch.path) });
+        for (const w of [...reads.warnings, scratch.warning]) if (w) warnings.push(`antigravity: ${w}`);
         const kept = Object.fromEntries(RULE_LISTS.map((k) => [k, own[k].length]));
         const permissions = { ...own, allow: [...new Set([...own.allow, ...grants])] };
-        return { settings: { permissions }, grants, warnings, kept };
+        return { settings: { permissions }, grants: [...grants], warnings, kept };
       },
     };
   },

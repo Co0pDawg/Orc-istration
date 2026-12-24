@@ -78,26 +78,33 @@ function changedFiles(top) {
 }
 
 // The state of the work tree holding `dir`, to compare before and after a run; null when it is not in one or git
-// cannot read it. HEAD is part of it because a commit leaves both hashes as they were.
+// cannot read it. HEAD is part of it because a commit leaves both hashes as they were, and so are the branch and the
+// stash, because a switch at the same commit and work put away in the stash do too. Every worktree of a repo shares one
+// stash, so a stash made in another one counts as a change here.
 export function treeState(dir) {
   try {
     const top = gitTop(dir);
     if (!top) return null;
-    return { top, head: git(top, ['rev-parse', '--verify', '-q', 'HEAD']).stdout.toString('utf8').trim(), ...treeHashes(top), files: changedFiles(top) };
+    const line = (...args) => git(top, args).stdout.toString('utf8').trim();
+    const refs = { HEAD: line('rev-parse', '--verify', '-q', 'HEAD'), 'the current branch': line('symbolic-ref', '-q', 'HEAD'), 'the stash': line('rev-parse', '--verify', '-q', 'refs/stash') };
+    return { top, refs, ...treeHashes(top), files: changedFiles(top) };
   } catch {
     return null;
   }
 }
 
-// What changed between two states of one work tree: {changed, files}. A state that could not be read counts as changed.
+// What changed between two states of one work tree: {changed, files, refs}, refs naming what moved without a file to show
+// for it. A state that could not be read counts as changed.
 export function treeChanges(before, after) {
-  if (!before || !after) return { changed: true, files: [] };
-  if (before.head === after.head && before.status === after.status && before.change === after.change) return { changed: false, files: [] };
+  if (!before || !after) return { changed: true, files: [], refs: [] };
+  const refs = Object.keys(after.refs).filter((r) => before.refs[r] !== after.refs[r]);
+  if (!refs.length && before.status === after.status && before.change === after.change) return { changed: false, files: [], refs };
   const names = new Set([...before.files.keys(), ...after.files.keys()].filter((f) => before.files.get(f) !== after.files.get(f)));
-  if (before.head && after.head && before.head !== after.head) {
-    for (const f of git(after.top, ['diff', '--name-only', '-z', before.head, after.head]).stdout.toString('utf8').split('\0')) if (f) names.add(f);
-  }
-  return { changed: true, files: [...names].sort() };
+  const [from, to] = [before.refs.HEAD, after.refs.HEAD];
+  const committed = from && to && from !== to ? git(after.top, ['diff', '--name-only', '-z', from, to]).stdout.toString('utf8').split('\0').filter(Boolean) : [];
+  committed.forEach((f) => names.add(f));
+  // The files of a commit say more than that HEAD moved.
+  return { changed: true, files: [...names].sort(), refs: refs.filter((r) => r !== 'HEAD' || !committed.length) };
 }
 
 const utcStamp = (d = new Date()) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');

@@ -146,9 +146,12 @@ export function runOutcome({ code, timedOut, signalled, result = null, hasResult
   if (signalled) return 'signal';
   if (timedOut) return 'timeout';
   if (code === 0) return 'ok';
+  // A full report with a non-zero exit: whatever stopped the run, the work may be done, so no other tool starts over.
+  if (result?.ok && result.response.trim()) return 'error';
   const said = hasResult ? [result?.error, result && !result.ok ? result.response.trim().split('\n')[0] : '', lastLines(stderrTail, 20)] : [lastLines(stdoutTail, 20), lastLines(stderrTail, 20)];
   if (said.some((t) => t && (LIMIT_LINE.test(t) || (hasResult && QUOTA_LINE.test(t))))) return 'quota';
-  return result?.denied?.length ? 'denied' : 'error';
+  // An action refused earlier in a run that then failed for another reason did not end it.
+  return result?.ok && result.denied.length ? 'denied' : 'error';
 }
 
 // An argv recipe cannot carry a NUL byte, and Windows caps the whole command line near 32,767 characters.
@@ -203,14 +206,71 @@ export function killTree(child, { platform = process.platform, runSync = spawnSy
   }
 }
 
+// Windows: every process as {pid, ppid, started (ms since 1970), name}, or null when they cannot be listed.
+export function listProcesses({ runSync = spawnSync, env = process.env } = {}) {
+  const powershell = path.join(env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const script = "$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, CreationDate, Name | ForEach-Object { $at = if ($_.CreationDate) { ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } else { 'none' }; '{0} {1} {2} {3}' -f $_.ProcessId, $_.ParentProcessId, $at, $_.Name }";
+  const r = runSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], timeout: 30000, maxBuffer: 16 * 1024 * 1024 });
+  if (r.error || r.status !== 0) return null;
+  return r.stdout.split(/\r?\n/).filter(Boolean).map((l) => {
+    const [pid, ppid, started, ...name] = l.split(' ');
+    return { pid: Number(pid), ppid: Number(ppid), started: Number(started), name: name.join(' ') };
+  });
+}
+
+// Process start times and orc's own clock readings differ by a few milliseconds.
+const CLOCK_SLACK_MS = 100;
+
+// What may still be running of a finished run (`proc`: {pid, began, exited}, times in ms), as text for a `next:` line, or
+// null when nothing is. Nothing is killed: a process found here may be one the user needs.
+// On Windows a child keeps its dead parent's pid, so one listing gives the tree below the run. A pid is reused, so a
+// parent must also be older than its child, and the run's own children must have started while it ran. A process that
+// started since then and whose parent is gone may come from a shell the run started: that is "cannot tell". Elsewhere the
+// run is its own process group, which a process that started a group of its own has left.
+export function stillRunning(proc, { platform = process.platform, list = listProcesses, killProcess = process.kill } = {}) {
+  if (platform !== 'win32') {
+    try {
+      killProcess(-proc.pid, 0);
+    } catch (e) {
+      if (e.code === 'ESRCH') return null;
+      if (e.code !== 'EPERM') return `orc cannot tell whether its processes have ended (${e.code ?? e.message})`;
+    }
+    return `processes it started are still running (process group ${proc.pid})`;
+  }
+  const all = list();
+  // A listing without orc itself is not a full one.
+  if (!all?.some((p) => p.pid === process.pid)) return 'orc cannot tell whether its processes have ended (they could not be listed)';
+  const byPid = new Map(all.map((p) => [p.pid, p]));
+  const since = proc.began - CLOCK_SLACK_MS;
+  const origin = (start) => {
+    const seen = new Set();
+    for (let p = start; ; ) {
+      if (p.pid === process.pid || p.started < since) return 'other';
+      if (p.ppid === proc.pid && p.started <= proc.exited + CLOCK_SLACK_MS) return 'run';
+      const parent = byPid.get(p.ppid);
+      if (seen.has(p) || !parent || !(parent.started <= p.started)) return 'unknown';
+      seen.add(p);
+      p = parent;
+    }
+  };
+  const named = (which) => {
+    const found = all.filter((p) => origin(p) === which).map((p) => `${p.name} ${p.pid}`);
+    return found.length > 10 ? `${found.slice(0, 10).join(', ')} and ${found.length - 10} more` : found.join(', ');
+  };
+  const own = named('run');
+  if (own) return `processes it started are still running (${own})`;
+  const unknown = named('unknown');
+  return unknown ? `orc cannot tell whether its processes have ended (started during the run by a process that is gone: ${unknown})` : null;
+}
+
 // Streams the tool's output through; resolves to its exit code, or 124 after a timeout kill.
 // ORC_HEADLESS=1 tells a hook the tool runs (the git guard) that nobody can answer a prompt in this run.
 // Both streams are passed through unchanged while their last RESULT_TAIL_BYTES are kept. When the adapter can read its
 // result object (headlessResult), a run that ends with one saying it did no work exits 1 with one stderr line. A timeout
 // or signal code always wins, and output with no result object keeps the process exit code.
-// `ended`, when given, is filled with how the run ended ({timedOut, signalled, startFailed, outcome, denied}, and
-// `result`, the adapter's reading of the result object when it has one), so a caller can tell a tool's own exit code
-// from orc's 124, 127 and 128+signal.
+// `ended`, when given, is filled with how the run ended ({timedOut, signalled, startFailed, outcome, denied, proc}, and
+// `result`, the adapter's reading of the result object when it has one; `proc` is for stillRunning), so a caller can tell a
+// tool's own exit code from orc's 124, 127 and 128+signal.
 export async function runDispatch(plan, { timeoutSec, err = console.error, env = process.env, out = process.stdout, errOut = process.stderr, ended = null, cwd = process.cwd() } = {}) {
   const tee = { out, bytes: RESULT_TAIL_BYTES, broken: false };
   const teeErr = { out: errOut, bytes: RESULT_TAIL_BYTES, broken: false };
@@ -258,7 +318,7 @@ export async function runDispatch(plan, { timeoutSec, err = console.error, env =
   const denied = result?.denied ?? [];
   if (ended) {
     const outcome = runOutcome({ code, timedOut: r.timedOut, signalled: r.signalled, result, hasResult: reads, stdoutTail: r.tail, stderrTail: r.errTail });
-    Object.assign(ended, { timedOut: Boolean(r.timedOut), signalled: r.signalled ?? null, startFailed: Boolean(r.startFailed), outcome, denied, ...(reads ? { result } : {}) });
+    Object.assign(ended, { timedOut: Boolean(r.timedOut), signalled: r.signalled ?? null, startFailed: Boolean(r.startFailed), outcome, denied, proc: r.proc ?? null, ...(reads ? { result } : {}) });
   }
   if (failure) err(failure);
   else if (denied.length && !r.timedOut && !r.signalled) err(`dispatch: ${plan.toolId} was denied ${denied.join(', ')}, which can end a run early: check that the report is complete`);
@@ -303,9 +363,9 @@ function teeStream(child, stream, tee) {
 // returned instead of streamed, and `captureStderr` does the same for stderr; `cwd` sets the working folder; `env`
 // replaces the environment; `label` prefixes the messages; `tee: {out, bytes}` (not with `capture`) passes stdout
 // through to `out` chunk by chunk and keeps its last `bytes` as `tail`, and `teeErr` (not with `captureStderr`) does so
-// for stderr as `errTail`. Resolves to {code, stdout, stderr, tail, errTail, timedOut, signalled}:
+// for stderr as `errTail`. Resolves to {code, stdout, stderr, tail, errTail, timedOut, signalled, proc}:
 // code is the exit code, 124 after a timeout kill, 128+signal after Ctrl-C or a kill of orc, 127 when the tool cannot
-// start.
+// start. `proc` is {pid, began, exited}, times in ms, or null when nothing started.
 export function runTool(plan, { timeoutSec, err = console.error, capture = false, captureStderr = false, cwd, env, label = 'dispatch', tee = null, teeErr = null, settle = false } = {}) {
   return new Promise((resolve) => {
     const chunks = [];
@@ -313,14 +373,16 @@ export function runTool(plan, { timeoutSec, err = console.error, capture = false
     let tail = () => '';
     let errTail = () => '';
     let settleTimer = null;
+    let proc = null;
     const cannot = (e) => {
       const hint = plan.exe.shim && plan.exe.source === 'env' ? `: ${plan.exe.shim} is a .cmd/.bat shim, which cannot be started without a shell; set ${binEnv(plan.toolId)} to the real executable`
         : plan.exe.unusable ? `: ${plan.exe.unusable}; point it at the real executable`
         : e.code === 'ENOENT' ? `: ${plan.exe.command} is not installed or not on PATH; set ${binEnv(plan.toolId)} to its full path` : `: ${e.message}`;
       err(`${label}: cannot start ${plan.exe.command}${hint}`);
     };
-    const done = (code, extra = {}) => resolve({ code, stdout: Buffer.concat(chunks).toString('utf8'), stderr: Buffer.concat(errChunks).toString('utf8'), tail: tail(), errTail: errTail(), timedOut: false, signalled: null, ...extra });
+    const done = (code, extra = {}) => resolve({ code, stdout: Buffer.concat(chunks).toString('utf8'), stderr: Buffer.concat(errChunks).toString('utf8'), tail: tail(), errTail: errTail(), timedOut: false, signalled: null, proc, ...extra });
     let child;
+    const began = Date.now();
     try {
       child = spawn(plan.exe.command, plan.argv, {
         shell: false,
@@ -335,6 +397,9 @@ export function runTool(plan, { timeoutSec, err = console.error, capture = false
       done(127, { startFailed: true });
       return;
     }
+    child.on('exit', () => {
+      proc = { pid: child.pid, began, exited: Date.now() };
+    });
     if (capture) {
       child.stdout.on('data', (c) => chunks.push(c));
       if (settle) {

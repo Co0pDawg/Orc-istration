@@ -5,17 +5,19 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import antigravity, { scratchPath } from '../adapters/antigravity.mjs';
 import { parseMarchingOrders } from '../tools/lib/brief.mjs';
-import { runDispatch, runOutcome } from '../tools/lib/dispatch.mjs';
+import { listProcesses, runDispatch, runOutcome, stillRunning } from '../tools/lib/dispatch.mjs';
+import { treeChanges, treeState } from '../tools/lib/gate.mjs';
 import { clock, quotaLine, readQuota } from '../tools/lib/quota.mjs';
 
 // No test in this file can reach the real home folder, and none reads this machine's ~/.orc.
 isolateHome();
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ORC = path.join(REPO, 'tools', 'orc.mjs');
+const WIN = process.platform === 'win32';
 const tempDir = (name) => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), `orc-${name}-`)));
 const slash = (p) => p.replace(/\\/g, '/');
 const NOW = Date.parse('2026-12-23T12:00:00Z');
@@ -168,6 +170,43 @@ test('antigravity grants in a linked worktree: its .git, the common dir, the con
   assert.deepEqual(grantsFor(tempDir('plain'), `\`${slash(base)}/scratch/\``).grants, [`write_file(${slash(base)}/scratch)`]);
 });
 
+test('antigravity grants: each file git opens for a hasconfig include, in a repo with no remote', (t) => {
+  const home = tempDir('home');
+  const conf = (name, text) => {
+    const file = path.join(home, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+    return file;
+  };
+  const when = (condition, target) => `[includeIf "${condition}"]\n\tpath = ${target}\n`;
+  const remote = 'hasconfig:remote.*.url:https://example.invalid/**';
+  const main = conf('.gitconfig', `[user]\n\tname = x\n[include]\n\tpath = comment.inc\n${when(remote, '~/one.inc')}${when(remote, 'gone.inc')}${when('gitdir:/nowhere/', 'other.inc')}`);
+  // Git opens all of these: an include with no setting in it, the target, and what the target includes in turn.
+  const opened = [
+    main,
+    conf('comment.inc', '# no setting\n'),
+    conf('one.inc', `[a]\n\tb = 1\n[include]\n\tpath = sub/two.inc\n${when('gitdir:**', 'three.inc')}`),
+    conf('sub/two.inc', `[a]\n\tc = 1\n${when('hasconfig:remote.*.url:ssh://**', '../four.inc')}`),
+    conf('three.inc', '[a]\n\td = 1\n'),
+    conf('four.inc', '[a]\n\te = 1\n'),
+  ];
+  conf('other.inc', '[a]\n\tf = 1\n');
+  const before = { ...process.env };
+  t.after(() => ['HOME', 'USERPROFILE', 'GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_GLOBAL'].forEach((k) => (before[k] === undefined ? delete process.env[k] : (process.env[k] = before[k]))));
+  Object.assign(process.env, { HOME: home, USERPROFILE: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: main });
+  const repo = tempDir('noremote');
+  git(repo, 'init', '-q');
+  const run = grantsFor(repo, 'none', home);
+  assert.deepEqual(run.warnings, []);
+  assert.deepEqual(run.grants.sort(), [path.join(repo, '.git'), ...opened].map((p) => `read_file(${slash(p)})`).sort());
+  // The fact behind it: a target git cannot use stops every git command, though its condition is not met.
+  fs.writeFileSync(path.join(home, 'four.inc'), '[broken');
+  assert.notEqual(spawnSync('git', ['status'], { cwd: repo }).status, 0);
+  // Files that include each other stop git as well, so there is nothing to grant, and the search ends.
+  fs.writeFileSync(path.join(home, 'four.inc'), when(remote, 'one.inc'));
+  assert.deepEqual(grantsFor(repo, 'none', home).grants, []);
+});
+
 test('antigravity grants: a write never reaches a .git or a git config file, and no path is too wide', () => {
   const { base, main, wt } = linkedWorktree();
   const home = tempDir('home');
@@ -176,12 +215,15 @@ test('antigravity grants: a write never reaches a .git or a git config file, and
   git(main, 'config', 'include.path', slash(conf));
   const other = path.join(base, 'plainfolder');
   fs.mkdirSync(other);
+  const holder = path.join(base, 'holder');
+  fs.mkdirSync(path.join(holder, 'deep', 'repo', '.git'), { recursive: true });
   const refused = {
     [path.join(wt, '.git')]: /\.git folder/,
     [`${path.join(main, '.git', 'hooks')}/`]: /\.git folder/,
     [path.join(main, '.git', 'hooks', 'pre-commit')]: /\.git folder/,
     [path.join(base, 'elsewhere', '.GIT', 'config')]: /\.git folder/,
     [`${main}/`]: /\.git folder/,
+    [`${holder}/`]: /it holds .*\.git$/,
     [conf]: /git config file/,
     [`${path.dirname(conf)}/`]: /git config file/,
     [`${wt}/`]: /work folder/,
@@ -209,17 +251,159 @@ test('antigravity grants: a write never reaches a .git or a git config file, and
   assert.match(run.warnings.join('\n'), /no read_file grant for .*repo\.git: it is the work folder or holds it/);
 });
 
-test('the scratch path is the brief\'s own: placeholders, prose, relative paths and a carried report name none', () => {
+test('the scratch path is the first thing in the brief\'s own Scratch path item, or there is none', () => {
   const abs = slash(path.join(tempDir('s'), 'report.md'));
-  assert.equal(scratchPath(scratchBrief(`${abs}, then stop.`)), abs);
-  assert.equal(scratchPath(scratchBrief(`\`${abs.replace('report', 'my report')}\` for overflow`)), abs.replace('report', 'my report'));
-  assert.equal(scratchPath(scratchBrief('~/s/x.md')), '~/s/x.md');
+  const spaced = abs.replace('report', 'my report');
+  const given = (value) => scratchPath(scratchBrief(value));
+  for (const [value, p] of [
+    [`${abs}, then stop.`, abs],
+    [`\`${spaced}\` for overflow; never write to ${abs}`, spaced],
+    [`"${spaced}"`, spaced],
+    [`'${spaced}'`, spaced],
+    ['~/s/x.md', '~/s/x.md'],
+    [`\n   ${abs}`, abs],
+  ]) assert.deepEqual(given(value), { path: p, warning: null }, value);
   const items = parseMarchingOrders(fs.readFileSync(path.join(REPO, 'core', 'AGENTS.md'), 'utf8').replace(/\r\n/g, '\n'));
-  const rulebook = items.map((i) => `${i.n}. ${i.text}\n   ${/^scratch/i.test(i.label) ? abs : 'x'}`).join('\n');
-  assert.equal(scratchPath(rulebook), abs, 'the template\'s own text is skipped');
-  for (const none of ['scratch/x.md', 'n/a', '<session scratchpad>/x.md', 'see https://example.invalid/a']) assert.equal(scratchPath(scratchBrief(none)), null, none);
-  assert.equal(scratchPath(`7. Known:\n> 8. Scratch path: ${abs}\n\`\`\`\n8. Scratch path: ${abs}\n\`\`\`\n`), null, 'quoted and fenced lines');
-  assert.equal(scratchPath(`${scratchBrief(abs)}${scratchBrief(abs)}`), null, 'two items name no one path');
+  const rulebook = (value) => items.map((i) => `${i.n}. ${i.text}\n   ${/^scratch/i.test(i.label) ? value : 'x'}`).join('\n');
+  assert.deepEqual(scratchPath(rulebook(abs)), { path: abs, warning: null }, 'the template\'s own text is skipped');
+  // Nothing asked for: no grant and nothing to say.
+  for (const none of ['n/a', 'none', 'none: report inline', '<session scratchpad>/x.md', '<fill in>']) assert.deepEqual(given(none), { path: null, warning: null }, none);
+  assert.deepEqual(scratchPath(rulebook('<fill in>')), { path: null, warning: null });
+  // A path that is only mentioned, or only part of a name, is not one to write to.
+  for (const other of [`none (never write under ${abs}); report inline`, `Never write to \`${abs}\`; use the chat`, `do not touch ${abs}`, 'scratch/x.md', 'see https://example.invalid/a', `${path.dirname(abs)}/<agent>.md`, `\`${abs}/<agent>.md\``, `<root>/x.md or ${abs}`]) {
+    assert.equal(given(other).path, null, other);
+    assert.match(given(other).warning, /^no write_file grant: the Scratch path item does not start with an absolute path$/, other);
+    assert.equal(grantsFor(tempDir('plain'), other).warnings.length, 1, other);
+  }
+  assert.deepEqual(scratchPath(`7. Known:\n> 8. Scratch path: ${abs}\n\`\`\`\n8. Scratch path: ${abs}\n\`\`\`\n`), { path: null, warning: null }, 'quoted and fenced lines');
+  assert.deepEqual(scratchPath(`${scratchBrief(abs)}${scratchBrief(abs)}`), { path: null, warning: 'no write_file grant: the brief has two Scratch path items' });
+});
+
+// A home folder with some of what a real one holds.
+function fullHome() {
+  const home = tempDir('home');
+  for (const f of ['.claude/settings.json', '.claude/.credentials.json', '.codex/auth.json', '.gemini/oauth_creds.json', '.gemini/antigravity-cli/settings.json', '.ssh/config', '.bashrc', 'notes/plan.md', 'notes/deep/more.md']) {
+    fs.mkdirSync(path.dirname(path.join(home, f)), { recursive: true });
+    fs.writeFileSync(path.join(home, f), '{}');
+  }
+  return home;
+}
+const writes = (run) => run.grants.filter((g) => g.startsWith('write_file'));
+
+test('antigravity grants: no write to a tool\'s settings, a sign-in folder, a shell startup file, a network path or a dead link', async () => {
+  const home = fullHome();
+  const cwd = tempDir('plain');
+  const base = tempDir('links');
+  const link = (name, target) => {
+    fs.mkdirSync(path.dirname(path.join(base, name)), { recursive: true });
+    fs.symlinkSync(target, path.join(base, name), 'junction');
+    return path.join(base, name);
+  };
+  const toolRoots = [];
+  for (const f of fs.readdirSync(path.join(REPO, 'adapters')).filter((n) => n.endsWith('.mjs'))) toolRoots.push((await import(pathToFileURL(path.join(REPO, 'adapters', f)).href)).default.home.root);
+  assert.ok(toolRoots.length >= 7 && toolRoots.includes('.config/opencode'), toolRoots.join());
+  const settings = /it reaches a tool's or PowerShell's settings folder$/;
+  const place = /it is a place for sign-ins or shell startup files$/;
+  const refused = [
+    ...toolRoots.flatMap((r) => [[`~/${r}/x.json`, settings], [`~/${r}/`, settings]]),
+    ['~/.config/', settings],
+    ['~/Documents/', settings],
+    ...['.ssh/authorized_keys', '.gnupg/', '.aws/config', '.azure/x', '.bashrc', '.bash_profile', '.profile', '.zshrc', '.zshenv', '.config/fish/config.fish', 'elsewhere/PowerShell/Microsoft.PowerShell_profile.ps1', 'profile.ps1', 'OneDrive/Documents/PowerShell/Modules/x.psm1'].map((p) => [`~/${p}`, place]),
+    [`${link('to-claude', path.join(home, '.claude'))}/x.json`, settings],
+    [`${link('dead', path.join(base, 'nowhere'))}/x.md`, /it cannot be resolved to a real path$/],
+    [`${path.dirname(link('third/ssh', path.join(home, '.ssh')))}/`, /it holds .*ssh$/],
+    [`${path.dirname(link('inner/settings', path.join(home, '.claude')))}/`, /it holds .*settings$/],
+    [`${path.dirname(link('outer/all', home))}/`, /it holds .*all$/],
+    ...(WIN ? ['\\\\localhost\\C$\\x.md', '\\\\127.0.0.1\\C$\\x.md', `\\\\${os.hostname()}\\C$\\x.md`, `\\\\?\\${path.join(base, 'x.md')}`].map((p) => [p, /it is a network or device path$/]) : []),
+    ...(WIN ? [`${path.join(home, 'notes')}::$INDEX_ALLOCATION\\x.md`, '~/.claude./x.json', '~/.claude /x.json'].map((p) => [p, /cannot take literally$/]) : []),
+  ];
+  for (const [p, why] of refused) {
+    const run = grantsFor(cwd, `\`${p}\``, home);
+    assert.deepEqual(writes(run), [], p);
+    assert.equal(run.warnings.length, 1, `${p}: ${run.warnings.join('\n')}`);
+    assert.match(run.warnings[0], why, p);
+  }
+  assert.deepEqual(writes(grantsFor(cwd, '`~/notes/`', home)), [`write_file(${slash(home)}/notes)`]);
+  assert.deepEqual(writes(grantsFor(cwd, '`~/notes/new/report.md`', home)), [`write_file(${slash(home)}/notes/new/report.md)`]);
+});
+
+// ---------- the paths a run may read ----------
+
+const readBrief = (item, value) => [[1, 'Goal'], [2, 'Scope'], [3, 'May change / must not change'], [4, 'Must verify'], [5, 'Do not'], [6, 'Output format and cap'], [7, 'Known'], [8, 'Scratch path'], [9, 'Intent'], [10, 'Data precondition'], [11, 'Board']]
+  .map(([n, label]) => `${n}. **${label}**: ${n === item ? value : 'none'}`).join('\n');
+const readsFor = (text, { home = tempDir('home'), cwd = tempDir('plain') } = {}) => {
+  const run = antigravity.headlessSettings(text, home).forRun(cwd);
+  return { ...run, reads: run.grants.filter((g) => g.startsWith('read_file')) };
+};
+const rule = (p) => `read_file(${slash(p)})`;
+
+test('antigravity grants: a run may read the outside paths its Scope, Known and Intent name, and no other', () => {
+  const home = fullHome();
+  const cwd = tempDir('plain');
+  const base = tempDir('docs');
+  const [a, b, spaced, tool] = ['a.md', 'b.md', 'my notes.md', 'tool.mjs'].map((n) => {
+    fs.writeFileSync(path.join(base, n), 'x');
+    return path.join(base, n);
+  });
+  fs.writeFileSync(path.join(cwd, 'inside.md'), 'x');
+  for (const item of [2, 7, 9]) {
+    const run = readsFor(readBrief(item, `see ${slash(a)}:25, (${slash(b)}). Also \`${spaced}\` and \`node ${slash(tool)} --check\`,\n   **~/notes/plan.md**, ${base}, ${path.join(cwd, 'inside.md')}, docs/x.md, ${slash(base)}/gone.md, ${slash(base)}/<name>.md.`), { home, cwd });
+    assert.deepEqual(run.reads.sort(), [a, b, spaced, tool, path.join(home, 'notes', 'plan.md'), base].map(rule).sort(), `item ${item}`);
+    assert.deepEqual([run.warnings, run.grants.length], [[], run.reads.length], 'and no other kind of rule');
+  }
+  for (const item of [1, 3, 4, 5, 6, 8, 10, 11]) assert.deepEqual(readsFor(readBrief(item, a), { home, cwd }).reads, [], `item ${item}`);
+  assert.deepEqual(readsFor(readBrief(7, `the last report:\n   > ${a}\n\`\`\`\n${b}\n\`\`\`\n`), { home, cwd }).reads, [], 'quoted and fenced lines');
+  // A second item of the same number is a carried report that lost its quotes.
+  const twice = readsFor(`${readBrief(7, a)}\n${readBrief(7, b)}`, { home, cwd });
+  assert.deepEqual(twice.reads, []);
+  assert.match(twice.warnings.join('\n'), /for the paths in item 7: the brief has two such items/);
+});
+
+test('antigravity grants: no read of a drive root, the home folder, a credential place or a folder that holds one', () => {
+  const home = fullHome();
+  const cwd = tempDir('plain');
+  const base = tempDir('reads');
+  const put = (...names) => {
+    for (const n of names) {
+      fs.mkdirSync(path.dirname(path.join(base, n)), { recursive: true });
+      fs.writeFileSync(path.join(base, n), 'x');
+    }
+    return path.join(base, names[0]);
+  };
+  const place = /it is a place for credentials$/;
+  const holds = /it holds .+/;
+  const file = (n) => [put(n), place];
+  fs.mkdirSync(path.join(base, 'linked'));
+  fs.symlinkSync(path.join(home, '.ssh'), path.join(base, 'linked', 'plain-name'), 'junction');
+  fs.symlinkSync(path.join(home, '.ssh'), path.join(base, 'keys'), 'junction');
+  put('project/readme.md', 'project/deep/down/.env.local');
+  // The sign-in file in there is known by its folder's name, which a link hides.
+  fs.mkdirSync(path.join(base, 'linked-deep'));
+  fs.symlinkSync(path.join(home, '.claude'), path.join(base, 'linked-deep', 'tool'), 'junction');
+  fs.symlinkSync(path.join(home, '.claude'), path.join(base, 'tool'), 'junction');
+  const refused = [
+    ['~/', /home folder/],
+    [path.dirname(home), /home folder/],
+    [cwd, null],
+    [path.dirname(cwd) + path.sep, /home folder|work folder/],
+    ...['.ssh', '.ssh/config', '.codex/auth.json', '.claude/.credentials.json', '.gemini/oauth_creds.json'].map((p) => [`~/${p}`, place]),
+    ['~/.claude', holds],
+    ['~/.gemini', holds],
+    ...['.gnupg/x', '.aws/credentials', '.azure/x', '.config/gh/hosts.yml', '.npmrc', '.netrc', '.git-credentials', '.env', '.env.local', 'server.pem', 'id_ed25519'].map(file),
+    [path.join(base, 'project'), holds],
+    [path.join(base, 'linked'), holds],
+    [path.join(base, 'linked-deep'), holds],
+    [path.join(base, 'tool'), holds],
+    [path.join(base, 'keys'), place],
+    ...(WIN ? [[path.parse(base).root, /drive root/], ['\\\\localhost\\C$\\x.md', /network or device path/]] : []),
+  ];
+  for (const [p, why] of refused) {
+    const run = readsFor(readBrief(7, `\`${p}\``), { home, cwd });
+    assert.deepEqual(run.reads, [], p);
+    assert.equal(run.warnings.length, why ? 1 : 0, `${p}: ${run.warnings.join('\n')}`);
+    if (why) assert.match(run.warnings[0], why, p);
+  }
+  assert.deepEqual(readsFor(readBrief(7, '~/notes and ~/.claude/settings.json'), { home, cwd }).reads, [rule(path.join(home, 'notes')), rule(path.join(home, '.claude', 'settings.json'))]);
 });
 
 const withUserSettings = (text) => {
@@ -262,7 +446,7 @@ function agent({ out = '', err = '', exit = 0, act = '' }) {
   const dir = tempDir('agent');
   const file = path.join(dir, 'agent.mjs');
   fs.writeFileSync(file, `import fs from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 ${STUB_USAGE_BRANCH}const at = process.argv.indexOf('--settings');
 const settings = at < 0 ? null : { file: process.argv[at + 1], text: fs.readFileSync(process.argv[at + 1], 'utf8') };
 fs.appendFileSync(${JSON.stringify(path.join(dir, 'starts.txt'))}, JSON.stringify(settings) + '\\n');
@@ -275,8 +459,15 @@ process.exit(${exit});
   return { file, starts: () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []) };
 }
 
+// orc with a process list that holds only itself. On Windows a writer's run is checked against every process of the
+// machine, so with the real list another program that starts at the wrong moment would decide these tests.
+const ORC_ALONE = path.join(tempDir('alone'), 'orc-alone.mjs');
+fs.writeFileSync(ORC_ALONE, `import { main } from ${JSON.stringify(pathToFileURL(ORC).href)};
+process.exit(await main(process.argv.slice(2), undefined, { listProcesses: () => [{ pid: process.pid, ppid: 0, started: 0, name: 'node' }] }));
+`);
+
 // orc in a child with a scratch home, state home and temp folder; `tools` maps a tool id to its stub.
-function setup({ tools = {}, chain = Object.keys(tools), cwd = tempDir('cwd'), env = {}, home = tempDir('home') }) {
+function setup({ tools = {}, chain = Object.keys(tools), cwd = tempDir('cwd'), env = {}, home = tempDir('home'), orc = ORC_ALONE }) {
   const data = tempDir('data');
   const temp = tempDir('temp');
   const binaries = Object.fromEntries(Object.entries(tools).map(([id, a]) => [id, a.file ?? a]));
@@ -285,7 +476,7 @@ function setup({ tools = {}, chain = Object.keys(tools), cwd = tempDir('cwd'), e
   for (const k of Object.keys(full)) if (/^(ORC_|CLAUDECODE$|CLAUDE_CODE_SESSION_ID$|CODEX_HOME$)/i.test(k)) delete full[k];
   Object.assign(full, { HOME: home, USERPROFILE: home, ORC_DATA_DIR: data, TEMP: temp, TMP: temp, TMPDIR: temp }, env);
   const run = (...argv) => {
-    const r = spawnSync(process.execPath, [ORC, ...argv], { cwd, env: full, encoding: 'utf8', timeout: 60000 });
+    const r = spawnSync(process.execPath, [orc, ...argv], { cwd, env: full, encoding: 'utf8', timeout: 60000 });
     return { code: r.status, out: r.stdout, err: r.stderr };
   };
   const ledger = path.join(data, 'usage', 'dispatches.jsonl');
@@ -425,6 +616,12 @@ test('a read-only role goes on after a quota stop, a denial or a failed start; e
     assert.equal(r.out.match(/^command: /gm).length, 2);
     assert.deepEqual(s.ledger().map((e) => [e.tool, e.outcome, e.denied, e.exit]), [['antigravity', how, how === 'denied' ? ['read_file'] : [], 1], ['codex', 'ok', [], 0]]);
   }
+  // When both fail, each has started once and the last one's code and next: line stand.
+  const both = [agent({ out: DENIED }), agent({ err: CODEX_ERR, exit: 7 })];
+  const spent = setup({ tools: { antigravity: both[0], codex: both[1] } }).dispatch('scout');
+  assert.equal(spent.code, 7, spent.err);
+  assert.deepEqual(both.map((a) => a.starts().length), [1, 1]);
+  assert.match(nextLine(spent.err), /^next: the run failed: retry only once its cause changed/);
   // Codex says it on stderr, and with no tool left the run's own code and next: line stand.
   const s = setup({ tools: { codex: agent({ err: CODEX_ERR, exit: 1 }) } });
   const last = s.dispatch('scout');
@@ -447,6 +644,8 @@ test('no other tool is tried after a timeout or an ordinary failure, whatever th
     [{ act: `${said} await new Promise((r) => setTimeout(r, 30000));` }, ['--timeout', '3'], 124, 'timeout'],
     [{ out: JSON.stringify({ status: 'ERROR', response: 'the tests are red' }) }, [], 1, 'error'],
     [{ out: OK, exit: 5 }, [], 5, 'error'],
+    [{ out: JSON.stringify({ status: 'ERROR', response: 'internal crash', denied_actions: [{ action: 'command' }] }) }, [], 1, 'error'],
+    [{ out: JSON.stringify({ status: 'SUCCESS', response: 'STATUS: DONE', denied_actions: [{ action: 'command' }] }), exit: 5 }, [], 5, 'error'],
   ]) {
     const next = agent({ out: 'report' });
     const s = setup({ tools: { antigravity: agent(stub), codex: next } });
@@ -466,20 +665,28 @@ test('runOutcome: a timeout or signal wins, success is never a quota stop, and a
   assert.equal(runOutcome({ code: 1, stdoutTail: "You've hit your weekly limit \u00b7 resets 3am" }), 'quota');
   assert.equal(runOutcome({ code: 1, stderrTail: 'I tested the "Individual quota reached" case\nit says you\u2019ve hit your usage limit' }), 'error');
   assert.equal(runOutcome({ code: 1, stderrTail: `${CODEX_ERR}${'line\n'.repeat(30)}` }), 'error', 'only the end of the output counts');
+  // A denial ended the run only when the tool says SUCCESS and there is no report.
+  const outcome = (ok, response, denied, extra) => runOutcome({ code: 1, hasResult: true, result: { ok, response, error: '', denied }, ...extra });
+  assert.equal(outcome(true, ' \n', ['read_file']), 'denied');
+  assert.equal(outcome(false, 'internal crash', ['read_file']), 'error');
+  assert.equal(outcome(false, '', ['read_file']), 'error');
+  assert.equal(outcome(false, 'Individual quota reached', ['read_file']), 'quota');
+  assert.equal(outcome(true, 'STATUS: DONE', ['read_file'], { code: 5 }), 'error');
+  assert.equal(outcome(true, 'STATUS: DONE', [], { code: 5, stderrTail: QUOTA_ERR }), 'error', 'the work is done, whatever stderr says');
 });
 
 test('a writer goes on only when the tree is as it was; otherwise it stops and names the files', () => {
   const { wt } = linkedWorktree();
   fs.writeFileSync(path.join(wt, 'dirty.txt'), 'from before\n');
-  const go = (act, cwd = wt) => {
+  const go = (act, cwd = wt, role = 'builder') => {
     const next = agent({ out: 'STATUS: DONE' });
     const s = setup({ tools: { antigravity: agent({ out: DENIED, act }), codex: next }, cwd });
-    return { r: s.dispatch('builder'), started: next.starts().length };
+    return { r: s.dispatch(role), started: next.starts().length };
   };
   const clean = go('');
   assert.deepEqual([clean.r.code, clean.started], [0, 1], clean.r.err);
-  const stops = (act, files, cwd) => {
-    const { r, started } = go(act, cwd);
+  const stops = (act, files, cwd, role) => {
+    const { r, started } = go(act, cwd, role);
     assert.deepEqual([r.code, started], [1, 0], r.err);
     assert.ok(nextLine(r.err).startsWith(`next: antigravity was denied read_file after ${files}: do not start over; write a verify-and-finish brief`), r.err);
     assert.match(nextLine(r.err), /on this same tree$/);
@@ -489,11 +696,96 @@ test('a writer goes on only when the tree is as it was; otherwise it stops and n
   // A commit leaves git status and git diff as they were.
   stops("fs.writeFileSync('c.txt', 'x'); execFileSync('git', ['add', 'c.txt']); execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'work', '--', 'c.txt']);", 'changing c.txt');
   stops('', 'it may have changed files (the tree could not be compared)', tempDir('plain'));
+  stops("fs.appendFileSync('dirty.txt', 'more\\n');", 'changing dirty.txt', wt, 'debugger');
+  stops("execFileSync('git', ['checkout', '-q', '-b', 'elsewhere']);", 'changing the current branch');
   // A read-only role is not held to it.
   const next = agent({ out: 'report' });
   const s = setup({ tools: { antigravity: agent({ out: DENIED, act: "fs.writeFileSync('probe.txt', 'x');" }), codex: next }, cwd: wt });
   assert.equal(s.dispatch('refuter').code, 0);
   assert.equal(next.starts().length, 1);
+});
+
+test('tree state: a switched branch and work put away in the stash count as changes', () => {
+  const { wt } = linkedWorktree();
+  const change = (act) => {
+    const before = treeState(wt);
+    act();
+    const { changed, files, refs } = treeChanges(before, treeState(wt));
+    return { changed, files, refs };
+  };
+  assert.deepEqual(change(() => {}), { changed: false, files: [], refs: [] });
+  assert.deepEqual(change(() => git(wt, 'checkout', '-q', '-b', 'elsewhere')), { changed: true, files: [], refs: ['the current branch'] });
+  assert.deepEqual(change(() => git(wt, 'checkout', '-q', '--detach')), { changed: true, files: [], refs: ['the current branch'] });
+  assert.deepEqual(change(() => git(wt, 'commit', '-q', '--allow-empty', '-m', 'empty')), { changed: true, files: [], refs: ['HEAD'] });
+  assert.deepEqual(change(() => {
+    fs.appendFileSync(path.join(wt, 'a.txt'), 'two\n');
+    git(wt, 'stash', 'push', '-q');
+  }), { changed: true, files: [], refs: ['the stash'] });
+});
+
+test('stillRunning on Windows: the run\'s own processes by parent pid and start time, and "cannot tell" for the rest', () => {
+  const [began, exited] = [1_000_000, 1_060_000];
+  const proc = { pid: 50, began, exited };
+  const orc = { pid: process.pid, ppid: 7, started: began - 5000, name: 'node.exe' };
+  const shell = { pid: 7, ppid: 6, started: began - 90000, name: 'pwsh.exe' };
+  const check = (...rows) => stillRunning(proc, { platform: 'win32', list: () => [orc, shell, ...rows].map((r) => ({ name: 'x.exe', ...r })) });
+  assert.equal(check(), null);
+  const child = { pid: 60, ppid: 50, started: began + 10, name: 'child.exe' };
+  assert.equal(check(child), 'processes it started are still running (child.exe 60)');
+  assert.equal(check(child, { pid: 61, ppid: 60, started: began + 20, name: 'grand.exe' }), 'processes it started are still running (child.exe 60, grand.exe 61)');
+  // Its pid was given to another process after it ended: that one's children are not the run's.
+  assert.equal(check({ pid: 50, ppid: 7, started: exited + 5000 }, { pid: 62, ppid: 50, started: exited + 6000 }), null);
+  assert.equal(check({ pid: 63, ppid: 50, started: began - 60000 }), null, 'started before the run');
+  // Started by the shell of another window, by orc itself, or before the run by a parent that is gone.
+  assert.equal(check({ pid: 64, ppid: 7, started: began + 10 }, { pid: 65, ppid: process.pid, started: exited + 10 }, { pid: 66, ppid: 999, started: began - 60000 }), null);
+  const unsure = /^orc cannot tell whether its processes have ended \(started during the run by a process that is gone: lost\.exe 67\)$/;
+  const lost = { pid: 67, ppid: 999, started: began + 10, name: 'lost.exe' };
+  assert.match(check(lost), unsure, 'its parent may have been a shell the run started');
+  assert.match(check(lost, { pid: 999, ppid: 7, started: exited }), unsure, 'and a younger process now has that parent\'s pid');
+  assert.match(check({ ...lost, started: Number.NaN }), unsure);
+  for (const list of [() => null, () => [], () => [shell]]) assert.match(stillRunning(proc, { platform: 'win32', list }), /^orc cannot tell .*\(they could not be listed\)$/);
+});
+
+test('stillRunning elsewhere: the run\'s process group, and "cannot tell" for any other answer', () => {
+  const check = (code) => stillRunning({ pid: 50 }, { platform: 'linux', killProcess: (pid, signal) => {
+    assert.deepEqual([pid, signal], [-50, 0], 'it only asks');
+    if (code) throw Object.assign(new Error(code), { code });
+  } });
+  assert.equal(check('ESRCH'), null);
+  assert.equal(check(null), 'processes it started are still running (process group 50)');
+  assert.equal(check('EPERM'), check(null));
+  assert.equal(check('EINVAL'), 'orc cannot tell whether its processes have ended (EINVAL)');
+});
+
+test('the Windows process list holds this process with its parent and start time', { skip: !WIN && 'Windows only' }, () => {
+  const all = listProcesses();
+  const self = all.find((p) => p.pid === process.pid);
+  assert.equal(self.ppid, process.ppid);
+  assert.match(self.name, /^node/i);
+  assert.ok(Math.abs(self.started - (Date.now() - process.uptime() * 1000)) < 2000, String(self.started));
+  assert.equal(listProcesses({ runSync: () => ({ status: 1, stdout: '' }) }), null);
+  assert.equal(listProcesses({ runSync: () => ({ error: new Error('ETIMEDOUT'), status: null, stdout: '1 0 1 x' }) }), null);
+});
+
+test('a writer does not go on while a process of the failed run is alive, and nothing kills that process', () => {
+  const { wt } = linkedWorktree();
+  const note = path.join(tempDir('child'), 'pid.txt');
+  // On Windows a child dies with its Node parent unless it is detached; elsewhere a detached one leaves the group.
+  const act = `const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { detached: ${WIN}, stdio: 'ignore', windowsHide: true });
+c.unref();
+fs.writeFileSync(${JSON.stringify(note)}, String(c.pid));`;
+  const next = agent({ out: 'STATUS: DONE' });
+  const s = setup({ tools: { antigravity: agent({ out: DENIED, act }), codex: next }, cwd: wt, orc: ORC });
+  const r = s.dispatch('builder');
+  const pid = Number(fs.readFileSync(note, 'utf8'));
+  try {
+    assert.equal(r.code, 1, r.err);
+    assert.equal(next.starts().length, 0);
+    assert.match(nextLine(r.err), WIN ? new RegExp(`^next: antigravity was denied read_file, but processes it started are still running \\(.*node\\.exe ${pid}\\b.*\\): start nothing in this tree`) : /^next: antigravity was denied read_file, but processes it started are still running \(process group \d+\): start nothing in this tree/);
+    assert.ok(process.kill(pid, 0), 'still alive');
+  } finally {
+    process.kill(pid);
+  }
 });
 
 test('inside Claude Code a chain that reaches claude-code starts nothing and exits 3, before or after a failed run', () => {
