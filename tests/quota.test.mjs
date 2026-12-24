@@ -180,7 +180,7 @@ test('antigravity grants: each file git opens for a hasconfig include, in a repo
   };
   const when = (condition, target) => `[includeIf "${condition}"]\n\tpath = ${target}\n`;
   const remote = 'hasconfig:remote.*.url:https://example.invalid/**';
-  const main = conf('.gitconfig', `[user]\n\tname = x\n[include]\n\tpath = comment.inc\n${when(remote, '~/one.inc')}${when(remote, 'gone.inc')}${when('gitdir:/nowhere/', 'other.inc')}`);
+  const main = conf('.gitconfig', `[user]\n\tname = x\n[core]\n\texcludesFile = ~/ignore.txt\n\tattributesFile = ~/gone.txt\n[include]\n\tpath = comment.inc\n${when(remote, '~/one.inc')}${when(remote, 'gone.inc')}${when('gitdir:/nowhere/', 'other.inc')}`);
   // Git opens all of these: an include with no setting in it, the target, and what the target includes in turn.
   const opened = [
     main,
@@ -189,8 +189,10 @@ test('antigravity grants: each file git opens for a hasconfig include, in a repo
     conf('sub/two.inc', `[a]\n\tc = 1\n${when('hasconfig:remote.*.url:ssh://**', '../four.inc')}`),
     conf('three.inc', '[a]\n\td = 1\n'),
     conf('four.inc', '[a]\n\te = 1\n'),
+    // Opened when its condition is met, even with no setting in it, and a run may change what is met.
+    conf('other.inc', '# no setting\n'),
+    conf('ignore.txt', '*.log\n'),
   ];
-  conf('other.inc', '[a]\n\tf = 1\n');
   const before = { ...process.env };
   t.after(() => ['HOME', 'USERPROFILE', 'GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_GLOBAL'].forEach((k) => (before[k] === undefined ? delete process.env[k] : (process.env[k] = before[k]))));
   Object.assign(process.env, { HOME: home, USERPROFILE: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: main });
@@ -275,6 +277,9 @@ test('the scratch path is the first thing in the brief\'s own Scratch path item,
     assert.match(given(other).warning, /^no write_file grant: the Scratch path item does not start with an absolute path$/, other);
     assert.equal(grantsFor(tempDir('plain'), other).warnings.length, 1, other);
   }
+  const half = `${path.dirname(abs)}/Start Menu/x.md`;
+  assert.deepEqual(given(half), { path: null, warning: 'no write_file grant: the Scratch path has a space in it; put it in backticks' });
+  assert.equal(given(`\`${half}\``).path, half);
   assert.deepEqual(scratchPath(`7. Known:\n> 8. Scratch path: ${abs}\n\`\`\`\n8. Scratch path: ${abs}\n\`\`\`\n`), { path: null, warning: null }, 'quoted and fenced lines');
   assert.deepEqual(scratchPath(`${scratchBrief(abs)}${scratchBrief(abs)}`), { path: null, warning: 'no write_file grant: the brief has two Scratch path items' });
 });
@@ -282,7 +287,7 @@ test('the scratch path is the first thing in the brief\'s own Scratch path item,
 // A home folder with some of what a real one holds.
 function fullHome() {
   const home = tempDir('home');
-  for (const f of ['.claude/settings.json', '.claude/.credentials.json', '.codex/auth.json', '.gemini/oauth_creds.json', '.gemini/antigravity-cli/settings.json', '.ssh/config', '.bashrc', 'notes/plan.md', 'notes/deep/more.md']) {
+  for (const f of ['.claude/settings.json', '.claude/.credentials.json', '.claude/.credentials.json.bak', '.claude.json', '.claude.json.backup', '.codex/auth.json', '.codex/auth.json.bak', '.docker/config.json', '.kube/config', 'AppData/Roaming/GitHub CLI/hosts.yml', '.gemini/oauth_creds.json', '.gemini/antigravity-cli/settings.json', '.ssh/config', '.bashrc', 'notes/plan.md', 'notes/deep/more.md']) {
     fs.mkdirSync(path.dirname(path.join(home, f)), { recursive: true });
     fs.writeFileSync(path.join(home, f), '{}');
   }
@@ -302,11 +307,12 @@ test('antigravity grants: no write to a tool\'s settings, a sign-in folder, a sh
   const toolRoots = [];
   for (const f of fs.readdirSync(path.join(REPO, 'adapters')).filter((n) => n.endsWith('.mjs'))) toolRoots.push((await import(pathToFileURL(path.join(REPO, 'adapters', f)).href)).default.home.root);
   assert.ok(toolRoots.length >= 7 && toolRoots.includes('.config/opencode'), toolRoots.join());
-  const settings = /it reaches a tool's or PowerShell's settings folder$/;
+  const settings = /it reaches the settings of a tool, orc or PowerShell$/;
   const place = /it is a place for sign-ins or shell startup files$/;
   const refused = [
     ...toolRoots.flatMap((r) => [[`~/${r}/x.json`, settings], [`~/${r}/`, settings]]),
     ['~/.config/', settings],
+    ...['.claude.json', '.orc/config.json', '.orc/models.json', '.orc/'].map((p) => [`~/${p}`, settings]),
     ['~/Documents/', settings],
     ...['.ssh/authorized_keys', '.gnupg/', '.aws/config', '.azure/x', '.bashrc', '.bash_profile', '.profile', '.zshrc', '.zshenv', '.config/fish/config.fish', 'elsewhere/PowerShell/Microsoft.PowerShell_profile.ps1', 'profile.ps1', 'OneDrive/Documents/PowerShell/Modules/x.psm1'].map((p) => [`~/${p}`, place]),
     [`${link('to-claude', path.join(home, '.claude'))}/x.json`, settings],
@@ -323,6 +329,7 @@ test('antigravity grants: no write to a tool\'s settings, a sign-in folder, a sh
     assert.equal(run.warnings.length, 1, `${p}: ${run.warnings.join('\n')}`);
     assert.match(run.warnings[0], why, p);
   }
+  assert.deepEqual(writes(grantsFor(cwd, '`~/.orc/scratch/x/report.md`', home)), [`write_file(${slash(home)}/.orc/scratch/x/report.md)`]);
   assert.deepEqual(writes(grantsFor(cwd, '`~/notes/`', home)), [`write_file(${slash(home)}/notes)`]);
   assert.deepEqual(writes(grantsFor(cwd, '`~/notes/new/report.md`', home)), [`write_file(${slash(home)}/notes/new/report.md)`]);
 });
@@ -347,10 +354,17 @@ test('antigravity grants: a run may read the outside paths its Scope, Known and 
   });
   fs.writeFileSync(path.join(cwd, 'inside.md'), 'x');
   for (const item of [2, 7, 9]) {
-    const run = readsFor(readBrief(item, `see ${slash(a)}:25, (${slash(b)}). Also \`${spaced}\` and \`node ${slash(tool)} --check\`,\n   **~/notes/plan.md**, ${base}, ${path.join(cwd, 'inside.md')}, docs/x.md, ${slash(base)}/gone.md, ${slash(base)}/<name>.md.`), { home, cwd });
+    const run = readsFor(readBrief(item, `see ${slash(a)}:25, (${slash(b)}#L3-L9). Also \`${spaced}\` and \`node ${slash(tool)} --check\`,\n   **~/notes/plan.md**, ${base}, ${path.join(cwd, 'inside.md')}, docs/x.md, ${slash(base)}/gone.md, ${slash(base)}/<name>.md.`), { home, cwd });
     assert.deepEqual(run.reads.sort(), [a, b, spaced, tool, path.join(home, 'notes', 'plan.md'), base].map(rule).sort(), `item ${item}`);
     assert.deepEqual([run.warnings, run.grants.length], [[], run.reads.length], 'and no other kind of rule');
   }
+  // `<folder>/<name>.md` names no file, and not the folder either.
+  assert.deepEqual(readsFor(readBrief(7, `${slash(base)}/<name>.md`), { home, cwd }).reads, []);
+  const verify = readsFor(readBrief(4, `node ${slash(tool)} ${path.join(cwd, 'inside.md')}`), { home, cwd });
+  assert.deepEqual([verify.reads, verify.warnings.length], [[], 1]);
+  assert.match(verify.warnings[0], /tool\.mjs: only item 4 names it/);
+  const both = readBrief(7, slash(base)).replace('**Must verify**: none', `**Must verify**: node ${slash(tool)}`);
+  assert.deepEqual(readsFor(both, { home, cwd }).warnings, [], 'its folder is granted');
   for (const item of [1, 3, 4, 5, 6, 8, 10, 11]) assert.deepEqual(readsFor(readBrief(item, a), { home, cwd }).reads, [], `item ${item}`);
   assert.deepEqual(readsFor(readBrief(7, `the last report:\n   > ${a}\n\`\`\`\n${b}\n\`\`\`\n`), { home, cwd }).reads, [], 'quoted and fenced lines');
   // A second item of the same number is a carried report that lost its quotes.
@@ -386,10 +400,11 @@ test('antigravity grants: no read of a drive root, the home folder, a credential
     [path.dirname(home), /home folder/],
     [cwd, null],
     [path.dirname(cwd) + path.sep, /home folder|work folder/],
-    ...['.ssh', '.ssh/config', '.codex/auth.json', '.claude/.credentials.json', '.gemini/oauth_creds.json'].map((p) => [`~/${p}`, place]),
+    ...['.ssh', '.ssh/config', '.codex/auth.json', '.codex/auth.json.bak', '.claude/.credentials.json', '.claude/.credentials.json.bak', '.claude.json', '.claude.json.backup', '.docker/config.json', '.kube/config', 'AppData/Roaming/GitHub CLI', 'AppData/Roaming/GitHub CLI/hosts.yml', '.gemini/oauth_creds.json'].map((p) => [`~/${p}`, place]),
+    ['~/AppData/Roaming', holds],
     ['~/.claude', holds],
     ['~/.gemini', holds],
-    ...['.gnupg/x', '.aws/credentials', '.azure/x', '.config/gh/hosts.yml', '.npmrc', '.netrc', '.git-credentials', '.env', '.env.local', 'server.pem', 'id_ed25519'].map(file),
+    ...['.gnupg/x', '.aws/credentials', '.azure/x', '.config/gh/hosts.yml', '.npmrc', '.netrc', '.git-credentials', '.env', '.env.local', 'server.pem', 'server.key', 'a.pfx', 'a.p12', 'a.ppk', 'id_ed25519'].map(file),
     [path.join(base, 'project'), holds],
     [path.join(base, 'linked'), holds],
     [path.join(base, 'linked-deep'), holds],
@@ -705,6 +720,20 @@ test('a writer goes on only when the tree is as it was; otherwise it stops and n
   assert.equal(next.starts().length, 1);
 });
 
+test('a writer stops on its changed files with no tool left, and on a change made while its processes were checked', () => {
+  const { wt } = linkedWorktree();
+  const alone = setup({ tools: { antigravity: agent({ out: DENIED, act: "fs.writeFileSync('new.txt', 'x');" }) }, cwd: wt });
+  const r = alone.dispatch('builder', '--tool', 'antigravity');
+  assert.match(nextLine(r.err), /after changing new\.txt: do not start over/);
+  if (!WIN) return;
+  const late = path.join(tempDir('late'), 'orc-late.mjs');
+  fs.writeFileSync(late, fs.readFileSync(ORC_ALONE, 'utf8').replace('() => [{', "() => (fs.writeFileSync('late.txt', 'x'), true) && [{").replace(/^/, "import fs from 'node:fs';\n"));
+  const next = agent({ out: 'STATUS: DONE' });
+  const s = setup({ tools: { antigravity: agent({ out: DENIED }), codex: next }, cwd: wt, orc: late });
+  assert.match(nextLine(s.dispatch('builder').err), /after changing late\.txt: do not start over/);
+  assert.equal(next.starts().length, 0);
+});
+
 test('tree state: a switched branch and work put away in the stash count as changes', () => {
   const { wt } = linkedWorktree();
   const change = (act) => {
@@ -773,7 +802,9 @@ test('a writer does not go on while a process of the failed run is alive, and no
   // On Windows a child dies with its Node parent unless it is detached; elsewhere a detached one leaves the group.
   const act = `const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { detached: ${WIN}, stdio: 'ignore', windowsHide: true });
 c.unref();
-fs.writeFileSync(${JSON.stringify(note)}, String(c.pid));`;
+fs.writeFileSync(${JSON.stringify(note)}, String(c.pid));
+// Long enough before the end that a run judged by its end alone would miss the child.
+Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 600);`;
   const next = agent({ out: 'STATUS: DONE' });
   const s = setup({ tools: { antigravity: agent({ out: DENIED, act }), codex: next }, cwd: wt, orc: ORC });
   const r = s.dispatch('builder');

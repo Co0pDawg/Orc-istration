@@ -122,7 +122,7 @@ function userRules(home) {
 const absolutePath = process.platform === 'win32' ? /^(?:[A-Za-z]:[\\/]|~[\\/]|\\\\)/ : /^~?\//;
 // What a sentence puts after a path written without quotes.
 const trimEnd = (p) => p.replace(/[.,;:)]+$/, '');
-const noLine = (p) => p.replace(/:\d+(?:[-:]\d+)*$/, '');
+const noLine = (p) => p.replace(/(?:#L\d+(?:-L?\d+)?|:\d+(?:[-:]\d+)*)$/, '');
 
 // The brief's own numbered items, {n, text}. Lines quoted with `>` or inside a code fence belong to a carried report.
 function briefItems(briefText) {
@@ -139,7 +139,7 @@ function briefItems(briefText) {
   return items;
 }
 
-// Every absolute (or `~/`) path in `text`, as written, without a `:25` line number. A code span or a double-quoted text
+// Every absolute (or `~/`) path in `text`, as written, without a `:25` or `#L25` line number. A code span or a double-quoted text
 // that is a path is taken whole, spaces included, when `exists` says so; any other is searched like the rest. A path that
 // runs into a `<placeholder>` is not one.
 function pathsIn(text, exists = () => true) {
@@ -172,6 +172,8 @@ export function scratchPath(briefText) {
   const value = text.replace(/^(?:\s*`?<[^\n]*(?:\n|$))+/, '').trim();
   const m = /^(?:`([^`\n]+)`|"([^"\n]+)"|'([^'\n]+)'|([^\s`"'<>|]+))/.exec(value);
   const named = (m?.[1] ?? m?.[2] ?? m?.[3] ?? trimEnd(m?.[4] ?? '')).trim();
+  // An unquoted name with a space in it ends too early: what follows still holds a slash. Half a name is not the path.
+  if (m?.[4] && absolutePath.test(named) && /^ [^\s`"']*[\\/]/.test(value.slice(m[0].length))) return { path: null, warning: 'no write_file grant: the Scratch path has a space in it; put it in backticks' };
   // Text that goes straight on after the match means only a part of the name was read.
   if (absolutePath.test(named) && !/[<>]/.test(named) && !/^[^\s.,;:)]/.test(value.slice(m[0].length))) return { path: named, warning: null };
   if ((!value || /^(?:none|n\/a)\b/i.test(value)) && !pathsIn(text).length) return { path: null, warning: null };
@@ -182,7 +184,8 @@ export function scratchPath(briefText) {
 // the agent is told to leave alone.
 const READ_ITEMS = [[2, /^\**scope\b/i], [7, /^\**known\b/i], [9, /^\**intent\b/i]];
 
-// The paths in those items, as written, that `exists` accepts: {paths, warnings}.
+// The paths in those items, as written, that `exists` accepts: {paths, warnings, onlyVerify}. `onlyVerify` holds
+// those in item 4 (Must verify), which give no grant: the caller warns about the ones no grant covers.
 function namedReads(briefText, exists) {
   const items = briefItems(briefText);
   const paths = [];
@@ -192,7 +195,8 @@ function namedReads(briefText, exists) {
     if (found.length > 1) warnings.push(`no read_file grant for the paths in item ${n}: the brief has two such items`);
     else if (found.length) paths.push(...pathsIn(found[0].text, exists).filter(exists));
   }
-  return { paths, warnings };
+  const verify = items.filter((i) => i.n === 4 && /^\**must verify\b/i.test(i.text));
+  return { paths, warnings, onlyVerify: verify.flatMap((i) => pathsIn(i.text, exists).filter(exists)) };
 }
 
 const gitOut = (cwd, args) => {
@@ -202,7 +206,8 @@ const gitOut = (cwd, args) => {
 
 // Every config file git opens for a command in `top`. `git config --list` names the ones that hold a setting it applied.
 // Git also opens each `includeIf "hasconfig:remote.*.url:..."` target, matched or not, to look for remotes in it, and dies
-// when it may not read one, so those targets are followed too, with whatever git includes from them.
+// when it may not read one, and it opens a matched `gitdir:` or `onbranch:` target even when that holds no setting. So every
+// target is followed, with whatever git includes from it, and so are the ignore and attributes files the settings name.
 function configFiles(top, home) {
   // With -z each setting is two fields: its origin, then the key and value on two lines.
   const settings = (args) => {
@@ -214,7 +219,10 @@ function configFiles(top, home) {
     found.forEach((s) => files.add(s.file));
     for (const { file, setting } of found) {
       // A plain include is listed only when its file holds a setting, but git opens it either way.
-      const named = /^include(?:if\.hasconfig:[^\n]*)?\.path\n(.+)$/.exec(setting)?.[1];
+      const named = /^include(?:if\.[^\n]*)?\.path\n(.+)$/.exec(setting)?.[1];
+      const list = /^core\.(?:excludesfile|attributesfile)\n(.+)$/.exec(setting)?.[1];
+      const listFile = list && path.resolve(top, list.replace(/^~(?=[\\/])/, () => home));
+      if (listFile && fs.existsSync(listFile)) files.add(listFile);
       const target = named && path.resolve(path.dirname(file), named.replace(/^~(?=[\\/])/, () => home));
       if (!target || files.has(target) || !fs.existsSync(target)) continue;
       files.add(target);
@@ -239,15 +247,15 @@ function gitPaths(top, home) {
 // A path as the patterns below take it.
 const plain = (p) => p.replace(/\\/g, '/').toLowerCase();
 const LOGIN_FOLDER = /\/\.(?:ssh|gnupg|aws|azure)(?:\/|$)/;
-const CREDENTIAL = /\/(?:\.config\/gh|\.env[^/]*)(?:\/|$)|\/(?:\.codex\/auth\.json|\.claude\/\.credentials\.json|\.npmrc|[._]netrc|\.git-credentials|id_[^/]*|[^/]*\.(?:pem|key|pfx|p12|ppk))$|\/\.gemini\/(?:.*\/)?[^/]*(?:oauth|cred|token|account|secret)[^/]*$/;
+const CREDENTIAL = /\/(?:\.config\/gh|appdata\/roaming\/github cli|\.kube|\.env[^/]*)(?:\/|$)|\/(?:\.codex\/auth[^/]*|\.claude\/\.credentials[^/]*|\.claude\.json[^/]*|\.docker\/config\.json|\.npmrc|[._]netrc|\.git-credentials|id_[^/]*|[^/]*\.(?:pem|key|pfx|p12|ppk))$|\/\.gemini\/(?:.*\/)?[^/]*(?:oauth|cred|token|account|secret)[^/]*$/;
 const SHELL_STARTUP = /\/(?:\.(?:bash(?:rc|_profile|_login|_logout|_aliases)|profile|z(?:shrc|shenv|profile|login|logout)|(?:k|c|tc)shrc|login|logout|inputrc)|(?:[^/]*_)?profile\.ps1)$|\/(?:\.config\/(?:fish|powershell)|documents\/(?:windows)?powershell)(?:\/|$)/;
 const PRIVATE = {
   read: (p) => LOGIN_FOLDER.test(plain(p)) || CREDENTIAL.test(plain(p)),
   write: (p) => LOGIN_FOLDER.test(plain(p)) || SHELL_STARTUP.test(plain(p)) || /\/\.git$/.test(plain(p)),
 };
-// Folders under home that no run may write in, whether or not they exist yet: each tool's own settings and agents, and
-// what PowerShell loads.
-const SETTINGS_FOLDERS = [...[claudeCode, codex, copilot, cursor, geminiCli, opencode].map((a) => a.home.root), HOME.root, 'Documents/PowerShell', 'Documents/WindowsPowerShell'];
+// Places under home that no run may write to, whether or not they exist yet: each tool's own settings and agents, orc's
+// (its config names the programs that dispatch starts), and what PowerShell loads.
+const SETTINGS_PLACES = [...[claudeCode, codex, copilot, cursor, geminiCli, opencode].map((a) => a.home.root), HOME.root, '.claude.json', '.orc/config.json', '.orc/models.json', 'Documents/PowerShell', 'Documents/WindowsPowerShell'];
 // A network name can lead back to this machine under many names, and `\\?\` is another way to write a local path.
 const isUnc = (p) => /^[\\/]{2}/.test(p);
 const MAX_CHECKED = 50000;
@@ -297,8 +305,8 @@ function briefRefusal(p, { home, write, asFolder }) {
   const isPrivate = write ? PRIVATE.write : PRIVATE.read;
   const why = write ? 'it is a place for sign-ins or shell startup files' : 'it is a place for credentials';
   if (isPrivate(p) || isPrivate(real)) return why;
-  const inSettings = (at) => write && SETTINGS_FOLDERS.map((f) => path.join(home, f)).some((f) => inside(f, at) || inside(at, f));
-  if (inSettings(p)) return "it reaches a tool's or PowerShell's settings folder";
+  const inSettings = (at) => write && SETTINGS_PLACES.map((f) => path.join(home, f)).some((f) => inside(f, at) || inside(at, f));
+  if (inSettings(p)) return "it reaches the settings of a tool, orc or PowerShell";
   if (!fs.statSync(p, { throwIfNoEntry: false })?.isDirectory()) return null;
   // A rule for a folder covers what is in it, so a write takes one only when the brief writes it as a folder.
   return write && !asFolder ? 'it is a folder; end it with / in the brief to grant it' : reaches(p, isPrivate, (at) => inside(at, home) || inSettings(at));
@@ -418,6 +426,8 @@ export default {
         const exists = (named) => isUnc(resolved(named)) || fs.existsSync(resolved(named));
         const reads = namedReads(briefText, exists);
         for (const p of new Set(reads.paths.map(resolved))) if ((isUnc(p) && !isUnc(work)) || !inside(work, p)) grant('read_file', p);
+        const covered = [...grants].map((g) => /^read_file\((.*)\)$/.exec(g)?.[1]).filter(Boolean);
+        for (const p of new Set(reads.onlyVerify.map(resolved))) if (!isUnc(p) && !inside(work, p) && !covered.some((g) => inside(g, p))) warnings.push(`antigravity: no read_file grant for ${p}: only item 4 names it; if the run must read it, name it under Known too`);
         const scratch = scratchPath(briefText);
         if (scratch.path) grant('write_file', resolved(scratch.path), { write: true, git, asFolder: /[\\/]$/.test(scratch.path) });
         for (const w of [...reads.warnings, scratch.warning]) if (w) warnings.push(`antigravity: ${w}`);
