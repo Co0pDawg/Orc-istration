@@ -54,6 +54,7 @@ Without delivery authority, stop here and report.
 2. Stage only your own changes, by path. When a file also holds the developer's uncommitted edits, stage a blob built from `HEAD`'s version plus only your hunk (`git show HEAD:<file>` to the scratch folder, apply your change there, `git hash-object -w`, `git update-index --cacheinfo 100644,<hash>,<file>`), then confirm with `git diff --cached` and `git diff` that their edits remain unstaged.
 3. Commit with a message stating the failure, the run it came from (number and build id), the cause and the fix, ending with the attribution trailer the tool's session gives, if any. Pass a multi-line message through a file (`git commit -F`).
 4. `git push origin <branch>`. On rejection: fetch, fast-forward, re-verify, push again. Never force-push, never skip hooks.
+   When the fix changed code and the PR's description leads with a change report, write it again for the new commit (`orchestration/change-report.md`) and update the description.
 5. Leave unrelated working-tree changes unstaged and say so.
 
 ## Step 6 - Queue a run

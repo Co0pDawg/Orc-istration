@@ -8,6 +8,8 @@ Scope: one record per orchestrated task (a session where the orchestrator dispat
 
 The cost log records live tasks. To measure a change to the builder or refuter role, a rule or a model tier before keeping it, run the replay benchmark on fixed cases: `bench.md`. Unattended runs of labelled GitHub issues, outside any orchestrated task and the board, are `queue.md`.
 
+What the task changed in the code, for the owner to review, is not in this log: that is the change report, `change-report.md`.
+
 ## How a dispatch ends
 
 Keep three things apart, in the cost log, on the board and in what you tell the user:

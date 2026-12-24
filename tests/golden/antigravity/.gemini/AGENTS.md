@@ -67,6 +67,7 @@ Spec → builder → refuter → orchestrator reads the diff.
 - Fresh evidence only: a green test run older than the last edit doesn't count.
 - Work that runs tests and then commits stays on the high tier, or the brief says to wait for the run, since a Mid-tier builder can hand back mid-run.
 - Batch related fixes into one builder, so large files are read once. Stop agents that drift off their orders.
+- A task that changed code ends with a change report (`orchestration/change-report.md`).
 - Keep a handoff doc of decisions and progress, so the next session reads it instead of rebuilding context.
 
 ### Test runs

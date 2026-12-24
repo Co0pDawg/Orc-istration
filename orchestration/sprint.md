@@ -53,7 +53,7 @@ The output is `REQUIREMENTS.md`:
 
 The user reads it back and the client agrees; record that agreement in the file. It is the sprint's first commit, with the subject "Requirements agreed".
 
-**When the user gives a finished brief instead,** skip discovery: copy the brief into `REQUIREMENTS.md` marked "as given", commit it with the subject "Requirements as given", then run "Grill the brief" below. Say in the report that the requirements were given; never present a given brief as discovered.
+**When the user gives a finished brief instead,** skip discovery: copy the brief into `REQUIREMENTS.md` marked "as given", commit it with the subject "Requirements as given", then run "Grill the brief" below. Say in the summary that the requirements were given; never present a given brief as discovered.
 
 **Traceability.** Each slice in the plan names the ACs it delivers. Test names or descriptions carry the AC id they prove (for example `AC-2: rejects an end time before the start`). The sprint report maps each AC to its code and test.
 
@@ -104,7 +104,7 @@ For the default 45 minutes, discovery ends by about minute 8 (about a sixth of t
 | ~20 min | Slice 1 runs end to end and is committed |
 | Core done | The last slice is committed: note the time ("core complete at 32 min"), in practice mode reveal the hidden list and the score, then give the walkthrough and start the polish ladder |
 | T-10 | Feature freeze: no new slices or code rungs, only fixes to what exists |
-| T-5 | Walkthrough up to date, final diff read done, app run once, `finish` recorded, committed |
+| T-5 | Walkthrough up to date, final diff read done, app run once, change report shown, `finish` recorded, committed |
 
 If a slice is not done at its mark, cut its scope rather than move the mark. At T-10, an unfinished slice or rung is reverted or left behind a clear "not done" note, never shipped half-wired.
 
@@ -128,6 +128,8 @@ Then **check that it landed**, in the chat only. Offer it, and skip it when the 
 - After each answer, say plainly what was right and what was missing, and point to the line that settles it. When the answer missed the point, explain it another way and ask again with different values.
 - A full answer has three parts: what it does, why, and what it does not cover.
 
+**Walkthrough or change report.** The walkthrough teaches how the finished code works, and is a file in the repo. The change report ("Finish" below) is for reviewing what changed: the risk of each change, its cause, the code before and after, its tests and what is open; it is not a file in the repo. So "Focus points" explains the code as it stands and gives no risk rating or old code, and "Catches" gives each bug one line: what it was and what caught it.
+
 `WALKTHROUGH.md` holds only what anyone reading the repo may see. Practice questions, answers and coaching stay in the chat.
 
 Before the final commit (between T-10 and T-5, or before ending early), bring the file up to date with what the ladder changed, line numbers included, commit it, and tell the user in a few lines what is different since they read it.
@@ -141,7 +143,7 @@ Finishing the slices early is not the end of the sprint: the clock is the budget
 3. **Break it on purpose** (mutation testing). Pick 10 to 20 single-line changes to the rules that guard money, data, access and concurrency (drop a condition, move a limit by one, skip a state check), apply each in its own throwaway copy, and run the tests. A change no test notices is a gap: add the missing test, or say why the change cannot cause a wrong result. Never mutate the project's own tree. Report how many were caught before and after.
 4. **Test it from outside.** For a web API with a schema, contract testing: a tool such as Schemathesis sends generated requests to the running app and checks the answers against its own schema. For a UI, one end-to-end run of the main flow (Playwright or the stack's equivalent). Run it against a throwaway database, and install the tool outside the project. Fix crashes and wrong answers; list the rest as known limits.
 5. **API and usage docs.** The stack's usual form: OpenAPI or Swagger for a web API, `--help` text for a command-line tool, a `.http` file or a curl demo script.
-6. **A small UI or mockup**, when it shows the work better: one page served by the app that drives the main flow, styled with the copied theme. Say in the report that it goes beyond the brief.
+6. **A small UI or mockup**, when it shows the work better: one page served by the app that drives the main flow, styled with the copied theme. Say in the summary that it goes beyond the brief.
 7. **README.** What it does, how to run and test it, the design decisions and trade-offs, and what would come next.
 8. **Sprint report** (`SPRINT.md` or the README's last section): whether the requirements were discovered or given, each AC mapped to its code and test, the ACs met out of the total, in practice mode the hidden list revealed at core complete and the score (hidden criteria found out of the total), a timeline from `git log` (slice and rung commits with times), when the core was complete, the tests, the mutation result, the refuters' verdicts with the tool and model that gave each one, the self-corrections from the events file, what was cut, and a plain statement of how AI was used and who drove. The story page (`docs/story.html`, "How this was built") is an optional export of the same record: generate it when someone who cannot see your board will read the work (an interviewer, a repo reader), when there is no board, or when the user asks — one command: `node "<setup>/orchestration/sprint/make-story.mjs" --events sprint-events.json --meta story-meta.json --out docs/story.html`. When the sprint was started with `--dir`, `--events` and `--meta` name the files in that folder, since the ones in the project root belong to an earlier sprint. Export after `finish`, or again then, so the page has the closing entry. Open it once to check it renders; it loads nothing else, so it works from disk (adjust its theme link if the theme is not at `src/theme/`).
 9. **The review panel** (`review/PROCEDURE.md` in the setup checkout), only with 30 minutes or more left on the clock and the user's yes, because it is the most expensive rung. It is the one rung taken out of order: start it on the latest commit once rung 4 is done, and climb the rungs that change no code (7 and 8, and 5 when it touches no source file) while it runs. In a repo with no remote, skip the panel's fetch and use the sprint's first commit as the base. Run every panel agent in-session, whatever `routing` says, since a routed one may take 30 minutes. At T-10 stop waiting: fix nothing new, and log what is unfixed or unfinished in the sprint report. A fix made before T-10 gets a refuter like any other code change.
@@ -195,6 +197,7 @@ Each of these is a standing rule that sprint mode turns off for this task only:
 - The orchestrator reads the final diff before calling it done.
 - The user gets the walkthrough, even when the core finishes late: cut polish rungs before cutting it. With under 10 minutes left, sections 1, 3 and 4 are enough.
 - The app is run once, for real, before the deadline.
+- The user gets the change report (`change-report.md`), checked and shown in full in the chat. When time is short, cut a polish rung, not the report.
 - No commits to `main` or `develop`; PRs open as drafts.
 - Confirm anything destructive or outward-facing.
 - No migrations against a non-local database.
@@ -202,11 +205,13 @@ Each of these is a standing rule that sprint mode turns off for this task only:
 
 ## Finish (T-5)
 
-Normally, the sprint ends at T-5, not when the slices land; run `sprint-log.mjs finish --now "<summary>"` before the last commit, so the commit holds the finished record (the logger takes no more entries after it). When it says the board was not updated, run `sprint-log.mjs sync` after the report.
+**Change report.** Write, check and show it between the freeze and T-5, as [`change-report.md`](change-report.md) says, after the final diff read and the one real run of the app, whose result goes in `checked`, when no more code will be committed. Most of it exists by then: the `correction` events hold causes and guards, and the refuters' reports hold what is open. `--session` takes the `session` value in `story-meta.json`; `finish` and `sync` leave the report on the board. The commits that follow it (the walkthrough, the finished record) change no code, so it stays valid. A late code fix means redoing it.
 
-When every rung of the polish ladder is done before T-5, the sprint may end then rather than idle, and the report says so. The T-5 gates still come first: the final diff read, the one real run of the app and the commit.
+Normally, the sprint ends at T-5, not when the slices land; run `sprint-log.mjs finish --now "<summary>"` before the last commit, so the commit holds the finished record (the logger takes no more entries after it). When it says the board was not updated, run `sprint-log.mjs sync` after the summary, then the change report's check again with `--session`.
 
-Report in under 10 lines: what works (the demo steps), the ACs met out of the total, in practice mode the score revealed at core complete (hidden criteria found out of the total), the polish rungs done, what was cut, known defects (the should-fixes not fixed), the branch and the last commit, when the core was complete and the total elapsed time. Point to the package: the walkthrough and whichever of the README, the sprint report, the story page and a UI exist.
+When every rung of the polish ladder is done before T-5, the sprint may end then rather than idle, and the summary says so. The T-5 gates still come first: the final diff read, the one real run of the app, the change report and the commit.
+
+Then give a summary in under 10 lines, beside the change report and not instead of it: what works (the demo steps), the ACs met out of the total, in practice mode the score revealed at core complete (hidden criteria found out of the total), the polish rungs done, what was cut, known defects (the should-fixes not fixed), the branch and the last commit, when the core was complete and the total elapsed time. Point to the package: the walkthrough and whichever of the README, the sprint report, the story page and a UI exist.
 
 ## Before the clock starts (optional prep)
 
