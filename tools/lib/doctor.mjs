@@ -286,7 +286,7 @@ export async function runDoctor({ repo, home, json, io, env = process.env, timeo
   // added since. The folder also holds handoff notes, so a file counts only when it is headed as a cost log or holds the
   // per-dispatch table.
   const logs = path.join(orcHome(env), 'log');
-await guarded('costlog', undefined, async () => {
+  await guarded('costlog', undefined, async () => {
     const day = new Date();
     day.setDate(day.getDate() - COST_LOG_DAYS);
     const since = [day.getFullYear(), day.getMonth() + 1, day.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
@@ -310,7 +310,7 @@ await guarded('costlog', undefined, async () => {
         }
       });
     if (unread.length) add('WARN', 'costlog', `cannot read ${unread.join(', ')}`);
-      if (failing.length) add('WARN', 'costlog', `${failing.length} cost log(s) in ${logs} from the last ${COST_LOG_DAYS} days fail \`costlog check <file>\`: ${failing.join(', ')}`);
+    if (failing.length) add('WARN', 'costlog', `${failing.length} cost log(s) in ${logs} from the last ${COST_LOG_DAYS} days fail \`costlog check <file>\`: ${failing.join(', ')}`);
   });
 
   // Retired board.local.md: warn whenever the file still exists in <home>/.claude/, even without config.json.
