@@ -79,6 +79,14 @@ rules themselves live in the core rulebook (`core/AGENTS.md`) and the optional p
 - Changed doc shape: the UI-test map was condensed mid-week.
 - Confirming defects: one bug was filed with the builder's wrong cause and needed a correction comment. [1 incident]
 
+## Shared review rules (`review/shared-rules.md`; cases moved here 2026-12-24)
+- Diff scope: a pre-existing state-changing GET reported as `warning:` that an umbrella bug already covered, a pre-existing tenant gap already fixed on another open pull request, and two state-changing GETs reported from outside the diffed methods.
+- Reachability: four agents flagged an over-length webhook host as `warning:` where the column holding it was 128 characters wide; others flagged untyped notes (0 of about 25,000 rows) and records with a null owner (0 rows).
+- House conventions: the single largest recorded source of false positives, eight across six runs and five agents, including a permission-gating shape flagged by three agents at once when a sibling controller gates the identical action the same way, a date filter flagged when every sibling model uses it, and two file-formatting rules that turned out to exist nowhere in the editor config. A carve-out such as `code-reviewer`'s trailing-newline rule is an instance of this rule; prefer the general check over adding another one-off exception. [6 runs]
+- Your own verdict: 15 rows across 7 agents were dismissed because the finding's own write-up said to leave it or called it house convention.
+- Diff basis: three findings in one run were refuted on exactly this (a "reverted" scrub guard, a regressed date, and a nit on a file the branch never touched), from a branch four commits behind its target. [1 run]
+- Worktree exclusion: a recorded false positive flagged a view that does not exist on the reviewed branch after the agent read a copy from a sibling worktree. [1 incident]
+
 ## Versioning the setup
 - History scan: on 2026-11-02, 139 cost logs were found in history this way, long after they stopped being tracked.
 
