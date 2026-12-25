@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import { orcHome, configFile, loadConfig, routeChain, boardDefault } from './config.mjs';
 import { dispatchPlan, resolveExecutable, unavailable, binEnv, killTree } from './dispatch.mjs';
 import { TIERS } from './models.mjs';
+import { checkCostLog } from './costlog.mjs';
 import { loadManifest } from './manifest.mjs';
 import { readSettings, ANTIGRAVITY_GUARD_KEY, antigravityGuardScript } from './hooks.mjs';
 import { KIT_PROCEDURES } from './sprintkit.mjs';
@@ -13,6 +14,7 @@ import { readText } from './text.mjs';
 
 // The --version and auth probes are killed after 5 seconds, the board health GET after 3 (tests pass shorter ones).
 export const TIMEOUTS = { probeMs: 5000, boardMs: 3000 };
+const COST_LOG_DAYS = 7;
 const message = (e) => (e instanceof Error ? e.message : String(e));
 const seconds = (ms) => `${ms / 1000} second${ms === 1000 ? '' : 's'}`;
 
@@ -276,6 +278,26 @@ export async function runDoctor({ repo, home, json, io, env = process.env, timeo
       const closed = new RegExp(`\\|\\s*${status}[^|]*$|[.:]\\s*${status}\\s*(?:\\((?:[^()]|\\([^()]*\\))*\\))?[.\\s]*$|\\.\\s+${status}(?:(?!\\.\\s+\\S|\\bdue for\\b).)*$`, 'i');
       const due = readText(anomalies).split('\n').flatMap((l, i) => (/\bdue for\b/i.test(l) && !closed.test(l) ? [i + 1] : []));
       if (due.length) add('WARN', 'anomalies', `${due.length} line(s) of ${anomalies} are due for promotion or a fix and not closed: ${due.join(', ')}`);
+    });
+  }
+
+  // Cost logs of the last week that `costlog check` would fail. Older ones are left alone, because most predate a check
+  // added since. The folder also holds handoff notes, so only a file headed as a cost log counts.
+  const logs = path.join(orcHome(env), 'log');
+  if (fs.existsSync(logs)) {
+    await guarded('costlog', undefined, async () => {
+      const day = new Date();
+      day.setDate(day.getDate() - COST_LOG_DAYS);
+      const since = [day.getFullYear(), day.getMonth() + 1, day.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+      const failing = fs.readdirSync(logs)
+        .filter((f) => /^\d{4}-\d{2}-\d{2}-.*\.md$/.test(f) && f.slice(0, 10) >= since)
+        .sort().reverse()
+        .filter((f) => {
+          const text = readText(path.join(logs, f));
+          return /^# Cost log\b/.test(text) && checkCostLog(text).length;
+        });
+      const more = failing.length > 10 ? ` and ${failing.length - 10} more` : '';
+      if (failing.length) add('WARN', 'costlog', `${failing.length} cost log(s) in ${logs} from the last ${COST_LOG_DAYS} days fail \`costlog check <file>\`: ${failing.slice(0, 10).join(', ')}${more}`);
     });
   }
 

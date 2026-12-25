@@ -9,7 +9,7 @@ Versions follow [Semantic Versioning](https://semver.org/): while the version is
 
 - `orc quota [--tool <id>] [--json]` shows what is left of each tool's 5-hour and weekly usage quota (Antigravity and Codex; other tools are `unknown`) and exits 3 when the named tool is low.
 - `gate` names the file its command resolves to and warns when PATH holds others of that name, so tests that fail on an old interpreter are easy to spot. It says so when it cannot tell which program a `--shell` line runs.
-- `doctor` warns about anomaly-log lines that are due for promotion or a fix and not closed.
+- `doctor` warns about anomaly-log lines that are due for promotion or a fix and not closed, and about cost logs of the last 7 days that fail `costlog check`. The wrap-up procedure runs it.
 
 ### Fixed
 
