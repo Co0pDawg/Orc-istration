@@ -1323,6 +1323,8 @@ test('doctor names the recent cost logs that costlog check fails, and no other f
   write(`${day(0)}-task-handoff.md`, '# Handoff\n\nTODO\n');
   write(`${day(0)}-task.report.json`, '# Cost log: not Markdown\n');
   write(`${day(8)}-old.md`, '# Cost log: old\n');
+  write(`${day(-1)}-tomorrow.md`, '# Cost log: tomorrow\n');
+  write(`${day(0)}-agents-handoff.md`, '# Handoff\n\n| # | Agent | Note |\n|---|---|---|\n| 1 | builder | TODO |\n');
   write('TEMPLATE.md', '# Cost log: <date>\n');
   assert.deepEqual(costlogs(), []);
   write(`${day(7)}-edge.md`, '# Cost log: edge\n');

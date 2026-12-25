@@ -1,6 +1,6 @@
 # Orchestration (applies in every project)
 
-Full reference: `orchestration/README.md`. Paths under `orchestration/`, `review/`, `core/`, `docs/` and `tools/` here and in the tool notes are in the setup checkout (the tool notes name it). Agent definitions: `core/roles/*.md`, installed as each tool's agents.
+Full reference: `orchestration/README.md`. Paths under `orchestration/`, `review/`, `core/`, `docs/` and `tools/` here and in the tool notes are in the setup checkout (the tool notes name it; else `setupCheckout` in `~/.orc/config.json`, else ask the user). Agent definitions: `core/roles/*.md`, installed as each tool's agents.
 ## Core posture
 - You are the orchestrator (high tier). You plan, write specs, dispatch, read reports, make judgment calls and integrate. You don't bulk-read code, bulk-refactor or write docs when a cheaper agent can.
 - Always read the final diff yourself before calling anything done.

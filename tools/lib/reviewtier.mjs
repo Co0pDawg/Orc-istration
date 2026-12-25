@@ -24,7 +24,7 @@ export const PRODUCT_PATTERNS = [
   /^standards\//,
   /^review\//,
   /^workflows\//,
-  /^orchestration\/.+\.md$/,
+  /^orchestration\/.+\.md$/i,
   /^orchestration\/sprint\//,
 ];
 

@@ -287,23 +287,28 @@ export async function runDoctor({ repo, home, json, io, env = process.env, timeo
   // per-dispatch table.
   const logs = path.join(orcHome(env), 'log');
   await guarded('costlog', undefined, async () => {
-    const day = new Date();
-    day.setDate(day.getDate() - COST_LOG_DAYS);
-    const since = [day.getFullYear(), day.getMonth() + 1, day.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+    const day = (ago) => {
+      const d = new Date();
+      d.setDate(d.getDate() - ago);
+      return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+    };
+    const [since, today] = [day(COST_LOG_DAYS), day(0)];
+    // The table fallback needs a Tokens column: a handoff note may hold a smaller agent table.
+    const isCostLog = (text) => /^# Cost log\b/.test(text) || dispatchTable(text.split(/\r?\n/)).next().value?.cols.at.tokens >= 0;
     let names = [];
     try {
       names = fs.readdirSync(logs);
     } catch (e) {
-      if (e.code !== 'ENOENT') throw e;
+      if (e?.code !== 'ENOENT') throw e;
     }
     const unread = [];
     const failing = names
-      .filter((f) => /^\d{4}-\d{2}-\d{2}-.*\.md$/.test(f) && f.slice(0, 10) >= since)
+      .filter((f) => /^\d{4}-\d{2}-\d{2}-.*\.md$/.test(f) && f.slice(0, 10) >= since && f.slice(0, 10) <= today)
       .sort().reverse()
       .filter((f) => {
         try {
           const text = readText(path.join(logs, f));
-          return (/^# Cost log\b/.test(text) || !dispatchTable(text.split(/\r?\n/)).next().done) && checkCostLog(text).length;
+          return isCostLog(text) && checkCostLog(text).length;
         } catch (e) {
           unread.push(`${f} (${message(e)})`);
           return false;
