@@ -11,7 +11,7 @@ Review someone else's PR with effort scaled to its size and risk, fix what the r
 | **S** | up to 100 | One `builder` reviews against `review/lanes/code-reviewer.md`, then fixes and builds | the same agent |
 | **M** | up to 400 | The review panel (`<source> <target>`), normal lane selection | one `builder`, filtered tests |
 | **L** | up to 1500 | The review panel, every selected agent staged 3+3; one `refuter` verifies the issue and warning findings before they count. The panel's verifier (finding verification) decides each finding and its verdict is the one logged; the refuter only adds findings it shows were missed or under-rated, and never overturns a verifier verdict | `builder` and `refuter` loop |
-| **XL** | over 1500 | L, plus the `arch` lane forced, plus a live-app run of the PR's How to test in its own worktree (`Run the app`; with `none`, skip it and say so) | the L loop, plus a browser check of the fixed paths when the repo has UI tests (follow its test docs) |
+| **XL** | over 1500 | L, plus the `arch` lane forced, plus a live-app run of the PR's How to test in its own worktree (live-app rule: `orchestration/brief.md`, "Points a spec settles"; `Run the app`; with `none`, skip it and say so) | the L loop, plus a browser check of the fixed paths when the repo has UI tests (follow its test docs) |
 
 **Dispatch:** each `builder` or `refuter` here gets a linted brief (`brief lint --role <role>`, `orchestration/brief.md` step 3) and is dispatched as its `next:` line says: a role that `routing` sends to another tool runs through `orc dispatch`.
 

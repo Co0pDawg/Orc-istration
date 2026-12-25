@@ -1,6 +1,6 @@
 # Workflows
 
-Tool-neutral procedures for the work around the build loop. Each is a plain markdown procedure the orchestrator follows. `install` generates a thin wrapper for each from the procedure catalogue (`core/procedures.mjs`): a command or skill per tool, which finds this checkout and runs it (your tool notes say where it lands and how to start it).
+Tool-neutral procedures for the work around the build loop. Each is a plain markdown procedure the orchestrator follows. `install` generates a thin wrapper for each from the procedure catalogue (`core/procedures.mjs`): a command or skill per tool, which finds this checkout and runs it (`docs/adopt-a-repo.md` says where it lands).
 
 | Workflow | What it does |
 |---|---|

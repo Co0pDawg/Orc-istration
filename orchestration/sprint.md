@@ -6,7 +6,7 @@ Why: in the cost logs, agent runs take 2 to 7 minutes each, but tasks take hours
 
 ## When it applies
 
-Only when the user explicitly asks for a timeboxed build: "sprint mode", "sprint 45 min", "a 45-minute sprint", or the `sprint` skill or command that `install` generates (your tool notes name it). The number is the clock in minutes (default 45). A mention of a sprint as an iteration or backlog period ("put this in sprint 45", "this sprint's tickets") is not a request. When unsure, confirm in one line before starting. It lasts for that one task; nothing switches it on by itself.
+Only when the user explicitly asks for a timeboxed build: "sprint mode", "sprint 45 min", "a 45-minute sprint", or the `sprint` skill or command that `install` generates. The number is the clock in minutes (default 45). A mention of a sprint as an iteration or backlog period ("put this in sprint 45", "this sprint's tickets") is not a request. When unsure, confirm in one line before starting. It lasts for that one task; nothing switches it on by itself.
 
 Sprint mode overrides the lite modes (`Orc orchestration: lite`, `Orc review: lite`) for that task. On a `start` workflow run (`workflows/start.md`), it skips Step 12 (the review panel); the ladder's last rung is the only way a panel runs in a sprint. The rest of that workflow runs as written.
 
@@ -215,4 +215,4 @@ Then give a summary in under 10 lines, beside the change report and not instead 
 
 ## Before the clock starts (optional prep)
 
-Permission prompts cost minutes under a clock. Before a timed session, have the toolchain installed and pre-approve the stack's read-only and build commands in the tool's permission settings (your tool notes say where, and what else speeds up a timed session).
+Permission prompts cost minutes under a clock. Before a timed session, have the toolchain installed and pre-approve the stack's read-only and build commands in the tool's permission settings (the generated `sprint` skill or your tool notes say where, and what else speeds up a timed session).

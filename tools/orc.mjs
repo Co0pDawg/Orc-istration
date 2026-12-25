@@ -2050,7 +2050,7 @@ export async function main(argv, io = { out: console.log, err: console.error, st
       if (warning) io.err(`WARN ${warning}`);
       io.out(`${tier}: ${reason}`);
       if (tier === 'Light-eligible') {
-        io.out("Light also needs a refuter ACCEPT after mutation checks, with the repo's test conventions as its checklist (rulebook conditions 2 and 3; not computable here).");
+        io.out("Light also needs a refuter ACCEPT after mutation checks, with the repo's test conventions as its checklist (orchestration/wrap-up.md step 3; not computable here).");
       }
       if (tier === 'Small-eligible') io.out('Small also needs a refuter ACCEPT after mutation checks and no money, security or data-schema change that the paths do not show (not computable here).');
       io.err(`next: ${TIER_NEXT[tier]}`);

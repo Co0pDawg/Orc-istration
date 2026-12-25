@@ -7,6 +7,7 @@ import { orcHome, configFile, loadConfig, routeChain, boardDefault } from './con
 import { dispatchPlan, resolveExecutable, unavailable, binEnv, killTree } from './dispatch.mjs';
 import { TIERS } from './models.mjs';
 import { checkCostLog } from './costlog.mjs';
+import { dispatchTable } from './stats.mjs';
 import { loadManifest } from './manifest.mjs';
 import { readSettings, ANTIGRAVITY_GUARD_KEY, antigravityGuardScript } from './hooks.mjs';
 import { KIT_PROCEDURES } from './sprintkit.mjs';
@@ -285,21 +286,32 @@ export async function runDoctor({ repo, home, json, io, env = process.env, timeo
   // added since. The folder also holds handoff notes, so a file counts only when it is headed as a cost log or holds the
   // per-dispatch table.
   const logs = path.join(orcHome(env), 'log');
-  if (fs.existsSync(logs)) {
-    await guarded('costlog', undefined, async () => {
-      const day = new Date();
-      day.setDate(day.getDate() - COST_LOG_DAYS);
-      const since = [day.getFullYear(), day.getMonth() + 1, day.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
-      const failing = fs.readdirSync(logs)
-        .filter((f) => /^\d{4}-\d{2}-\d{2}-.*\.md$/.test(f) && f.slice(0, 10) >= since)
-        .sort().reverse()
-        .filter((f) => {
+await guarded('costlog', undefined, async () => {
+    const day = new Date();
+    day.setDate(day.getDate() - COST_LOG_DAYS);
+    const since = [day.getFullYear(), day.getMonth() + 1, day.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+    let names = [];
+    try {
+      names = fs.readdirSync(logs);
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e;
+    }
+    const unread = [];
+    const failing = names
+      .filter((f) => /^\d{4}-\d{2}-\d{2}-.*\.md$/.test(f) && f.slice(0, 10) >= since)
+      .sort().reverse()
+      .filter((f) => {
+        try {
           const text = readText(path.join(logs, f));
-          return (/^# Cost log\b/.test(text) || /^\|\s*#\s*\|\s*Agent\b/m.test(text)) && checkCostLog(text).length;
-        });
+          return (/^# Cost log\b/.test(text) || !dispatchTable(text.split(/\r?\n/)).next().done) && checkCostLog(text).length;
+        } catch (e) {
+          unread.push(`${f} (${message(e)})`);
+          return false;
+        }
+      });
+    if (unread.length) add('WARN', 'costlog', `cannot read ${unread.join(', ')}`);
       if (failing.length) add('WARN', 'costlog', `${failing.length} cost log(s) in ${logs} from the last ${COST_LOG_DAYS} days fail \`costlog check <file>\`: ${failing.join(', ')}`);
-    });
-  }
+  });
 
   // Retired board.local.md: warn whenever the file still exists in <home>/.claude/, even without config.json.
   const retiredBoard = path.join(home, '.claude', 'board.local.md');

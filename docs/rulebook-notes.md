@@ -2,7 +2,9 @@
 
 Reference material moved out of the rulebook (`core/AGENTS.md`) to keep it under Antigravity's 24,000-byte rules cap. Each
 entry is the incident behind a rule, under the rule it explains, reworded without ticket numbers or product detail. The
-rules themselves live in the core rulebook (`core/AGENTS.md`) and the optional profile (`profiles/dotnet-azure-devops.md`).
+rules themselves live in the core rulebook (`core/AGENTS.md`), the procedures it points to (`orchestration/brief.md`,
+`orchestration/wrap-up.md`), the shared review rules (`review/shared-rules.md`) and the optional profile
+(`profiles/dotnet-azure-devops.md`).
 
 ## Marching orders
 - Board line, full `cards/<id>` path: on one ticket a builder looked the card up wrong, reported it missing and skipped every board write. [1 incident]

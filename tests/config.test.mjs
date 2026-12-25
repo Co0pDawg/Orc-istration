@@ -1321,17 +1321,21 @@ test('doctor names the recent cost logs that costlog check fails, and no other f
   const write = (name, text) => fs.writeFileSync(path.join(log, name), text);
   write(`${day(0)}-good.md`, good);
   write(`${day(0)}-task-handoff.md`, '# Handoff\n\nTODO\n');
-  write(`${day(0)}-task.report.json`, '{}');
+  write(`${day(0)}-task.report.json`, '# Cost log: not Markdown\n');
   write(`${day(8)}-old.md`, '# Cost log: old\n');
   write('TEMPLATE.md', '# Cost log: <date>\n');
   assert.deepEqual(costlogs(), []);
   write(`${day(7)}-edge.md`, '# Cost log: edge\n');
   write(`${day(1)}-draft.md`, good.replace('# Cost log: a', '# Cost log draft: a').replace('12%', 'TODO'));
-  write(`${day(2)}-other-heading.md`, good.replace('# Cost log: a', '# A task').replace('12%', 'TODO'));
+  write(`${day(2)}-other-heading.md`, good.replace('# Cost log: a', '# A task').replace('12%', 'TODO').replace('| # | Agent | Model |', '| # | Model | Agent |'));
   const lines = costlogs();
   assert.equal(lines.length, 1);
   assert.match(lines[0], /^WARN costlog: 3 cost log\(s\) in /);
   assert.ok(lines[0].endsWith(`: ${day(1)}-draft.md, ${day(2)}-other-heading.md, ${day(7)}-edge.md`), lines[0]);
+  fs.mkdirSync(path.join(log, `${day(0)}-unreadable.md`));
+  const both = costlogs();
+  assert.match(both[0], /^WARN costlog: cannot read .*-unreadable\.md \(/, 'one unreadable file is named');
+  assert.deepEqual(both.slice(1), lines, 'and the others are still checked');
 });
 
 test('doctor checks each active tool, the routing table and the board; FAIL exits 1; --json is one object', async () => {

@@ -149,7 +149,7 @@ Pick the tier by `orchestration/wrap-up.md` step 3 (`node <checkout>/tools/orc.m
 ## Step 13 - Resolve findings
 
 - Issues and warnings: resolve only the ones the report lists as `issue:` or `warning:` after verification; never one under **Refuted by verification**. They are what the plan and Step 5 missed. When `code-simplifier` ran, take its findings even at suggestion level when the change is clean and low risk.
-- Fixes go through Step 10 (marching orders, builder, refuter, commit and push), naming the fixed findings in the commit message. Nits follow the rulebook: inline only when cheap and in a file already in the diff.
+- Fixes go through Step 10 (marching orders, builder, refuter, commit and push), naming the fixed findings in the commit message. Nits follow `orchestration/wrap-up.md` step 3: inline only when cheap and in a file already in the diff.
 - A fix this workflow applies on its own, without asking, is logged in the review run log with the `(agent)` verdict source (`(developer)` is for a verdict the developer gave); Step 16 lists those fixes for the developer to confirm.
 - Ask the developer only when a finding needs a real decision: a fix that changes intended behavior, contradicts Step 6 or Step 9, or trades off two reasonable approaches.
 - A rejected finding (false positive, or not worth fixing) is named in the summary, never dropped silently.

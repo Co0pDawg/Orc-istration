@@ -66,6 +66,7 @@ Spec → builder → refuter → orchestrator reads the diff.
 - An agent late or silent for ~10 min: read its output and logs on disk. It may be waiting on a permission prompt: tell the user which command, and resume the agent once answered. Silence never proves an agent stopped: prove it before another writer enters its tree. Retry a dispatch that failed to run only once its cause changed; the same failure twice goes to the user.
 
 ### Specs and bugs
+- Before writing a spec, read "Points a spec settles" in `orchestration/brief.md` (cross-cutting rules, live-app runs, allow-list `.gitignore`, agent definitions).
 - Before speccing work in a repo, fetch, compare the checkout with its remote, and check whether the docs the spec references changed format.
 - Before switching a branch or resetting a checkout another session may use, check the board for a session in that repo today, and work in a separate worktree, so you never switch a branch under its uncommitted edit.
 - A scrub or redaction spec covers every tracked file, fixtures and sample output included; a named list is examples only.
