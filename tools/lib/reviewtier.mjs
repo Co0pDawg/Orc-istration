@@ -1,5 +1,5 @@
-// Pre-PR review tier from the changed paths and, for Small, the size of the diff. The rule lives in core/AGENTS.md "Pre-PR review tiers", condition 1
-// ("diff is tests/docs only"); keep this table in step with it. Conditions 2 and 3 need a refuter and cannot be computed.
+// Pre-PR review tier from the changed paths and, for Small, the size of the diff. The rule lives in orchestration/wrap-up.md step 3, Light's first
+// condition ("the diff is tests and docs only"); keep this table in step with it. Conditions 2 and 3 need a refuter and cannot be computed.
 import { spawnSync } from 'node:child_process';
 import { checkSensitive, numstat, numstatRows, score } from './prsize.mjs';
 

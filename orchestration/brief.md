@@ -19,6 +19,13 @@ The template is the numbered "Marching orders" list in the rulebook (`core/AGENT
 
 6. When a report asks a question (a builder's `STATUS: QUESTION`, or a debugger's `QUESTION:` line other than `none`): answer it yourself when the answer follows from the spec, the ticket or the user's decisions; otherwise ask the user first. Resume the same agent with the answer, as the tool notes say, so it keeps the work in its context. A headless `orc dispatch` run cannot be resumed (Routed dispatch below). An answer that changes the scope is a new spec, not a resume. A QUESTION round is not a REWORK round.
 
+## Points a spec settles
+
+- State a cross-cutting rule or interface in one spec; the others reference it.
+- Live-app verification gets its own builder, worktree and DB copy, so it never shares build output with a code builder. At most 2 apps on a shared dev DB. A setup-timeout failure gets 1 rerun, and both results are reported.
+- A spec that adds a top-level path in a repo whose `.gitignore` is an allow-list names the ignore entry, and tests that read `git ls-files` run on intent-added (`git add -N`) files.
+- Live-test new or changed agent definitions from a fresh session whose project has no agents of the same names: a project's own agents shadow user-level ones.
+
 ## Lite mode
 
 The line `Orc orchestration: lite` in the developer's rulebook also applies when no workflow is running: builders run on the Mid tier and one refuter covers the whole diff after the last task. A change in an extra-scrutiny area the repo's rules name (payment, security, tenant data) runs full.

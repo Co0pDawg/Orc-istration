@@ -230,7 +230,7 @@ const artifactRefused = (board, toolId) => toolId !== 'claude-code' && isArtifac
 // The Board line that install adds, so status compares against the same text.
 function boardNotes({ board, boardRepo }, toolId) {
   if (!board) return [];
-  if (toolId === 'claude-code' && isArtifactBoard(board)) return [`- **Board:** this machine's board address is \`${board}\` (artifact backend: write it with ArtifactData, as the tool notes say).`];
+  if (toolId === 'claude-code' && isArtifactBoard(board)) return [`- **Board:** this machine's board address is \`${board}\` (artifact backend: write it with ArtifactData, as the \`board\` skill says).`];
   const cli = `${boardRepo.replace(/\\/g, '/')}/local/board.js`;
   const port = /^https?:\/\/(?:localhost|127\.0\.0\.1):(\d+)/.exec(board)?.[1];
   const portNote = port ? ` (set \`ORC_BOARD_PORT=${port}\`)` : '';

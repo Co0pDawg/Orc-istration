@@ -31,6 +31,10 @@ Details per tool: [Supported Tools](https://github.com/Co0pDawg/Orc-istration/wi
 - The artifact board backend can be written only from Claude Code; other tools use the local board.
 - The setup assumes Windows with PowerShell 7 and Git Bash; the worklog hooks need porting for macOS or Linux.
 
+## Models in Claude Code
+
+Each installed role names its tier alias (`model: opus`), which wins over `CLAUDE_CODE_SUBAGENT_MODEL`. When `settings.json` sets that variable and `CLAUDE_CODE_SUBAGENT_EFFORT` (the example settings do; `install` does not add them), a bare Agent call or an agent definition with no model runs on that model; otherwise it inherits the session model. Agents marked `model: inherit` follow the session, and built-in Explore and Plan keep their own model. The example settings also pin what each alias resolves to (`ANTHROPIC_DEFAULT_OPUS_MODEL`, `_SONNET_`, `_HAIKU_`), so review those pins when a model is released or retired.
+
 ## Enforcement in Claude Code
 
 A rule a tool can hold should not rely on the model reading it. In Claude Code, three layers do that:

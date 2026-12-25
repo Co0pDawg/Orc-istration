@@ -94,7 +94,7 @@ A rule stays because its evidence holds, not because it is written down. On a mo
 - A new entry records its date and evidence count; older entries carry a date only where one was known.
 
 ## Examples and rationale moved later (original wording, by rule)
-A reason the rulebook carries again is dropped from this list (its board, inline-work, batching, handoff, live-app and data-precondition reasons are back in `core/AGENTS.md`).
+A reason the rulebook carries again is dropped from this list (its inline-work, batching and data-precondition reasons are back in `core/AGENTS.md`, the live-app one in `orchestration/brief.md`).
 - Data precondition, examples of the rows to name: (which senders populate a customer-id column, which users have two locations).
 - Never `dotnet test` a solution with a UI project: AcmeApp's UI-test project waits on an app forever.
 - Cross-cutting rule, example: "a missing weight reads as 0".
