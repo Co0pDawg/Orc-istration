@@ -64,6 +64,8 @@ The builder keeps web fetch and search for the docs its orders name: in Claude C
 
 Seven more roles (`review-*`) make up the [review panel](review-panel.md) the Full review tier runs, and the Small tier runs in part. Every read-only role (`scout`, `researcher`, `refuter`, `review-*`) names its sandbox in its prompt: what its orders put in scope, read-only, plus its scratch path (and, for `refuter`, a throwaway mutation worktree and board progress). It must not read credentials or secrets, and reports a blocked command as `BLOCKED` instead of routing around it.
 
+The `builder` and `debugger` may edit, so their rule differs: they must not read or use a credential their orders do not name (a command may still load its own sign-in or the project's local config), and they stop and report a blocked command (`BLOCKED` from the builder, `QUESTION` from the debugger). Their reports carry a `SIDE EFFECTS` line for what a diff cannot show, such as a file deleted outside the worktree, a database change or a credential used.
+
 ### The marching orders
 
 Every dispatch carries the same eleven items, in order (scouts and researchers stop at 8):

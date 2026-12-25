@@ -19,6 +19,7 @@ rules themselves live in the core rulebook (`core/AGENTS.md`), the procedures it
 - After stopping a builder: on one feature the pause report said the database was untouched; the builder had already upgraded it and left a half-applied mutation. [1 incident]
 - Inline accept of a small rework: on the review-panel port (2026-11-16) the tooling refuter's must-fixes were two missing tests and one path guard. The orchestrator reran the tests after the last edit and both surviving mutants (now red) instead of a second refuter, which saved about 175k tokens.
 
+- Credential rule and `SIDE EFFECTS` line for the builder and debugger: the read-only roles had the credential rule and the two roles that can edit did not. Support is outside evidence, not an incident here: in a [LangChain study](https://www.langchain.com/blog/how-current-models-misbehave) (2026-12-23, small samples, planted temptations) a stop line that mentioned credentials ended one model's use of a teammate's token, a generic stop line did not change two others, and a pointed follow-up question corrected almost all false reports against about a third for an open one. A named report line is our inference from that last result. Added 2026-12-25. [0 incidents]
 - Reproduce before fixing, and stop on fixes to fixes: the refuter role already assumed builders reproduce must-fixes, but the builder role never said so. On three tasks the loop went to a third round; on one of them the round-3 refuter found a regression the fix round itself had introduced, and one path-handling bug took three passes to close. [3 incidents]
 
 ## Test runs (learned 2026-09-14 — ~3 h of a 7 h review-fix loop was re-running suites)
@@ -97,10 +98,10 @@ rules themselves live in the core rulebook (`core/AGENTS.md`), the procedures it
 
 ## Re-testing rules
 A rule stays because its evidence holds, not because it is written down. On a model change in `models.json`, or every 10 cost logs, whichever comes first:
-- List the rules whose evidence is a single incident (the entries tagged `[1 incident]` or `[1 run]` above, and any untagged entry that names one occasion).
+- List the rules whose evidence is a single incident or none (the entries tagged `[0 incidents]`, `[1 incident]` or `[1 run]` above, and any untagged entry that names one occasion).
 - Re-test each with the rule removed, on the current models. A review rule (a lane, a review role, the explorer contract or the shared rules) is re-tested against the regression corpus (`review/corpus.md`): run the case the rule guards. The corpus holds review-panel cases only, so an orchestration rule (briefs, the build loop, the board, the workflows) is re-tested against the cost logs instead: read the Loop signal and Escaped defects lines of the logs written while it was out.
 - Keep the rule when the failure comes back; drop it, or move it to the examples below, when it does not. Note the date and result on the entry.
-- Tags give the evidence count the entry already states: `[1 incident]`, `[1 run]`, `[n runs]`, `[n PRs]`. An entry with no stated count carries no tag.
+- Tags give the evidence count the entry already states: `[0 incidents]` (outside evidence only), `[1 incident]`, `[1 run]`, `[n runs]`, `[n PRs]`. An entry with no stated count carries no tag.
 - A new entry records its date and evidence count; older entries carry a date only where one was known.
 
 ## Examples and rationale moved later (original wording, by rule)

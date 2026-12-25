@@ -580,8 +580,8 @@ test('both example files wire the guard on PreToolUse for Bash and PowerShell; s
     assert.strictEqual(typeof example.env?.[key], 'string', `settings.example.json sets env.${key}`);
     assert.ok(example.env[key].length > 0, `settings.example.json env.${key} is non-empty`);
   }
-  const secrets = ['Read(.env)', 'Read(.env.*)', 'Read(**/.credentials.json)', 'Read(~/.claude/.credentials.json)'];
-  assert.deepEqual(example.permissions.deny.slice(0, 4), secrets);
+  const secrets = ['Read(.env)', 'Read(.env.*)', 'Read(**/.credentials.json)', 'Read(~/.claude/.credentials.json)', 'Read(~/.ssh/**)', 'Read(~/.aws/**)', 'Read(~/.git-credentials)'];
+  assert.deepEqual(example.permissions.deny.slice(0, secrets.length), secrets);
   // A merge outside `orc automerge` reaches the owner by any of gh's forms, and --admin never runs. Claude Code matches
   // a rule against the whole command, `*` standing for any text.
   const hits = (rules, shell, cmd) => rules.some((r) => {

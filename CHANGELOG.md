@@ -13,6 +13,8 @@ Versions follow [Semantic Versioning](https://semver.org/): while the version is
 
 ### Fixed
 
+- The `builder` and `debugger` roles lacked the credential rule the read-only roles have. They now must not read or use a credential their orders do not name, and they report a block instead of routing around it. Their reports gain a `SIDE EFFECTS` line for what a diff cannot show, and the debugger's also gain `CHANGED` and `UNTRUSTED`.
+- The Claude Code example settings also deny reads of `~/.ssh`, `~/.aws` and `~/.git-credentials`. Copy the `permissions` block by hand to use it.
 - `models.json` named `gemini-3-pro-preview`, which Google shut down; Gemini CLI's High tier is now `gemini-3.1-pro-preview`. OpenCode's tiers move to Sonnet 5.6.
 - `dispatch` did not pass the tier's effort to a headless Claude Code run; it now adds `--effort`. A models file that sets a Claude Code tier to `ultra`, which `claude` does not take, is refused.
 - On Claude Code, `scout` and `researcher` start as subagents without the user and project CLAUDE.md files (`omitClaudeMd`, Claude Code 2.1.271 or later), so a lookup no longer loads the whole orchestrator rulebook. Put a project rule the lookup needs in the brief. `scout` now carries the untrusted-content rule itself.
