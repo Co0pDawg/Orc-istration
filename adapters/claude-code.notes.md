@@ -11,4 +11,4 @@
 - **Pull request footer:** `🤖 Generated with [Claude Code](https://claude.com/claude-code) and built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) 🧌`. Commit messages keep only their Co-Authored-By line.
 - **Cost log:** run `costlog` in the session that ran the task: it reads the usage from that session's transcript. You cannot see the status line, so never write `not read`.
 - **Mockups:** publish a UI mockup for approval as a private artifact.
-- **Windows shell:** write a file that holds backticks, mixed quotes or `$(...)` with the Write or Edit tool, never a Bash heredoc or `sed`, and check a body file is non-empty before `gh pr create|edit --body-file`.
+- **Windows shell:** write a file that holds backticks, mixed quotes or `$(...)` with the Write or Edit tool, never a Bash heredoc or `sed` (only an agent with no Write tool uses the quoted redirect its role gives for its scratch report), and check a body file is non-empty before `gh pr create|edit --body-file`.

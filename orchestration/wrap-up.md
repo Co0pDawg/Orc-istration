@@ -6,7 +6,7 @@ How the orchestrator finishes an orchestrated task: full test projects once, the
 
 Show this as a visible checklist and tick each step as it finishes.
 
-1. **Full tests.** Run each full test project once, by project name, one at a time, in the background. Run them while a refuter does its static pass if one is still running. A green run older than the last edit does not count.
+1. **Full tests.** Run each full test project once, by project name, one at a time, in the background, while no agent is running tests or mutations: a refuter still at work reruns tests too, so wait for its report. A green run older than the last edit does not count.
 2. **Diff read.** Read the whole final diff yourself against the base branch. Confirm any defect an agent reported by reading the code or reproducing it, and say which. Code the orchestrator wrote itself after the last refuter verdict (more than the inline nit fixes step 3 and the rulebook allow) has had no review: gate it and send a refuter (or run the review panel over it) before it is committed; twice, inline orchestrator code that skipped this failed in the user's hands.
 3. **Review tier.** Run `review-tier --base origin/<base>` in the repo.
    - **Light** only when all three hold: the diff is tests and docs only (attribute-only hook edits, such as `data-testid`, count); the refuter gave ACCEPT after mutation checks; the refuter's brief used the repo's test conventions as its checklist. Then run a docs and comment review only, plus your own full diff read.

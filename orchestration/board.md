@@ -32,4 +32,4 @@ Each refuter round writes one card `progress` line that begins `verdict ACCEPT` 
 
 ## Refuters, scouts and researchers
 
-Where the tool notes say these roles cannot write the board, give a refuter's brief `BOARD: none`, and after it reports, write its stage, `note`, `tokens` and verdict line yourself. Builders and debuggers write their own card's `progress`, `note` and named stage. A routed headless builder may not reach the board: its brief then says `BOARD: none` and you write for it (Routed dispatch in `orchestration/brief.md`). Agents never write the session doc.
+Where the tool notes say these roles cannot write the board, give a refuter's brief `BOARD: none`, and after it reports, write its stage, `note`, `tokens` and verdict line yourself. Builders write their own card's `progress`, `note` and named stage. The debugger's role holds no board steps: give its brief `BOARD: none` too and write its card yourself. A routed headless builder may not reach the board: its brief then says `BOARD: none` and you write for it (Routed dispatch in `orchestration/brief.md`). Agents never write the session doc.

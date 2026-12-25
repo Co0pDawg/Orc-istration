@@ -2032,7 +2032,7 @@ test('review-tier: prompts count as product; uncommitted changes warn', async ()
   }
   // Every tracked file in the prompt folders counts as product, not only the samples above.
   // The routine procedures and the sprint assets the generated skills point at are product too.
-  const procs = ['orchestration/board.md', 'orchestration/brief.md', 'orchestration/wrap-up.md', 'orchestration/sprint.md', 'orchestration/standards.md'];
+  const procs = ['orchestration/board.md', 'orchestration/brief.md', 'orchestration/wrap-up.md', 'orchestration/sprint.md', 'orchestration/standards.md', 'orchestration/README.md', 'orchestration/change-report.md', 'orchestration/queue.md', 'orchestration/bench.md', 'orchestration/log/TEMPLATE.md'];
   const tracked = spawnSync('git', ['ls-files', 'review', 'workflows', 'adapters/claude-code', 'orchestration/sprint', 'core', ...procs], { cwd: REPO, encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
   for (const dir of ['review/', 'workflows/', 'adapters/claude-code/', 'orchestration/sprint/', 'core/procedures.mjs', ...procs]) assert.ok(tracked.some((p) => p.startsWith(dir)), `tracked files under ${dir}`);
   for (const p of tracked) assert.equal(classify([p]).tier, 'Full', p);

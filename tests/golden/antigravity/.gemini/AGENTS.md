@@ -62,7 +62,7 @@ Spec → builder → refuter → orchestrator reads the diff.
 
 ### Test runs
 - **Go easy on the CPU**, the user works on this machine: one heavy process at a time across all agents (suite, mutation run, simulation, build), workers on at most a quarter of the cores, low priority (`nice -n 19`).
-- Builders run filtered tests only; refuters rerun only targeted tests (`--no-build`) and mutation tests (built in their throwaway worktree). The orchestrator runs each full test project once at the end, by project name, in the background.
+- Builders run filtered tests only; refuters rerun only targeted tests (`--no-build`) and mutation tests (built in their throwaway worktree). The orchestrator runs each full test project once at the end, by project name, in the background, while no agent runs tests or mutations.
 - An agent late or silent for ~10 min: read its output and logs on disk. It may be waiting on a permission prompt: tell the user which command, and resume the agent once answered. Silence never proves an agent stopped: prove it before another writer enters its tree. Retry a dispatch that failed to run only once its cause changed; the same failure twice goes to the user.
 
 ### Specs and bugs

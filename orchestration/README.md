@@ -70,12 +70,9 @@ Run a review every 10 records or so (the same cadence as re-testing single-incid
 8. **Spec misses by category** (wrong precedent, missing test guidance, contradicting rules across specs, wrong cwd or worktree, CRLF or tooling, intent the spec dropped). Which one is recurring? That is the next marching-orders line.
 9. **Wastes.** List every `waste` row and its cause. Any cause that appears in two reviews gets a rule.
 10. **Open anomalies.** Read the `open` lines of the anomaly log (below). Promote each one that has met its row's threshold, drop each one that is stale, and set the status on both.
+11. **Which agent type is most often `marginal`?** Read the Value column per type; the worst is the candidate for a cheaper model or for inlining. Did refuters find defects the orchestrator's own diff read did not, and did a scout fan-out beat one researcher?
 
 Write the answers as a dated section under **First review** and log which questions produced a change.
-
-## Reviewing the data
-
-After roughly five records, read the `Value` column per agent type and the Spec misses across records. Questions to answer: which agent type is most often `marginal` (candidate for a cheaper model or for inlining); whether refuters find defects the orchestrator's own diff read did not; whether scout fan-out beats one researcher; and whether builder cost is dominated by verification (Playwright runs) rather than the edit.
 
 ## Anomaly log
 
