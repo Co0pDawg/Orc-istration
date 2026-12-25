@@ -7,7 +7,8 @@
 - **Ask:** a several-picks question to the user is one multiSelect `AskUserQuestion`.
 - **Automation:** Ultracode and Workflow are the multi-agent automation features that stay off unless asked.
 - **Hooks:** the guard denies a commit or push to a protected branch, `git stash` in a linked worktree and writing git verbs from read-only roles, and asks before a force-push or `git add -A` (`docs/git-guard.md`).
-- **Enforcement:** the example settings deny credential reads and `gh pr merge --admin`, and prompt the owner for any other `gh` merge (even in bypass mode; an unattended run is refused). Bash rules match command text only, so a rule about a target the command does not name, such as a non-local database, stays a written rule.
+- **Enforcement:** a rule a deny rule or hook can hold goes there, not into prose; the example settings deny credential reads and `gh pr merge --admin`, and prompt the owner for any other `gh` merge (even in bypass mode; an unattended run is refused). Bash rules match command text only, so a rule about a target the command does not name, such as a non-local database, stays a written rule.
+- **Review commands:** `/pre-pr-review` runs the review panel, `/review-verdict` records verdicts, `/calibration-report` reports calibration.
 - **Pull request footer:** `🤖 Generated with [Claude Code](https://claude.com/claude-code) and built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) 🧌`. Commit messages keep only their Co-Authored-By line.
 - **Cost log:** run `costlog` in the session that ran the task: it reads the usage from that session's transcript. You cannot see the status line, so never write `not read`.
 - **Mockups:** publish a UI mockup for approval as a private artifact.

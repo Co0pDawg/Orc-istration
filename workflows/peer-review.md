@@ -30,7 +30,7 @@ Review someone else's PR with effort scaled to its size and risk, fix what the r
    3. Try `git merge --no-commit --no-ff origin/<target>`. On conflicts, resolve them and commit the merge first; on a clean merge, `git merge --abort`.
 3. **Score.** From the main checkout (worktrees share refs, and the author's branch may predate any repo-local copy): `node <checkout>/tools/orc.mjs pr-size --base origin/<target> --head origin/<source> --sensitive '<regex>'`, where `<regex>` is the `Sensitive paths:` line of the repo's review rules, read as a JavaScript regular expression, case-insensitive (POSIX classes such as `[[:upper:]]` are not supported; omit `--sensitive` when there is none). It prints `product=<n> tests=<n> docs=<n> score=<n> size_tier=<S|M|L|XL>`, then one `risk: <path>` line per sensitive product path. Apply the risk bump, then state the tier and reason in one line, e.g. `Tier L: score 521, no risk hits`.
 4. **Review** at that tier. Every dispatch gets the PR intent from step 1.
-5. **Fix** every confirmed issue and warning, each with the test that proves it. Suggestions and nits follow the rulebook's nit rule. A finding that changes behavior the author chose deliberately is not fixed: it becomes a question in the comment.
+5. **Fix** every confirmed issue and warning, each with the test that proves it. Suggestions and nits follow the nit rule in `orchestration/wrap-up.md` step 3 (fix inline only when cheap and in a file already in the diff, else log `not-actioned`). A finding that changes behavior the author chose deliberately is not fixed: it becomes a question in the comment.
 6. **Verify.**
    1. `Build`.
    2. Each touched `Test, full` project once, at the end, in the background.

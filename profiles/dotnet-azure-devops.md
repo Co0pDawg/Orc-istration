@@ -59,7 +59,7 @@ Incidents behind these rules: `docs/rulebook-notes.md`.
 - A spec for a feature that closes or blocks on other actions lists every path that changes the record and says for each whether the customer is told.
 - A refuter's database probe runs every mutating action inside a transaction it rolls back, and reads the row's state before acting on it.
 - A change to an agent definition cannot be tested from the session that made it, and a headless run cannot approve board writes. Test it in a new session, or paste the new rule into the brief and say the definition file itself is unproven.
-- A spec that relies on a hook confirms in the tool's hooks docs where the output goes before design (see the tool notes).
+- A spec that relies on a hook confirms in the tool's hooks docs where the output goes before design (in Claude Code, SubagentStop output goes to the finishing agent, not the orchestrator).
 - A UI feature gets a mockup on a Design-canvas artifact, approved by the user, before any builder is dispatched. Each artboard has light/dark and state tweaks, and the builder's spec names the approved artboards as the visual spec.
 - A spec for a shared or public login lists every path that can reach that login from outside its own organization: attach by email, set a password, rename.
 - Before offering a sentinel value as an option, grep what reads the column.

@@ -119,6 +119,8 @@ test('brief new follows the core/AGENTS.md list, also after the list changes', a
   const scout = await run(['brief', 'new', '--role', 'scout']);
   assert.ok(!scout.out.includes('Intent') && !scout.out.includes('Data precondition') && !scout.out.includes('BOARD:'), 'items 9 to 11 only for writers');
   const refuter = await run(['brief', 'new', '--role', 'refuter']);
+  assert.match(refuter.out, /^   BOARD: <board address> card /m);
+  assert.match((await run(['brief', 'new', '--role', 'debugger'])).out, /^   BOARD: none$/m, 'the debugger writes no card');
   assert.match(refuter.out, /^9\. \*\*Intent\*\* \(refuters; builders and debuggers write `n\/a`\)/m);
   assert.match(refuter.out, /^9\. .*\n {3}<fill in>$/m);
   assert.match(refuter.out, /^10\. \*\*Data precondition\*\*/m);

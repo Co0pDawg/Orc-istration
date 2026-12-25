@@ -282,7 +282,8 @@ export async function runDoctor({ repo, home, json, io, env = process.env, timeo
   }
 
   // Cost logs of the last week that `costlog check` would fail. Older ones are left alone, because most predate a check
-  // added since. The folder also holds handoff notes, so only a file headed as a cost log counts.
+  // added since. The folder also holds handoff notes, so a file counts only when it is headed as a cost log or holds the
+  // per-dispatch table.
   const logs = path.join(orcHome(env), 'log');
   if (fs.existsSync(logs)) {
     await guarded('costlog', undefined, async () => {
@@ -294,10 +295,9 @@ export async function runDoctor({ repo, home, json, io, env = process.env, timeo
         .sort().reverse()
         .filter((f) => {
           const text = readText(path.join(logs, f));
-          return /^# Cost log\b/.test(text) && checkCostLog(text).length;
+          return (/^# Cost log\b/.test(text) || /^\|\s*#\s*\|\s*Agent\b/m.test(text)) && checkCostLog(text).length;
         });
-      const more = failing.length > 10 ? ` and ${failing.length - 10} more` : '';
-      if (failing.length) add('WARN', 'costlog', `${failing.length} cost log(s) in ${logs} from the last ${COST_LOG_DAYS} days fail \`costlog check <file>\`: ${failing.slice(0, 10).join(', ')}${more}`);
+      if (failing.length) add('WARN', 'costlog', `${failing.length} cost log(s) in ${logs} from the last ${COST_LOG_DAYS} days fail \`costlog check <file>\`: ${failing.join(', ')}`);
     });
   }
 

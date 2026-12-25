@@ -1326,13 +1326,12 @@ test('doctor names the recent cost logs that costlog check fails, and no other f
   write('TEMPLATE.md', '# Cost log: <date>\n');
   assert.deepEqual(costlogs(), []);
   write(`${day(7)}-edge.md`, '# Cost log: edge\n');
-  write(`${day(1)}-draft.md`, good.replace('12%', 'TODO'));
+  write(`${day(1)}-draft.md`, good.replace('# Cost log: a', '# Cost log draft: a').replace('12%', 'TODO'));
+  write(`${day(2)}-other-heading.md`, good.replace('# Cost log: a', '# A task').replace('12%', 'TODO'));
   const lines = costlogs();
   assert.equal(lines.length, 1);
-  assert.match(lines[0], /^WARN costlog: 2 cost log\(s\) in /);
-  assert.ok(lines[0].endsWith(`: ${day(1)}-draft.md, ${day(7)}-edge.md`), lines[0]);
-  for (let i = 0; i < 10; i++) write(`${day(2)}-n${i}.md`, '# Cost log: n\n');
-  assert.match(costlogs()[0], /^WARN costlog: 12 cost log.* and 2 more$/);
+  assert.match(lines[0], /^WARN costlog: 3 cost log\(s\) in /);
+  assert.ok(lines[0].endsWith(`: ${day(1)}-draft.md, ${day(2)}-other-heading.md, ${day(7)}-edge.md`), lines[0]);
 });
 
 test('doctor checks each active tool, the routing table and the board; FAIL exits 1; --json is one object', async () => {
