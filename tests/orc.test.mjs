@@ -78,7 +78,7 @@ test('roles parse and validate', () => {
       assert.match(r.body, /Sandbox:.*credentials or secrets.*BLOCKED/i, r.name);
     } else {
       assert.match(r.body, /Never read or use credentials or secrets.*never route around it/i, r.name);
-      assert.match(r.body, /^SIDE EFFECTS: /m, r.name);
+      for (const field of ['CHANGED', 'SIDE EFFECTS', 'UNTRUSTED']) assert.match(r.body, new RegExp(`^${field}: `, 'm'), `${r.name} ${field}`);
     }
   }
 });
