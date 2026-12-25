@@ -146,6 +146,8 @@ For a timeboxed build, such as a live AI-assisted interview exercise, ask for "a
 | refuter | High | Try to prove the diff wrong; rerun tests; mutation-check; flag redundant new tests; ACCEPT or REWORK. Never edits the reviewed tree. |
 | debugger | High | Root cause for a failure that is not obvious. Reproduces first. |
 
+Every role is told to leave credentials alone and to report a block instead of working around it; the builder and debugger, which can edit, also report side effects a diff cannot show ([roles](docs/method.md#the-roster)).
+
 - **[The marching orders](docs/method.md#the-marching-orders):** the same eleven-item brief on every dispatch, from the goal and exact scope to the commands to verify with.
 - **[The board](docs/method.md#the-board):** a live status page with one card per task, in its own repo, [Orc-Dashboard](https://github.com/Co0pDawg/Orc-Dashboard).
 - **[Review panel](docs/review-panel.md):** the Full pre-PR review; a small change with nothing sensitive in it runs three of its checklists (`orc review-tier` says which applies). Read-only explorer agents run checklists over the diff in parallel, and a verifier checks every issue and warning against the code before anyone fixes it. On large diffs (or with `cold`), the PR description is graded against a blind cold read of the diff. Run logs feed `orc calibration`: per-lane precision from the developer's own verdicts (blanket fixes count as agent verdicts) and recall from escaped defects, including those a second reviewer, CI or a live run finds after the panel.
