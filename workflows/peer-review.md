@@ -11,7 +11,7 @@ Review someone else's PR with effort scaled to its size and risk, fix what the r
 | **S** | up to 100 | One `builder` reviews against `review/lanes/code-reviewer.md`, then fixes and builds | the same agent |
 | **M** | up to 400 | The review panel (`<source> <target>`), normal lane selection | one `builder`, filtered tests |
 | **L** | up to 1500 | The review panel, every selected agent staged 3+3; one `refuter` verifies the issue and warning findings before they count. The panel's verifier (finding verification) decides each finding and its verdict is the one logged; the refuter only adds findings it shows were missed or under-rated, and never overturns a verifier verdict | `builder` and `refuter` loop |
-| **XL** | over 1500 | L, plus the `arch` lane forced, plus a live-app run of the PR's How to test in its own worktree (`Run the app`; with `none`, skip it and say so) | the L loop, plus a browser check of the fixed paths when the repo has UI tests (follow its test docs) |
+| **XL** | over 1500 | L, plus the `arch` lane forced, plus a live-app run of the PR's How to test in its own worktree (live-app rule: `orchestration/brief.md`, "Points a spec settles"; `Run the app`; with `none`, skip it and say so) | the L loop, plus a browser check of the fixed paths when the repo has UI tests (follow its test docs) |
 
 **Dispatch:** each `builder` or `refuter` here gets a linted brief (`brief lint --role <role>`, `orchestration/brief.md` step 3) and is dispatched as its `next:` line says: a role that `routing` sends to another tool runs through `orc dispatch`.
 
@@ -30,7 +30,7 @@ Review someone else's PR with effort scaled to its size and risk, fix what the r
    3. Try `git merge --no-commit --no-ff origin/<target>`. On conflicts, resolve them and commit the merge first; on a clean merge, `git merge --abort`.
 3. **Score.** From the main checkout (worktrees share refs, and the author's branch may predate any repo-local copy): `node <checkout>/tools/orc.mjs pr-size --base origin/<target> --head origin/<source> --sensitive '<regex>'`, where `<regex>` is the `Sensitive paths:` line of the repo's review rules, read as a JavaScript regular expression, case-insensitive (POSIX classes such as `[[:upper:]]` are not supported; omit `--sensitive` when there is none). It prints `product=<n> tests=<n> docs=<n> score=<n> size_tier=<S|M|L|XL>`, then one `risk: <path>` line per sensitive product path. Apply the risk bump, then state the tier and reason in one line, e.g. `Tier L: score 521, no risk hits`.
 4. **Review** at that tier. Every dispatch gets the PR intent from step 1.
-5. **Fix** every confirmed issue and warning, each with the test that proves it. Suggestions and nits follow the rulebook's nit rule. A finding that changes behavior the author chose deliberately is not fixed: it becomes a question in the comment.
+5. **Fix** every confirmed issue and warning, each with the test that proves it. Suggestions and nits follow the nit rule in `orchestration/wrap-up.md` step 3 (fix inline only when cheap and in a file already in the diff, else log `not-actioned`). A finding that changes behavior the author chose deliberately is not fixed: it becomes a question in the comment.
 6. **Verify.**
    1. `Build`.
    2. Each touched `Test, full` project once, at the end, in the background.

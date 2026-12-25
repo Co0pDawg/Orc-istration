@@ -1,5 +1,5 @@
-// Pre-PR review tier from the changed paths and, for Small, the size of the diff. The rule lives in core/AGENTS.md "Pre-PR review tiers", condition 1
-// ("diff is tests/docs only"); keep this table in step with it. Conditions 2 and 3 need a refuter and cannot be computed.
+// Pre-PR review tier from the changed paths and, for Small, the size of the diff. The rule lives in orchestration/wrap-up.md step 3, Light's first
+// condition ("the diff is tests and docs only"); keep this table in step with it. Conditions 2 and 3 need a refuter and cannot be computed.
 import { spawnSync } from 'node:child_process';
 import { checkSensitive, numstat, numstatRows, score } from './prsize.mjs';
 
@@ -13,8 +13,8 @@ export const LIGHT_PATTERNS = [
 
 // Prompts are product in this repo and others: rulebooks, roles, agent and command files, tool folders, profiles,
 // the Claude Code plugin (plugins/ and .claude-plugin/), adapter notes and per-tool assets (commands, skills), review
-// panel files, workflows, the standards archive, its setup procedure, the sprint procedure and its assets, and the
-// routine procedures (board, brief, wrap-up) decide behaviour, so they force Full even though most are Markdown.
+// panel files, workflows, the standards archive, the sprint assets and every orchestration procedure decide behaviour, so
+// they force Full even though most are Markdown.
 export const PRODUCT_PATTERNS = [
   /(^|\/)(AGENTS|CLAUDE|GEMINI|SKILL)\.md$/i,
   /(^|\/)[^/]+\.agent\.md$/i,
@@ -24,7 +24,7 @@ export const PRODUCT_PATTERNS = [
   /^standards\//,
   /^review\//,
   /^workflows\//,
-  /^orchestration\/(standards|sprint|board|brief|wrap-up)\.md$/,
+  /^orchestration\/.+\.md$/i,
   /^orchestration\/sprint\//,
 ];
 

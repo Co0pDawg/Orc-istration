@@ -27,24 +27,24 @@ Run the spec-first build loop on the task in `$ARGUMENTS`:
 5. **Do not**: known traps.
 6. **Output format and cap** (default 40 lines).
 7. **Known**: facts already established.
-8. **Scratch path**: `<session scratchpad>/<agent>-<topic>.md` for overflow; the report is the path plus a short summary.
+8. **Scratch path**: `<session scratchpad>/<agent>-<topic>.md` for a report over the cap; the report is then the path plus a short summary.
 9. **Intent** (refuters; builders and debuggers write `n/a`): the ticket brief path or the acceptance criteria verbatim, or `none: <why>`.
 10. **Data precondition** (builders/refuters): the real rows or paths the feature depends on; query them, don't exercise one seeded row. The loop verifies the spec; this line makes the spec verify the requirement.
-11. **Board** (builders/refuters): `BOARD: <board address> card cards/<card id> stage <label>`, so the agent posts its milestones and moves its own stage. Give the full `cards/<id>` path, or the agent may look the card up wrong and skip every board write.
+11. **Board** (builders/refuters): `BOARD: <board address> card cards/<card id> stage <label>`, with the full `cards/<id>` path, so the agent posts its milestones and moves its own stage.
 
-`node tools/orc.mjs brief new|lint` (setup checkout) prints this template and checks a brief.
+`node tools/orc.mjs brief new|lint` prints this template and checks a brief.
 
 ## Build loop
 Spec → builder → refuter → orchestrator reads the diff.
 - REWORK: resume the same builder with the must-fixes, then send a fresh refuter. Scope it to the fix (`orchestration/brief.md`). After 2 rounds, read the diff yourself and decide.
   - When the must-fixes are only tests plus one small guard, you may accept inline instead: rerun the tests after the builder's last edit and every mutant the refuter saw survive, and record that the orchestrator accepted.
-  - Read the evidence for any must-fix the builder says did not reproduce before dropping it; if it does not convince you, re-send the must-fix with your own repro. A builder BLOCKED on a fix to its own earlier fix, or on machinery the spec does not name, gets a new spec, not another round.
-  - Any SPEC VS INTENT entry makes the refuter's verdict REWORK addressed to your spec, not the builder (its MUST-FIX may be none): fix the spec, then re-dispatch. An ACCEPT never stands with one open.
+  - Read the evidence for a must-fix the builder says did not reproduce before dropping it; if it does not convince you, re-send it with your own repro. A builder BLOCKED on a fix to its own earlier fix, or on machinery the spec does not name, gets a new spec, not another round.
+  - Any SPEC VS INTENT entry is a REWORK of your spec, not of the builder: fix the spec, then re-dispatch. An ACCEPT never stands with one open.
 - Read-only agents may run in parallel; each file has one writer at a time. Parallel builders each get their own worktree, split by file ownership; `git apply` the smaller diff onto the main worktree.
 - At most 3 high-tier agents in flight; stage fan-outs 3+3, with the mandatory agent first. After a builder that used >300k tokens, refute inline, use a Mid-tier refuter, or wait.
 - `Orc orchestration: lite` covers this loop too (`orchestration/brief.md`).
 - Fresh evidence only: a green test run older than the last edit doesn't count.
 - Work that runs tests and then commits stays on the high tier, or the brief says to wait for the run, since a Mid-tier builder can hand back mid-run.
-- Batch related fixes into one builder, so large files are read once. Stop agents that drift off their orders.
+- Batch related fixes into one builder, so large files are read once. Stop drifting agents.
 - A task that changed code ends with a change report (`orchestration/change-report.md`).
 - Keep a handoff doc of decisions and progress, so the next session reads it instead of rebuilding context.

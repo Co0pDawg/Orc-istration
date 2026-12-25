@@ -19,6 +19,13 @@ The template is the numbered "Marching orders" list in the rulebook (`core/AGENT
 
 6. When a report asks a question (a builder's `STATUS: QUESTION`, or a debugger's `QUESTION:` line other than `none`): answer it yourself when the answer follows from the spec, the ticket or the user's decisions; otherwise ask the user first. Resume the same agent with the answer, as the tool notes say, so it keeps the work in its context. A headless `orc dispatch` run cannot be resumed (Routed dispatch below). An answer that changes the scope is a new spec, not a resume. A QUESTION round is not a REWORK round.
 
+## Points a spec settles
+
+- State a cross-cutting rule or interface in one spec; the others reference it.
+- Live-app verification gets its own builder, worktree and DB copy, so it never shares build output with a code builder. At most 2 apps on a shared dev DB. A setup-timeout failure gets 1 rerun, and both results are reported.
+- A spec that adds a top-level path in a repo whose `.gitignore` is an allow-list names the ignore entry, and tests that read `git ls-files` run on intent-added (`git add -N`) files.
+- Live-test new or changed agent definitions from a fresh session whose project has no agents of the same names: a project's own agents shadow user-level ones.
+
 ## Lite mode
 
 The line `Orc orchestration: lite` in the developer's rulebook also applies when no workflow is running: builders run on the Mid tier and one refuter covers the whole diff after the last task. A change in an extra-scrutiny area the repo's rules name (payment, security, tenant data) runs full.
@@ -34,7 +41,7 @@ It first proves each must-fix closed, then reviews what changed since `<sha>`, w
 
 ## Routed dispatch
 
-When the lint's `next:` line names `orc dispatch`, the role runs headlessly on another tool. This is the one place the rule is stated; the rulebook, the Claude Code notes and the docs point here. The build loop's rules hold, with these differences:
+When the lint's `next:` line names `orc dispatch`, the role runs headlessly on another tool. This is the one place the rule is stated; the rulebook and the docs point here. The build loop's rules hold, with these differences:
 
 - **Run:** from the brief's `Worktree:` path, because a headless tool works in the folder it starts in, and in the background where the tool can: `node "<setup>/tools/orc.mjs" dispatch --role <role> --brief '<file>' --timeout <seconds>`, with stdout saved to a scratch file outside the repo and stderr to another. Pass no `--tool`, so the routing chain and its fallback apply; override the tier with `--tier low|mid|high`, or the exact model with `--model <slug>`.
 - **Before and after:** a tool that is low on quota (`orc quota`) is skipped like an unavailable one. After a run that stopped on its quota or a denied permission, or could not start, `dispatch` goes on to the next tool by itself: a read-only role always (with a `WARN` naming what it changed, if anything), a writer only when the run left the tree as it was and no process behind. When one of those stops it, the `next:` line says which: for changed files, write a verify-and-finish brief for the same tree; for processes that are or may be alive, prove them gone or not the run's before anything else enters the tree. A timeout, a signal or any other failure is never tried on another tool. Exit 3 means the chain reached Claude Code, where you are running: dispatch the role in-session with the same brief.

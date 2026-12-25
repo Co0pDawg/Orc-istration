@@ -28,7 +28,8 @@ export function briefTemplate(items, role) {
   const out = [];
   forRole(items, role).forEach((item, i) => {
     out.push(`${i + 1}. ${item.text}`);
-    if (/^board\b/i.test(item.label)) out.push('   BOARD: <board address> card cards/<card id> stage <label>');
+    // The debugger's role holds no board steps, so the orchestrator writes its card (orchestration/board.md).
+    if (/^board\b/i.test(item.label)) out.push(role === 'debugger' ? '   BOARD: none' : '   BOARD: <board address> card cards/<card id> stage <label>');
     else if (/^scope\b/i.test(item.label) && WRITER_ROLES.includes(role)) out.push('   <fill in>', '   Worktree: <path> on <branch> @ <HEAD commit>, <why this tree>');
     else out.push(item.refuterOnly && role && role !== 'refuter' ? '   n/a' : '   <fill in>');
   });

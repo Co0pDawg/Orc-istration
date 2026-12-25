@@ -1302,6 +1302,44 @@ test('doctor counts the anomaly lines due for promotion that no closed status en
   assert.match(lines[0], /^WARN anomalies: 10 line\(s\) of .*anomalies\.md are due for promotion or a fix and not closed: 2, 3, 7, 9, 10, 12, 13, 15, 16, 17$/);
 });
 
+test('doctor names the recent cost logs that costlog check fails, and no other file', () => {
+  const data = dataDir({ version: 1 });
+  const log = path.join(data, 'log');
+  fs.mkdirSync(log, { recursive: true });
+  const day = (ago) => {
+    const d = new Date();
+    d.setDate(d.getDate() - ago);
+    return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+  };
+  const costlogs = () => {
+    const r = cli(['doctor', '--home', tempDir('home')], data);
+    assert.equal(r.code, 0, r.out);
+    return r.out.split('\n').filter((l) => / costlog: /.test(l));
+  };
+  const table = '| # | Agent | Model | Purpose | Card | Tokens |\n|---|---|---|---|---|---|\n| 1 | builder | opus | x | - | 1200 |\n';
+  const good = `# Cost log: a\n\n${table}\n- Orchestrator context: 1k → 2k\n- Orchestrator share: 12% of cost\n`;
+  const write = (name, text) => fs.writeFileSync(path.join(log, name), text);
+  write(`${day(0)}-good.md`, good);
+  write(`${day(0)}-task-handoff.md`, '# Handoff\n\nTODO\n');
+  write(`${day(0)}-task.report.json`, '# Cost log: not Markdown\n');
+  write(`${day(8)}-old.md`, '# Cost log: old\n');
+  write(`${day(-1)}-tomorrow.md`, '# Cost log: tomorrow\n');
+  write(`${day(0)}-agents-handoff.md`, '# Handoff\n\n| # | Agent | Note |\n|---|---|---|\n| 1 | builder | TODO |\n');
+  write('TEMPLATE.md', '# Cost log: <date>\n');
+  assert.deepEqual(costlogs(), []);
+  write(`${day(7)}-edge.md`, '# Cost log: edge\n');
+  write(`${day(1)}-draft.md`, good.replace('# Cost log: a', '# Cost log draft: a').replace('12%', 'TODO'));
+  write(`${day(2)}-other-heading.md`, good.replace('# Cost log: a', '# A task').replace('12%', 'TODO').replace('| # | Agent | Model |', '| # | Model | Agent |'));
+  const lines = costlogs();
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /^WARN costlog: 3 cost log\(s\) in /);
+  assert.ok(lines[0].endsWith(`: ${day(1)}-draft.md, ${day(2)}-other-heading.md, ${day(7)}-edge.md`), lines[0]);
+  fs.mkdirSync(path.join(log, `${day(0)}-unreadable.md`));
+  const both = costlogs();
+  assert.match(both[0], /^WARN costlog: cannot read .*-unreadable\.md \(/, 'one unreadable file is named');
+  assert.deepEqual(both.slice(1), lines, 'and the others are still checked');
+});
+
 test('doctor checks each active tool, the routing table and the board; FAIL exits 1; --json is one object', async () => {
   const dir = tempDir('stub');
   const home = tempDir('home');

@@ -317,7 +317,7 @@ export const HELP = {
   },
   doctor: {
     repo: true,
-    summary: 'Check ~/.orc/config.json and models.json, each active tool (install state; for antigravity its hooks.json orc-guard entry; for a tool with a headless recipe also its binary, --version, sign-in and headless models), the routing table, the board, a retired ~/.claude/board.local.md and anomaly-log lines due for promotion, without writing',
+    summary: 'Check ~/.orc/config.json and models.json, each active tool (install state; for antigravity its hooks.json orc-guard entry; for a tool with a headless recipe also its binary, --version, sign-in and headless models), the routing table, the board, a retired ~/.claude/board.local.md, anomaly-log lines due for promotion and cost logs of the last 7 days that fail `costlog check`, without writing',
     synopsis: 'doctor [--home <dir>] [--json]',
     options: {
       '--home <dir>': 'the home folder the tools install into (default your home)',

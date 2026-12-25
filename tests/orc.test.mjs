@@ -1033,7 +1033,7 @@ test('install --board adds the Board line; without it a warning', async () => {
     const inst = await run(['install', '--tool', 'claude-code', '--home', ch, '--apply', '--board', url, ...extra]);
     assert.equal(inst.code, 0, inst.err);
     const rulebook = read(path.join(ch, '.claude', 'CLAUDE.md'));
-    assert.ok(rulebook.includes(`- **Board:** this machine's board address is \`${url}\` (artifact backend: write it with ArtifactData, as the tool notes say).`), rulebook);
+    assert.ok(rulebook.includes(`- **Board:** this machine's board address is \`${url}\` (artifact backend: write it with ArtifactData, as the \`board\` skill says).`), rulebook);
     assert.doesNotMatch(rulebook, /board\.js/);
     const st = await run(['status', '--tool', 'claude-code', '--home', ch]);
     assert.equal(st.code, 0, st.out);

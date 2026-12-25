@@ -26,7 +26,7 @@ const BASE = ['Bash', 'Glob', 'Grep', 'Read', 'Write', 'Edit', 'AskUserQuestion'
 const procedureNotes = {
   board: {
     notes:
-      'On Claude Code, the artifact backend (`claude.ai/artifact/...`) is written with ArtifactData: load it with ToolSearch `select:ArtifactData`. If it is absent, load `select:mcp__claude-artifacts__db_get,mcp__claude-artifacts__db_write`, resolve the address to its UUID slug first (the short id fails), and pass `ifVersion` on every write to an existing doc. Refuters, scouts and researchers have a tools allowlist without MCP tools here, so they cannot write the board: give a refuter\'s brief `BOARD: none`, and after it reports, write its stage, `note` and `tokens` yourself.',
+      'On Claude Code, the artifact backend (`claude.ai/artifact/...`) is written with ArtifactData: load it with ToolSearch `select:ArtifactData`. If it is absent, load `select:mcp__claude-artifacts__db_get,mcp__claude-artifacts__db_write`, resolve the address to its UUID slug first (the short id fails), and pass `ifVersion` on every write to an existing doc. A headless `claude -p` run cannot approve board writes. Refuters, scouts and researchers have a tools allowlist without MCP tools here, so they cannot write the board: give a refuter\'s brief `BOARD: none`, and after it reports, write its stage, `note` and `tokens` yourself.',
   },
   brief: {
     notes:
@@ -66,7 +66,7 @@ const procedureNotes = {
   'pre-pr-review': {
     tools: ['Bash', 'Glob', 'Grep', 'Read', 'Write', 'Edit', 'Agent', 'SendMessage', 'AskUserQuestion'],
     notes:
-      `Dispatch each explorer and the verifier by its roster name as \`subagent_type\`, never \`general-purpose\`; launch all selected explorers in one message, each with \`run_in_background: true\`, so they run in parallel; pass a tier override as \`model:\` (the Tiers line of the tool notes maps tiers to models); resume an explorer with SendMessage; ${ASK} ${ROUTED_PANEL}`,
+      `Dispatch each explorer and the verifier by its roster name as \`subagent_type\`, never \`general-purpose\`; launch all selected explorers in one message, each with \`run_in_background: true\`, so they run in parallel; pass a tier override as \`model:\` (the Tiers line of the tool notes maps tiers to models); resume an explorer with SendMessage; pass no \`--session\` to \`metrics capture\`, which finds the current session through \`CLAUDE_CODE_SESSION_ID\`; ${ASK} ${ROUTED_PANEL}`,
   },
   'review-verdict': { tools: ['Bash', 'Glob', 'Grep', 'Read', 'Edit', 'AskUserQuestion'], notes: 'Ask for a missing reason with `AskUserQuestion`.' },
   'calibration-report': {

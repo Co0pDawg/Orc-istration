@@ -144,12 +144,12 @@ Once every task is committed, run each affected `Test, full` command **once**, i
 
 ## Step 12 - Pre-PR review
 
-Pick the tier by the rulebook's "Pre-PR review tiers" (`node <checkout>/tools/orc.mjs review-tier --base origin/<BASE>` checks the diff condition; add `--sensitive '<regex>'` when the repo's review rules have a `Sensitive paths:` line) and run the review panel, `review/PROCEDURE.md` (your tool notes name its command): `<BRANCH> <BASE> comments` for Light, `<BRANCH> <BASE> code errors comments` for Small (check the acceptance criteria against the diff yourself), `<BRANCH> <BASE>` for Full, plus `lite` in lite mode. Give it the plan's list of likely-stale artifacts from Step 4 as intent. Read the full diff yourself as well.
+Pick the tier by `orchestration/wrap-up.md` step 3 (`node <checkout>/tools/orc.mjs review-tier --base origin/<BASE>` checks the diff condition; add `--sensitive '<regex>'` when the repo's review rules have a `Sensitive paths:` line) and run the review panel, `review/PROCEDURE.md` (your tool notes name its command): `<BRANCH> <BASE> comments` for Light, `<BRANCH> <BASE> code errors comments` for Small (check the acceptance criteria against the diff yourself), `<BRANCH> <BASE>` for Full, plus `lite` in lite mode. Give it the plan's list of likely-stale artifacts from Step 4 as intent. Read the full diff yourself as well.
 
 ## Step 13 - Resolve findings
 
 - Issues and warnings: resolve only the ones the report lists as `issue:` or `warning:` after verification; never one under **Refuted by verification**. They are what the plan and Step 5 missed. When `code-simplifier` ran, take its findings even at suggestion level when the change is clean and low risk.
-- Fixes go through Step 10 (marching orders, builder, refuter, commit and push), naming the fixed findings in the commit message. Nits follow the rulebook: inline only when cheap and in a file already in the diff.
+- Fixes go through Step 10 (marching orders, builder, refuter, commit and push), naming the fixed findings in the commit message. Nits follow `orchestration/wrap-up.md` step 3: inline only when cheap and in a file already in the diff.
 - A fix this workflow applies on its own, without asking, is logged in the review run log with the `(agent)` verdict source (`(developer)` is for a verdict the developer gave); Step 16 lists those fixes for the developer to confirm.
 - Ask the developer only when a finding needs a real decision: a fix that changes intended behavior, contradicts Step 6 or Step 9, or trades off two reasonable approaches.
 - A rejected finding (false positive, or not worth fixing) is named in the summary, never dropped silently.
@@ -159,7 +159,7 @@ Pick the tier by the rulebook's "Pre-PR review tiers" (`node <checkout>/tools/or
 
 Runs when the repo's settings have `Run the app` (not `none`) and either the change is user-visible or the Step 12 report's **Runtime checks** section has rows. In lite mode it still runs when there are runtime checks.
 
-Follow the rulebook's live-app rule: its own builder, worktree and database copy. Draft the How-to-test steps here (Step 16 reuses them), then run each runtime check's steps and the How-to-test steps, and write each result (pass, fail, not run, with what was seen) into the review run log's **Runtime checks** table (`review/calibration.md`), not this workflow's run log. A failed check confirms its finding, with `(agent)` as its source since this step's builder ran it (`review/calibration.md`, In-session capture), and goes back through Step 10, then reruns once after its fix, as in Step 11. With `Run the app: none`, run nothing and list every runtime check as not run in the summary.
+Follow the live-app rule in `orchestration/brief.md` ("Points a spec settles"): its own builder, worktree and database copy. Draft the How-to-test steps here (Step 16 reuses them), then run each runtime check's steps and the How-to-test steps, and write each result (pass, fail, not run, with what was seen) into the review run log's **Runtime checks** table (`review/calibration.md`), not this workflow's run log. A failed check confirms its finding, with `(agent)` as its source since this step's builder ran it (`review/calibration.md`, In-session capture), and goes back through Step 10, then reruns once after its fix, as in Step 11. With `Run the app: none`, run nothing and list every runtime check as not run in the summary.
 
 A How-to-test step that finds a defect no review finding named, in code the panel covered, is an escaped defect: append it to the review run log's `## Escaped defects` table (`review/calibration.md`, Found by `live run`), naming the lane that should have caught it; Step 16 lists these rows for the developer to correct.
 

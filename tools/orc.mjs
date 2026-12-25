@@ -230,7 +230,7 @@ const artifactRefused = (board, toolId) => toolId !== 'claude-code' && isArtifac
 // The Board line that install adds, so status compares against the same text.
 function boardNotes({ board, boardRepo }, toolId) {
   if (!board) return [];
-  if (toolId === 'claude-code' && isArtifactBoard(board)) return [`- **Board:** this machine's board address is \`${board}\` (artifact backend: write it with ArtifactData, as the tool notes say).`];
+  if (toolId === 'claude-code' && isArtifactBoard(board)) return [`- **Board:** this machine's board address is \`${board}\` (artifact backend: write it with ArtifactData, as the \`board\` skill says).`];
   const cli = `${boardRepo.replace(/\\/g, '/')}/local/board.js`;
   const port = /^https?:\/\/(?:localhost|127\.0\.0\.1):(\d+)/.exec(board)?.[1];
   const portNote = port ? ` (set \`ORC_BOARD_PORT=${port}\`)` : '';
@@ -2050,7 +2050,7 @@ export async function main(argv, io = { out: console.log, err: console.error, st
       if (warning) io.err(`WARN ${warning}`);
       io.out(`${tier}: ${reason}`);
       if (tier === 'Light-eligible') {
-        io.out("Light also needs a refuter ACCEPT after mutation checks, with the repo's test conventions as its checklist (rulebook conditions 2 and 3; not computable here).");
+        io.out("Light also needs a refuter ACCEPT after mutation checks, with the repo's test conventions as its checklist (orchestration/wrap-up.md step 3; not computable here).");
       }
       if (tier === 'Small-eligible') io.out('Small also needs a refuter ACCEPT after mutation checks and no money, security or data-schema change that the paths do not show (not computable here).');
       io.err(`next: ${TIER_NEXT[tier]}`);

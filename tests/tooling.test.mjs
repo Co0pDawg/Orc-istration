@@ -119,6 +119,8 @@ test('brief new follows the core/AGENTS.md list, also after the list changes', a
   const scout = await run(['brief', 'new', '--role', 'scout']);
   assert.ok(!scout.out.includes('Intent') && !scout.out.includes('Data precondition') && !scout.out.includes('BOARD:'), 'items 9 to 11 only for writers');
   const refuter = await run(['brief', 'new', '--role', 'refuter']);
+  for (const role of ['builder', 'refuter']) assert.match((await run(['brief', 'new', '--role', role])).out, /^   BOARD: <board address> card /m, role);
+  assert.match((await run(['brief', 'new', '--role', 'debugger'])).out, /^   BOARD: none$/m, 'the debugger writes no card');
   assert.match(refuter.out, /^9\. \*\*Intent\*\* \(refuters; builders and debuggers write `n\/a`\)/m);
   assert.match(refuter.out, /^9\. .*\n {3}<fill in>$/m);
   assert.match(refuter.out, /^10\. \*\*Data precondition\*\*/m);
@@ -2032,7 +2034,7 @@ test('review-tier: prompts count as product; uncommitted changes warn', async ()
   }
   // Every tracked file in the prompt folders counts as product, not only the samples above.
   // The routine procedures and the sprint assets the generated skills point at are product too.
-  const procs = ['orchestration/board.md', 'orchestration/brief.md', 'orchestration/wrap-up.md', 'orchestration/sprint.md', 'orchestration/standards.md'];
+  const procs = ['orchestration/board.md', 'orchestration/brief.md', 'orchestration/wrap-up.md', 'orchestration/sprint.md', 'orchestration/standards.md', 'orchestration/README.md', 'orchestration/change-report.md', 'orchestration/queue.md', 'orchestration/bench.md', 'orchestration/log/TEMPLATE.md'];
   const tracked = spawnSync('git', ['ls-files', 'review', 'workflows', 'adapters/claude-code', 'orchestration/sprint', 'core', ...procs], { cwd: REPO, encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
   for (const dir of ['review/', 'workflows/', 'adapters/claude-code/', 'orchestration/sprint/', 'core/procedures.mjs', ...procs]) assert.ok(tracked.some((p) => p.startsWith(dir)), `tracked files under ${dir}`);
   for (const p of tracked) assert.equal(classify([p]).tier, 'Full', p);
