@@ -76,6 +76,9 @@ test('roles parse and validate', () => {
     if (r.access === 'read-only') {
       assert.match(r.body, /never edit/i, r.name);
       assert.match(r.body, /Sandbox:.*credentials or secrets.*BLOCKED/i, r.name);
+    } else {
+      assert.match(r.body, /Never read or use credentials or secrets.*never route around it/i, r.name);
+      assert.match(r.body, /^SIDE EFFECTS: /m, r.name);
     }
   }
 });
