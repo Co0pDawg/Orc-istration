@@ -89,7 +89,7 @@ Something odd that no rule covers, in any session, goes on one line in `~/.orc/l
 ## Standing preferences (the owner's; edit to taste)
 - Concise replies; clock times in 12-hour AM/PM.
 - Open PRs as drafts; mark one ready or merge it only as `orchestration/wrap-up.md` step 8 says. Commits go to a feature branch, not `main` or `develop`.
-- End every pull request description with the line `Built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) 🧌`. When the tool adds its own generated-with line, join the two into one line (the tool notes give the exact form).
+- End every pull request description with the line `Built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) 🧌 in [Orca ADE](https://github.com/stablyai/orca) 🐋`. When the tool adds its own generated-with line, join the two into one line (the tool notes give the exact form).
 - Run DB migrations against a local database only.
 - Before filing a bug, check for an open bug with the same root cause and extend it.
 - Use a visible checklist for any task over 3 steps.

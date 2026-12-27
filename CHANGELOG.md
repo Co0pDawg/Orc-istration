@@ -35,6 +35,7 @@ Versions follow [Semantic Versioning](https://semver.org/): while the version is
 
 ### Changed
 
+- The pull request line the rulebook adds now also names the IDE: `Built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) 🧌 in [Orca ADE](https://github.com/stablyai/orca) 🐋`. On Claude Code, and in the pull requests `queue run` opens, it follows the generated-with part after a comma.
 - The rulebook and the Claude Code notes that load in every session are about a third shorter: the review tiers are defined in `orchestration/wrap-up.md`, and rarely needed points moved to the procedure that uses them.
 - `review-tier` counts every procedure file under `orchestration/` as a prompt, so a change to `README.md`, `change-report.md`, `queue.md` or `bench.md` there needs a Full review.
 - Full test suites run only while no agent is running tests, and the orchestrator writes a debugger's board card.

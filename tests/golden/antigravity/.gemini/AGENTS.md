@@ -90,7 +90,7 @@ Something odd that no rule covers, in any session, goes on one line in `~/.orc/l
 ## Standing preferences (the owner's; edit to taste)
 - Concise replies; clock times in 12-hour AM/PM.
 - Open PRs as drafts; mark one ready or merge it only as `orchestration/wrap-up.md` step 8 says. Commits go to a feature branch, not `main` or `develop`.
-- End every pull request description with the line `Built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) 🧌`. When the tool adds its own generated-with line, join the two into one line (the tool notes give the exact form).
+- End every pull request description with the line `Built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) 🧌 in [Orca ADE](https://github.com/stablyai/orca) 🐋`. When the tool adds its own generated-with line, join the two into one line (the tool notes give the exact form).
 - Run DB migrations against a local database only.
 - Before filing a bug, check for an open bug with the same root cause and extend it.
 - Use a visible checklist for any task over 3 steps.
@@ -117,7 +117,7 @@ Each tool's specifics follow, then any optional profile. Tiers map to models in 
 - **Board, artifact backend:** the artifact backend is written only from Claude Code; use a local board here.
 - **Mockups:** there is no artifact page here: write a UI mockup as an HTML file in the scratch folder and give the developer its path.
 - **Cost log:** orc knows no context-size readout here: write `Orchestrator context: unmeasured (Antigravity)`.
-- **Pull request footer:** end the description with the rulebook's `Built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) 🧌` line; Antigravity adds no generated-with line of its own that orc knows of.
+- **Pull request footer:** end the description with the rulebook's `Built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) 🧌 in [Orca ADE](https://github.com/stablyai/orca) 🐋` line; Antigravity adds no generated-with line of its own that orc knows of.
 
 What Antigravity CLI cannot do (generated from the adapter's gaps):
 - Per-agent model is only inherit, flash or pro: Mid and Low both map to flash, and what flash and pro resolve to is not documented.

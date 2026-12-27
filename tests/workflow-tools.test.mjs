@@ -239,16 +239,16 @@ test('text-check limits: one stderr line naming what was exceeded', async () => 
 });
 
 test('text-check on a pull request description shaped like this repo\'s: counts, and the footer emoji line', async () => {
-  const body = 'Fix the poll timeout\n\nSummary:\n- poll prints a failed run\'s stderr\n- fix-ci passes --timeout\n\nBuilt with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) \u{1F9CC}\n';
+  const body = 'Fix the poll timeout\n\nSummary:\n- poll prints a failed run\'s stderr\n- fix-ci passes --timeout\n\nBuilt with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) \u{1F9CC} in [Orca ADE](https://github.com/stablyai/orca) \u{1F40B}\n';
   const file = path.join(tempDir('textcheck'), 'pr.md');
   fs.writeFileSync(file, body);
-  const r = await run(['text-check', file, '--ascii', '--max-words', '20', '--max-bytes', '169']);
-  assert.strictEqual(r.out, 'words=20 bytes=169\nnon-ascii: 7: Built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) \u{1F9CC}');
+  const r = await run(['text-check', file, '--ascii', '--max-words', '24', '--max-bytes', '222']);
+  assert.strictEqual(r.out, 'words=24 bytes=222\nnon-ascii: 7: Built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) \u{1F9CC} in [Orca ADE](https://github.com/stablyai/orca) \u{1F40B}');
   assert.strictEqual(r.code, 1);
   assert.strictEqual(r.err, 'text-check: 1 line(s) hold a character outside printable ASCII');
-  const plain = await run(['text-check', file, '--max-words', '20', '--max-bytes', '169']);
+  const plain = await run(['text-check', file, '--max-words', '24', '--max-bytes', '222']);
   assert.strictEqual(plain.code, 0, plain.err);
-  assert.strictEqual(plain.out, 'words=20 bytes=169');
+  assert.strictEqual(plain.out, 'words=24 bytes=222');
 });
 
 // ---------- poll ----------

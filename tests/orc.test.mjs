@@ -506,7 +506,7 @@ test('the root AGENTS.md and CLAUDE.md are contributor files, not a second copy 
 });
 
 test('every generated rulebook carries the pull request signature', async () => {
-  const sig = 'End every pull request description with the line `Built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) \u{1F9CC}`.';
+  const sig = 'End every pull request description with the line `Built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) \u{1F9CC} in [Orca ADE](https://github.com/stablyai/orca) \u{1F40B}`.';
   const { roles, models, agentsMd, adapters } = await buildRepo();
   for (const adapter of adapters) {
     const { files } = buildTool(adapter, roles, models, agentsMd);
@@ -514,9 +514,9 @@ test('every generated rulebook carries the pull request signature', async () => 
     assert.ok(rule && rule.content.includes(sig), `${adapter.id} rulebook has the signature`);
   }
   const notes = read(path.join(REPO, 'adapters', 'claude-code.notes.md'));
-  assert.ok(notes.includes('`\u{1F916} Generated with [Claude Code](https://claude.com/claude-code) and built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) \u{1F9CC}`'));
-  // The troll is the only non-ASCII character AGENTS.md adds beyond its arrows and dashes, and only in that line.
-  for (const l of agentsMd.split('\n')) if (l.includes('\u{1F9CC}')) assert.ok(l.includes(sig), l);
+  assert.ok(notes.includes('`\u{1F916} Generated with [Claude Code](https://claude.com/claude-code), built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) \u{1F9CC} in [Orca ADE](https://github.com/stablyai/orca) \u{1F40B}`'));
+  // The troll and the whale are the only non-ASCII characters AGENTS.md adds beyond its arrows and dashes, and only in that line.
+  for (const l of agentsMd.split('\n')) if (/[\u{1F9CC}\u{1F40B}]/u.test(l)) assert.ok(l.includes(sig), l);
 });
 
 test('no tracked text file holds a denylisted name or term', () => {
