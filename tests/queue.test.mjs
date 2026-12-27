@@ -346,7 +346,7 @@ test('PR body: Refs, the unattended note, the report fenced, cost and turns, and
   assert.match(body, /^````text$/m, 'the fence is longer than the report\'s own');
   assert.match(body, /Cost: \$1\.23; turns: 9\./);
   assert.strictEqual(lines.at(-1), FOOTER);
-  assert.strictEqual(FOOTER, '🤖 Generated with [Claude Code](https://claude.com/claude-code) and built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) 🧌');
+  assert.strictEqual(FOOTER, '🤖 Generated with [Claude Code](https://claude.com/claude-code), built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) 🧌 in [Orca ADE](https://github.com/stablyai/orca) 🐋');
 });
 
 test('PR body: an agent report past the limit is cut with a note; Refs and the footer stay', () => {

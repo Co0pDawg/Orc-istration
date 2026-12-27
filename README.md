@@ -217,4 +217,4 @@ Agents and people changing this repo: start with [CONTRIBUTING.md](CONTRIBUTING.
 
 ---
 
-<sub>Built with Orc-istration 🧌</sub>
+<sub>Built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) 🧌 in [Orca ADE](https://github.com/stablyai/orca) 🐋</sub>

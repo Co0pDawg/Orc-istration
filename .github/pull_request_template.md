@@ -11,4 +11,4 @@
 - [ ] `docs/cli.md` and `node tools/orc.mjs help` updated for any command or flag change
 - [ ] CHANGELOG.md has a line under Unreleased, or no user-facing change
 
-Built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) 🧌
+Built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) 🧌 in [Orca ADE](https://github.com/stablyai/orca) 🐋

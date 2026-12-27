@@ -35,7 +35,7 @@ export const DENY_TOOLS = [
 // run a command named in git config (core.fsmonitor, diff and filter drivers, gpg signing on commit), which is why the
 // script snapshots the repository's git configuration around each session (see runIssue).
 export const GIT_ALLOWED = ['status', 'diff', 'log', 'show', 'add', 'commit', 'restore', 'mv', 'rm', 'blame', 'ls-files'];
-export const FOOTER = '🤖 Generated with [Claude Code](https://claude.com/claude-code) and built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) 🧌';
+export const FOOTER = '🤖 Generated with [Claude Code](https://claude.com/claude-code), built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) 🧌 in [Orca ADE](https://github.com/stablyai/orca) 🐋';
 const PROTECTED = ['main', 'master', 'develop'];
 // The usage limits Claude Code names: a plan window (session, 5-hour, daily, weekly, monthly, usage) or a model, alone or
 // together ("Opus weekly"). Any other "You've hit your ... limit" text is not known to reset by itself, so it stays a

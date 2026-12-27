@@ -15,4 +15,4 @@
 - **Board, artifact backend:** the artifact backend is written only from Claude Code; use a local board here.
 - **Mockups:** there is no artifact page here: write a UI mockup as an HTML file in the scratch folder and give the developer its path.
 - **Cost log:** orc knows no context-size readout here: write `Orchestrator context: unmeasured (Antigravity)`.
-- **Pull request footer:** end the description with the rulebook's `Built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) 🧌` line; Antigravity adds no generated-with line of its own that orc knows of.
+- **Pull request footer:** end the description with the rulebook's `Built with [Orc-istration](https://github.com/Co0pDawg/Orc-istration) 🧌 in [Orca ADE](https://github.com/stablyai/orca) 🐋` line; Antigravity adds no generated-with line of its own that orc knows of.
